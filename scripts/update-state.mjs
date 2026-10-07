@@ -1,13 +1,18 @@
 #!/usr/bin/env node
 // Continuity and coverage-window logic for the daily-news-briefing skill.
 // Zero dependencies. Usage:
-//   node update-state.mjs plan   --state FILE
-//   node update-state.mjs update --state FILE --items FILE [--out FILE] [--date YYYY-MM-DD] [--force]
+//   node update-state.mjs plan   --state FILE [--run-start FILE]
+//   node update-state.mjs update --state FILE --items FILE [--out FILE] [--date YYYY-MM-DD] [--run-start FILE] [--force]
 //
 // Window rule (never prompts):
-//   previous briefing exists -> from its timestamp to now, capped at 72h
+//   previous briefing exists -> from its timestamp to the briefing's own start, capped at 72h
 //   no previous briefing     -> the latest 24h
 //
+// The window's end is the instant the briefing started - the mtime of the run
+// start mark Step 1 writes, passed as --run-start - not the instant a command
+// ran. Without the flag both commands fall back to their own clock, which is
+// what a direct script invocation gets.
+
 // plan records the window it computes in the state as plannedWindow, and update
 // closes coverage at that recorded end rather than at its own clock. The state
 // holds the coverage baseline and a seven-day index of recent stories only: it
@@ -57,6 +62,31 @@ function arg(name, fallback) {
 // with exit 0 and nothing on stderr. Only a missing file is a genuine first run;
 // every other failure - a parse error, or a read error such as EACCES - names
 // the path and exits 2 from both commands, before anything is written.
+// The instant the run began, not the instant a command ran. Step 1 of the skill
+// writes $STAGE/.run-start before anything else, and both the plan that
+// announces the window and the update that closes it read that one mark, so the
+// window is bounded by when the briefing started rather than by when an
+// artifact was generated: a run that takes minutes - or replays Step 2 after a
+// note fix - no longer lengthens its own window or shifts the next baseline.
+// The file's mtime is the mark; the contract requires it to exist when the flag
+// is passed, because an absent mark silently reinstates exactly the drift this
+// exists to remove.
+function readRunStart(path) {
+  try {
+    // mtimeMs is a float and a date is an integer: rounding at one millisecond
+    // is what makes the mark one instant. Truncating the float let two reads of
+    // one file disagree by 1ms, so the header's end and the stored baseline
+    // could differ by that millisecond.
+    return new Date(Math.round(statSync(path).mtimeMs));
+  } catch (err) {
+    process.stderr.write('update-state: cannot stat the --run-start file ' + path + ': '
+      + String((err && err.message) || err) + '\n'
+      + 'The run start mark is written by the run itself (Step 1 writes $STAGE/.run-start); '
+      + 'without it the window would end at this command\'s own clock, which is the drift the flag removes.\n');
+    process.exit(2);
+  }
+}
+
 function readState(path) {
   let text;
   try {
@@ -294,7 +324,7 @@ function main() {
   // usage error (exit 1) whatever the file happens to contain, while the
   // unreadable-or-unparseable state check below is the more specific failure.
   if (command !== 'plan' && command !== 'update') {
-    process.stderr.write('usage: update-state.mjs plan|update --state FILE [--items FILE] [--out FILE] [--date YYYY-MM-DD] [--force]\n');
+    process.stderr.write('usage: update-state.mjs plan|update --state FILE [--run-start FILE] [--items FILE] [--out FILE] [--date YYYY-MM-DD] [--force]\n');
     process.exit(1);
   }
   const statePath = arg('--state', 'briefing-state.json');
@@ -304,7 +334,15 @@ function main() {
 
   if (command === 'plan') {
     const state = raw && typeof raw === 'object' ? raw : null;
-    const window = planWindow(state && state.lastBriefingAt, now);
+    // The window ends where the briefing started, not where this command ran.
+    const runStartPath = arg('--run-start', null);
+    const announcedEnd = runStartPath === null ? now : readRunStart(runStartPath);
+    if (runStartPath === null) {
+      process.stderr.write('update-state: no run start mark was given (--run-start FILE), so the window ends at this '
+        + "command's own clock (" + now.toISOString() + ') rather than at the instant the briefing started. '
+        + 'Pass --run-start pointing at the run start mark Step 1 writes for a window bounded by the run, not by the artifact.\n');
+    }
+    const window = planWindow(state && state.lastBriefingAt, announcedEnd);
     // Record the window so update closes coverage at the same end time. An
     // absent state is a genuine first run and is left alone: plan never creates
     // the file (an unreadable or unparseable one is fatal in readState).
@@ -462,7 +500,14 @@ function main() {
       + verdict.reason + ', so it is ignored and coverage would end at this run\'s clock (' + nowIso + ') instead.\n');
   }
   const plannedEnd = verdict.plannedEnd;
-  const coverageEnd = plannedEnd || now;
+  // Coverage ends where the briefing started when the run gives its start mark,
+  // and at this command's own clock otherwise. Reading the same mark plan read
+  // keeps the announced end, the stored baseline and the run's real start one
+  // instant: update runs minutes after plan, and its clock would otherwise
+  // become the next window's start.
+  const runStartPath = arg('--run-start', null);
+  const fallbackEnd = runStartPath === null ? now : readRunStart(runStartPath);
+  const coverageEnd = plannedEnd || fallbackEnd;
   const window = planWindow(state.lastBriefingAt, coverageEnd);
   const force = process.argv.includes('--force');
 
@@ -527,9 +572,10 @@ function main() {
 
   // The same case, minutes wide instead of seconds. A second Step 6 pass finds no
   // record left - the first pass consumed it - so it would close a window measured
-  // only from the baseline to its own clock and move lastBriefingAt to a moment no
-  // plan announced, silently skipping the coverage in between. Refuse, and name
-  // both remedies rather than rewrite the baseline in silence.
+  // only from the baseline to its fallback end (the run start mark, or this
+  // shell's clock without one) and move lastBriefingAt to a moment no plan
+  // announced, silently skipping the coverage in between. Refuse, and name both
+  // remedies rather than rewrite the baseline in silence.
   if (!plannedEnd && windowSeconds < RERUN_WINDOW_SECONDS && !force) {
     process.stderr.write('update-state: no usable planned window was recorded, and the window this update would close is only '
       + windowSeconds + 's (under ' + RERUN_WINDOW_SECONDS + 's), so the state was already closed minutes ago (last briefing '

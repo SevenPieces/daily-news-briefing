@@ -305,6 +305,116 @@ test('the window rule: a 25h baseline is covered in full, 100h is capped at 72h 
   assert.match(w24.label, /^No previous briefing - covering latest 24h/);
 });
 
+// --- the briefing start, not the command clock, ends the window (F1) -----
+
+test('the plan window ends at the run start when --run-start is given, not at plan\'s own clock (F1)', (t) => {
+  const dir = tempDir(t);
+  const baseline = agoHours(5);
+  const statePath = writeJson(join(dir, 'st.json'), state({ lastBriefingAt: baseline }));
+  // The run start is deliberately minutes behind "now", and carries a
+  // non-zero millisecond component, so the clock and the mark cannot be
+  // confused for one another.
+  const started = new Date(Date.now() - 7 * MINUTE - 123);
+  const runStart = join(dir, '.run-start');
+  writeText(runStart, '');
+  utimesSync(runStart, started, started);
+
+  const res = run(dir, ['plan', '--state', statePath, '--run-start', runStart]);
+  assert.equal(res.status, 0, res.stderr);
+  const w = jsonOf(res.stdout).window;
+  // Regression: the window ended at whatever second the plan command ran, so
+  // the header and the stored baseline carried the generation moment rather
+  // than the moment the briefing started, and every day's window measured
+  // from a different event.
+  assert.equal(instant(w.until), started.getTime(), 'the window must end at the run start instant');
+  assert.notEqual(instant(w.until), instant(jsonOf(res.stdout).window.until) + 1, 'the mark is an instant, not a rounding');
+  assert.ok(instant(w.until) < Date.now(), 'the run start is behind the plan command');
+  assert.equal(instant(readJson(statePath).plannedWindow.until), started.getTime(),
+    'the recorded window carries the same end the header announces');
+});
+
+test('the plan window ends at the run start on a first run with no state at all (F1)', (t) => {
+  const dir = tempDir(t);
+  const started = new Date(Date.now() - 3 * MINUTE - 456);
+  const runStart = join(dir, '.run-start');
+  writeText(runStart, '');
+  utimesSync(runStart, started, started);
+  const res = run(dir, ['plan', '--state', join(dir, 'st.json'), '--run-start', runStart]);
+  assert.equal(res.status, 0, res.stderr);
+  const w = jsonOf(res.stdout).window;
+  assert.equal(instant(w.until), started.getTime());
+  assert.equal(instant(w.since), started.getTime() - 24 * HOUR, 'a first run still covers 24h back from its own start');
+  assert.ok(!existsSync(join(dir, 'st.json')), 'plan still creates nothing on a first run');
+});
+
+test('update closes coverage at the run start the plan recorded, through both commands (F1)', (t) => {
+  const dir = tempDir(t);
+  const baseline = agoHours(6);
+  const statePath = writeJson(join(dir, 'st.json'), state({ lastBriefingAt: baseline }));
+  const started = new Date(Date.now() - 9 * MINUTE - 789);
+  const runStart = join(dir, '.run-start');
+  writeText(runStart, '');
+  utimesSync(runStart, started, started);
+
+  const planned = run(dir, ['plan', '--state', statePath, '--run-start', runStart]);
+  assert.equal(planned.status, 0, planned.stderr);
+  const announced = jsonOf(planned.stdout).window;
+  const itemsPath = writeJson(join(dir, '.items.json'), [item('Story')]);
+  // The update pass runs later - the mark is the only thing tying the two
+  // commands to the same instant.
+  const updated = run(dir, ['update', '--state', statePath, '--items', itemsPath, '--run-start', runStart]);
+  assert.equal(updated.status, 0, updated.stderr);
+  assert.equal(instant(readJson(statePath).lastBriefingAt), started.getTime(),
+    'the stored baseline is the briefing start, so the next window starts where this one did');
+  assert.equal(instant(jsonOf(updated.stdout).lastBriefingAt), instant(announced.until));
+  // The span is the mark minus the baseline, so its tenth-of-an-hour rounding
+  // varies by a minute with the wall clock; the shape is what is pinned.
+  const spanHours = instant(announced.until) - instant(baseline);
+  const tenths = Math.round(spanHours / (HOUR / 10)) / 10;
+  assert.match(readJson(statePath).window.label, new RegExp('covering latest ' + tenths + 'h'));
+});
+
+test('a second plan with the same --run-start reuses the recorded window and does not recompute (F1)', (t) => {
+  const dir = tempDir(t);
+  const statePath = writeJson(join(dir, 'st.json'), state({ lastBriefingAt: agoHours(5) }));
+  const started = new Date(Date.now() - 4 * MINUTE - 321);
+  const runStart = join(dir, '.run-start');
+  writeText(runStart, '');
+  utimesSync(runStart, started, started);
+  const first = run(dir, ['plan', '--state', statePath, '--run-start', runStart]);
+  assert.equal(first.status, 0, first.stderr);
+  const second = run(dir, ['plan', '--state', statePath, '--run-start', runStart]);
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(jsonOf(second.stdout).window.label, jsonOf(first.stdout).window.label);
+  assert.equal(instant(jsonOf(second.stdout).window.until), started.getTime(), 'the replayed plan still ends at the run start');
+  assert.match(second.stderr, /reusing the planned window/, 'the reuse is still announced');
+});
+
+test('--run-start pointing at no file exits 2 and writes nothing (F1)', (t) => {
+  const dir = tempDir(t);
+  const statePath = writeJson(join(dir, 'st.json'), state({ lastBriefingAt: agoHours(5) }));
+  const before = readText(statePath);
+  const res = run(dir, ['plan', '--state', statePath, '--run-start', join(dir, 'missing-mark')]);
+  assert.equal(res.status, 2, res.stdout + res.stderr);
+  assert.match(res.stderr, /--run-start/);
+  assert.match(res.stderr, /cannot stat/);
+  assert.equal(readText(statePath), before, 'a refused plan writes nothing');
+});
+
+test('without --run-start the clock still ends the window, and the drift is named (F1)', (t) => {
+  const dir = tempDir(t);
+  const statePath = writeJson(join(dir, 'st.json'), state({ lastBriefingAt: agoHours(5) }));
+  const before = Date.now();
+  const res = run(dir, ['plan', '--state', statePath]);
+  assert.equal(res.status, 0, res.stderr);
+  const w = jsonOf(res.stdout).window;
+  // Direct script use stays byte-compatible; the fallback is only announced.
+  assert.ok(instant(w.until) >= before - 1000 && instant(w.until) <= Date.now() + 1000,
+    'the fallback still ends the window at the command clock');
+  assert.match(res.stderr, /--run-start/, 'the fallback is named rather than silent');
+  assert.match(res.stderr, /no run start mark/);
+});
+
 // --- plan and update agree on one end ------------------------------------
 
 test('plan records plannedWindow and update closes coverage at exactly that end, then clears it', (t) => {

@@ -29,8 +29,12 @@ trace to a real source. Nothing is invented, estimated, or padded.
 
 Compute the window deterministically with the state script before collecting:
 
-- Previous briefing exists: from its timestamp to now, **capped at the most
-  recent 72 hours**.
+- Previous briefing exists: from its timestamp to **the instant the briefing
+  started**, capped at the most recent 72 hours. The end is not the instant a
+  command ran and not the artifact's generation time: both commands read the run
+  start mark Step 1 writes (`.run-start`) through `--run-start`, so a run that
+  takes minutes, or that replays Step 2 after a note fix, no longer lengthens its
+  own window or shifts the next run's baseline.
 - No previous briefing: the latest **24 hours**.
 - **Never ask the user which window to use.** The rule is identical in every
   run, interactive or not.
@@ -156,18 +160,24 @@ run's own artifacts - `.markets.json`, `.feeds.json`, `.items.json`,
 `.fetch-ledger.json` - stay in `$OUT`; staging holds nothing the run keeps.
 
 Step 1 leaves two files of its own in `$STAGE`: `.run-start`, the mark Step 7
-measures the run against, and `briefing-state.seed.json`, a copy of the state as
-it stood before `plan` or `update` touched it - the baseline Step 6's
-post-`update` repair restores. Step 7 clears both with the directory.
+measures the run against **and the instant this run's coverage window ends**, and
+`briefing-state.seed.json`, a copy of the state as it stood before `plan` or
+`update` touched it - the baseline Step 6's post-`update` repair restores. Step 7
+clears both with the directory. The mark is read, never rewritten: its mtime is
+the briefing's start time, so re-running `touch` on it would move the window.
 
 ### Step 2 - Compute the window
 
 ~~~sh
-node "$SKILL/scripts/update-state.mjs" plan --state "$OUT/briefing-state.json"
+node "$SKILL/scripts/update-state.mjs" plan --state "$OUT/briefing-state.json" --run-start "$STAGE/.run-start"
 ~~~
 
-It prints JSON containing since, until, hours, capped, previousBriefingAt and a
-one-line label. Use those values verbatim in the header and coverage note: when
+It prints JSON containing since, until, hours, capped, gapHours,
+uncoveredHours, previousBriefingAt, maxWindowHours, firstRunHours and a one-line
+label (that is the whole object; this list is not an excerpt). `until` is the
+run start mark's instant, so the window runs from the previous briefing's start
+to this briefing's start; omitting `--run-start` falls back to the command's own
+clock and says so on stderr. Use those values verbatim in the header and coverage note: when
 the state already holds a **usable** `plannedWindow` - `until` parses, is not
 behind `lastBriefingAt`, is at most 12h old and no more than 5 minutes ahead -
 `plan` reuses it, so it computes nothing, writes nothing and prints the recorded
@@ -316,7 +326,7 @@ Write "$OUT/briefing-$DATE.md" in the exact structure in
 node "$SKILL/scripts/md-to-items.mjs" "$OUT/briefing-$DATE.md" --out "$OUT/.items.json" \
   && node "$SKILL/scripts/check-diversity.mjs" "$OUT/briefing-$DATE.md" \
   && node "$SKILL/scripts/check-provenance.mjs" "$OUT/briefing-$DATE.md"
-node "$SKILL/scripts/update-state.mjs" update --state "$OUT/briefing-state.json" --items "$OUT/.items.json" --out "$OUT/briefing-state.json" --date "$DATE"
+node "$SKILL/scripts/update-state.mjs" update --state "$OUT/briefing-state.json" --items "$OUT/.items.json" --out "$OUT/briefing-state.json" --date "$DATE" --run-start "$STAGE/.run-start"
 node "$SKILL/scripts/render-html.mjs" "$OUT/briefing-$DATE.md" --out "$OUT/briefing-$DATE.html"
 ~~~
 
@@ -372,12 +382,15 @@ and `STAGE` re-established in that same shell, and replay Step 2 through Step 6,
 so the window is the one the briefing covers. When Step 1's copy found no prior
 state, delete `$OUT/briefing-state.json` instead, which puts `plan` on its
 no-previous-briefing route. The index dedupes by date and title, so replaying
-cannot append the same entries twice. A replay may move the window end: `plan`
-recomputes from the restored baseline, so the replayed window ends after the one
-the first pass announced (2026-10-06: 24h ending 08:30 became 24.1h ending
-08:37). A replay therefore re-cuts the hours figure, the parenthesised span and
-the `generated` stamp in the same pass, and any label it reports is the one on
-disk. `--force` excuses only
+cannot append the same entries twice. A replay does **not** move the window end:
+`plan` recomputes from the restored baseline but ends at the same `.run-start`
+mark the first pass used, so the replayed window is the one the run announced
+(runs before 2026-10-08 ended at the replay's own clock, which is why their
+hours figures widen by the minutes a replay took - 2026-10-06 recorded 24.1h).
+The hours figure, the parenthesised span and the `generated` stamp stay
+distinct: the first two describe coverage, the stamp describes the write. A
+replay re-cuts the `generated` stamp in the same pass, and any label it reports
+is the one on disk. `--force` excuses only
 a short but positive window: a window whose end sits behind the recorded baseline
 is refused even with `--force`, because the baseline would move backwards.
 

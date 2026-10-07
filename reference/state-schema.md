@@ -135,8 +135,16 @@ only appears in a briefing when that new development exists.
   `scripts/update-state.mjs` - so the end the header announces is the end the
   state stores. A stale, behind-baseline or future-dated record is ignored and
   the command falls back to its own clock.
+- Both commands take the coverage end from `--run-start FILE`, the run start
+  mark Step 1 writes (`$STAGE/.run-start`): the mark's mtime, read at millisecond
+  precision, is the instant the briefing started. `plan` announces that instant
+  and records it; `update` reads the same mark, so the two agree even though
+  `update` runs minutes later. Without the flag both fall back to their own clock
+  - `plan` says so on stderr, because a window bounded by the artifact rather
+  than by the run is the drift the flag removes - and a `--run-start` path that
+  does not exist is fatal: exit 2, nothing written, no silent fallback.
 - `update` takes the coverage end from a usable `state.plannedWindow.until`,
-  otherwise from its own clock, and then:
+  otherwise from `--run-start`, otherwise from its own clock, and then:
   - `window = planWindow(state.lastBriefingAt, coverageEnd)`
   - `lastBriefingAt = coverageEnd` exactly, so the stored baseline is the
     announced end **whenever update consumes a usable record**. The window
@@ -212,9 +220,14 @@ Prints JSON with since, until, hours, capped, gapHours, uncoveredHours,
 previousBriefingAt, maxWindowHours, firstRunHours and a label string, applying
 exactly this rule:
 
-- previous briefing exists: since = max(lastBriefingAt, now - 72h)
-- no previous briefing: since = now - 24h
-- capped is true when now - lastBriefingAt exceeds 72h
+- previous briefing exists: since = max(lastBriefingAt, end - 72h)
+- no previous briefing: since = end - 24h
+- capped is true when end - lastBriefingAt exceeds 72h
+
+where `end` is the run start mark's instant when `--run-start` is given, and the
+command's own clock otherwise. Every window therefore starts at the instant the
+previous briefing started and ends at the instant this one started - not at
+either artifact's generation time.
 - it never prompts and never waits for input
 
 `update` accepts `--date` to set `lastBriefingDate`; it defaults to the
@@ -275,10 +288,11 @@ adds `plannedWindow`; the conversion happens the next time `update` runs.
 
 | Command | Purpose |
 |---|---|
-| plan | reuse a usable plannedWindow (print it, compute nothing, write nothing), else compute the window and record it as plannedWindow; do not otherwise mutate state |
+| plan | reuse a usable plannedWindow (print it, compute nothing, write nothing), else compute the window - ending at `--run-start` when given - and record it as plannedWindow; do not otherwise mutate state |
 | update | consume plannedWindow, append this run's items, rebuild the watchlist, write state |
 
-Both accept --state and print JSON to stdout; update also accepts --items (the
+Both accept --state and --run-start (the run start mark; a path that does not
+exist exits 2) and print JSON to stdout; update also accepts --items (the
 run's curated items array), --out (write target), --date (YYYY-MM-DD; any other
 shape exits 2) and --force (proceed when the window is under two minutes but
 still positive, or when a second Step 6 pass has no recorded window and the

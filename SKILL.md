@@ -22,7 +22,7 @@ trace to a real source. Nothing is invented, estimated, or padded.
 | Aspects | Economy, Politics, Business, Tech, Foreign affairs, Military, Social |
 | Global scope | Major powers: US, EU/UK, Russia and Eastern Europe, China-world relations, Japan and the Koreas, Middle East, international institutions |
 | China scope | Mainland national, plus Hong Kong, Taiwan and Macau, and city-level stories when they are genuinely worth noting |
-| Volume | 20-25 distinct stories total; a Top story repeated in its section is one story but two story lines; allocated by importance; empty aspects are omitted |
+| Volume | 20-25 distinct stories total; a Top story repeated in its section is one story but two story lines; allocated by importance; a quiet aspect is never omitted: its heading is rendered even when the aspect is quiet, and the heading is followed by the marker |
 | Budget | No fixed fetch count binds: coverage decides it, and a search-derived China section routinely runs past a band a feed-only run fits in; every article-page fetch is counted by URL in `.fetch-ledger.json` and stated in the coverage note |
 
 ## 2. Coverage window (never ask)
@@ -152,7 +152,11 @@ share `$STAGE`, and Step 7's delete takes the other run's research scratch with
 it. This run-at-a-time rule is chosen over a per-run unique path because every
 shell of the run must re-derive the same `$STAGE` from `$OUT` and `$DATE`, and a
 unique component such as a PID or a timestamp would change in each fresh shell,
-leaving Step 7 aimed at a directory the run never used.
+leaving Step 7 aimed at a directory the run never used. There is no run lock
+on $STAGE, so this rule is operator-enforced, not checked: a run that cannot
+rule out a competing run should do the preflight check - list the staging
+directory for a live run's files - and abandon or serialise rather than share
+$STAGE.
 
 All research scratch - subagent output, feed dumps, fetched pages - lives under
 `$STAGE`, and the run deletes that directory before it finishes (Step 7). The

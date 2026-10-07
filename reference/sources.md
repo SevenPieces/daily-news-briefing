@@ -30,7 +30,7 @@ content) and may be cited as the primary link.
 | 中华人民共和国国防部 | mod.gov.cn | China, Military | (MND) **http only** - the https form fails to connect (`status 0`), so always fetch `http://`; article pages answer 200 with a date-only `meta:publishdate`, so `publishedAt` must come from a dated element; the registry's primary for the 军事 aspect (probe 2026-09-30) |
 | 外交部 | fmprc.gov.cn | China, Foreign affairs | (MOFA) an article page answered HTTP 200 on its first attempt (run gate note, 2026-10-01); no fetchable in-window page carried the 2026-10-02 release, which that run cited at a 澎湃新闻 URL (2026-10-02) |
 | 国务院台办 | gwytb.gov.cn | China, Taiwan | (Taiwan Affairs Office) an article page answered HTTP 200 on its first attempt (run gate note, 2026-10-01) |
-| 中国军网 | 81.cn, www.81.mil.cn | China, Military | (China Military Online) the cited article was fetched over `http://` (2026-10-02), as with MND above; the https form is unverified |
+| 中国军网 | 81.cn, www.81.mil.cn | China, Military | (China Military Online) the cited article was fetched over `http://` (2026-10-02), as with MND above; the https form is unverified. When the only discoverable registry primary pages are index or TV-listing pages, or carry an out-of-window date, that aspect is **quiet (无重大新闻) is the honest outcome**, and the primary's date is **never back-dated into the window** to force a story |
 | 经济日报 | jingjiribao.cn | China, Economy | (Economic Daily) cited `[prov:full]` over `http://` (2026-10-02); the https form is unverified |
 | 中国经济网 | ce.cn | China, Economy | (China Economic Net) cited `[prov:full]` (2026-10-02); a 新华财经早报 front page carries only a date-only field and was dropped as unplaceable (2026-10-02) |
 | 上海证券报 | cnstock.com | China, Business | (Shanghai Securities News) cited `[prov:full]` (2026-10-02) |
@@ -51,7 +51,11 @@ exists; this is what to do when it does not. Print the publisher's own name as t
 cited page prints it, in the section's language - the name in the page's own
 masthead or source line, not a wire's English name and not a spelling the page
 does not carry - and use that same string every time the publisher appears in the
-run. No row is needed for the run to be correct, and no run edits this file: a
+run. When a page's host and its source line disagree (a 网易 page reprinting
+财联社), the label names the host: the page that carries the text is the
+outlet cited, and the one-outlet rule above still holds its label fixed. The
+originating body is named in the summary, so the label and the link point at the
+same publisher. No row is needed for the run to be correct, and no run edits this file: a
 newly seen publisher is named in the run's own artifacts (its run report, and the
 coverage note's variable part when the publisher bears on coverage), and the row
 is added here by a maintainer commit when the publisher recurs or matters. That

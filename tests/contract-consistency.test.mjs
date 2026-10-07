@@ -1,0 +1,129 @@
+// Contract-consistency tests for the second findings batch (F2-F10).
+//
+// Each test names a place where two documents, or a document and a gate's own
+// output, said different things - and the runtime consequence of the losing
+// reading. They are written against the wording the contract now uses, so a
+// later edit that reintroduces the contradiction fails here.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { SKILL_ROOT, runScript } from './helpers.mjs';
+import { readText, tempDir, writeText } from './helpers.mjs';
+
+const doc = (rel) => readFileSync(join(SKILL_ROOT, rel), 'utf8');
+
+test('a quiet aspect is rendered with its heading and the marker, never omitted (F9)', () => {
+  const skill = doc('SKILL.md');
+  const contract = doc('reference/output-contract.md');
+  // Regression: SKILL.md's Volume row said "empty aspects are omitted" while
+  // section 5 and the output contract said the heading is rendered with the
+  // marker. Two consecutive briefings (10-06 and 10-07) each followed a
+  // different sentence of the same revision, and no gate polices it.
+  assert.ok(!/empty aspects are omitted/.test(skill),
+    'SKILL.md must not tell a run to omit a quiet aspect');
+  assert.match(skill, /quiet aspect .*heading is followed by the marker/s,
+    'SKILL.md must state the quiet-aspect rendering rule');
+  assert.match(contract, /heading is followed by the marker/,
+    'the output contract must keep the rendering rule F9 depends on');
+  assert.match(skill, /every aspect .*heading is rendered|heading is rendered even when/i,
+    'SKILL.md must say the heading is rendered even when the aspect is quiet');
+});
+
+test('the label for a republished page follows the page host when its source line disagrees (F2)', () => {
+  const sources = doc('reference/sources.md');
+  const contract = doc('reference/output-contract.md');
+  // Regression: "the outlet that published the cited page, not a republisher"
+  // and "the name in the page's own masthead or source line" disagreed for a
+  // 网易 page reprinting 财联社, and the run reported the conflict itself.
+  assert.match(sources, /host and its source line disagree/,
+    'the registry must settle the host-versus-source-line case');
+  assert.match(sources, /the label names the host/,
+    'and must say which of the two wins');
+  assert.match(contract, /label names the outlet whose page carries the text, not the originating body/,
+    'the output contract must use the same test');
+  assert.match(contract, /origin is disclosed in the summary/,
+    'and must say where the originating body is named instead');
+});
+
+test('an aspect whose registry primaries have no in-window page is quiet, and says so (F3)', () => {
+  const sources = doc('reference/sources.md');
+  assert.match(sources, /quiet \(无重大新闻\) is the honest outcome/,
+    'the military rows must say what to do when no registry primary has an in-window page');
+  assert.match(sources, /never back-dated into the window/,
+    'and must forbid back-dating the primary into the window');
+});
+
+test('a date-only item is dropped with a reason a reader can see (F4)', () => {
+  const research = doc('reference/research-input.md');
+  const contract = doc('reference/output-contract.md');
+  assert.match(research, /no dated source carries a clock time/,
+    'the dateRejected rule must stay in the research schema');
+  assert.match(research, /state the date without a time/,
+    'the gate note must record the date-only value it dropped');
+  assert.match(contract, /items dropped for a missing clock time/,
+    'the coverage note must disclose date-only drops in its fixed part');
+});
+
+test('an off-band fetch count is disclosed, not explained (F5)', () => {
+  const contract = doc('reference/output-contract.md');
+  assert.match(contract, /far above the band/,
+    'the fetch-count rule must cover a count far above the guidance band');
+  assert.match(contract, /the number alone is the disclosure/,
+    'and must say that stating the number is the whole remedy');
+});
+
+test('the one-run-at-a-time rule names how it is enforced (F6)', () => {
+  const skill = doc('SKILL.md');
+  assert.match(skill, /no run lock/, 'SKILL.md must say there is no lock');
+  assert.match(skill, /operator-enforced/, 'and that the constraint is the operator\'s');
+  assert.match(skill, /preflight check/, 'and name the executable preflight a run can do');
+});
+
+test('the plan JSON field list is the whole object, not an excerpt (F7)', () => {
+  const skill = doc('SKILL.md');
+  for (const field of ['gapHours', 'uncoveredHours', 'maxWindowHours', 'firstRunHours']) {
+    assert.ok(new RegExp('\\b' + field + '\\b').test(skill),
+      'SKILL.md must list plan\'s ' + field + ' field');
+  }
+  assert.ok(!/JSON containing since, until, hours, capped, previousBriefingAt and a/.test(skill),
+    'the truncated field list must be gone');
+});
+
+test('the coverage-note example matches the gate that prints the counts (F8)', () => {
+  const contract = doc('reference/output-contract.md');
+  // Regression: the example capitalised "Story lines" while
+  // check-provenance.mjs prints "story lines", so the delivered note - which is
+  // copied from the gate - disagreed with the contract's own example.
+  assert.ok(!/Story lines: \d/.test(contract),
+    'the example must not capitalise a figure the gate prints in lower case');
+  assert.match(contract, /^ {4}story lines: \d+ \| full: \d+ \| feed: \d+ \| link: \d+\.$/m,
+    'the example must show the gate\'s own first line verbatim');
+});
+
+test('the coverage note really is printed in the example\'s shape by the gate (F8)', (t) => {
+  const dir = tempDir(t);
+  const md = readText(join(SKILL_ROOT, 'examples', 'sample-briefing.md'));
+  const path = writeText(join(dir, 'briefing.md'), md);
+  const res = runScript('check-provenance.mjs', [path]);
+  assert.equal(res.status, 0, res.stderr);
+  const first = res.stdout.split('\n')[0];
+  const contract = doc('reference/output-contract.md');
+  // The gate's figures are that run's; the shape is what the example must
+  // teach, and it is the lower-case one the gate really prints.
+  assert.match(first, /^story lines: \d+ \| full: \d+ \| feed: \d+ \| link: \d+$/,
+    'the gate must print the lower-case shape the example copies');
+  assert.ok(contract.includes(first.split(' | ')[0].replace(/\d+$/, '')),
+    'the contract example must share the gate\'s label, gate said: ' + first);
+});
+
+test('the additional-notes block is for any note worth noting (F10)', () => {
+  const contract = doc('reference/output-contract.md');
+  // Regression: the stated rationale tied the block to the section's language
+  // ("for notes that read better in Chinese"), so a run with a note worth
+  // noting that reads perfectly well in English could read it as excluded.
+  assert.ok(!/for notes that read better in Chinese/.test(contract),
+    'the rationale must not be tied to the note\'s language');
+  assert.match(contract, /any note worth noting/,
+    'the block must be for any note worth noting');
+});

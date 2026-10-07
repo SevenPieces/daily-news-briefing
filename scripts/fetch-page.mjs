@@ -770,10 +770,23 @@ function viaCurl(url, ms, profile) {
   // reason, and the ladder keeps going. The file is not read on that path at
   // all, because curl creates it only for a response it actually received.
   const status = trailer ? Number(trailer[1]) : 0;
-  if (!trailer || status === 0) {
+  // curl prints the trailer for a response whose body it could not finish
+  // reading, so a status is not by itself proof of a complete response. Exit 18
+  // is "end of response with N bytes missing" (a cut connection, or a declared
+  // length never delivered) and exit 28 is a timeout mid-body; both leave a
+  // partial file. Reporting that as ok:true handed the agent a truncated page to
+  // cite as a full-provenance body - a 202065-byte response truncated after 2065
+  // bytes came back ok, status 200. A partial read is a transport failure, so the
+  // ladder retries it and the run records a failed fetch, not a half-read one.
+  const incomplete = exitCode === 18 || exitCode === 28;
+  if (!trailer || status === 0 || incomplete) {
     return {
       status: 0, buffer: Buffer.alloc(0), via: 'curl', contentType: null,
-      transportError: true, cause: 'curl exit ' + exitCode + ' (' + curlCause(exitCode) + ')',
+      transportError: true,
+      cause: incomplete
+        ? 'curl exit ' + exitCode + ' (' + curlCause(exitCode) + '): the response was truncated after '
+          + size + ' byte(s), so no complete body was obtained'
+        : 'curl exit ' + exitCode + ' (' + curlCause(exitCode) + ')',
     };
   }
   return { status, buffer: readFileSync(bodyFile), via: 'curl', contentType: trailer[2] || null };

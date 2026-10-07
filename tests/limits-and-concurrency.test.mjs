@@ -19,29 +19,28 @@ import { readJson, runScript, tempDir, writeJson } from './helpers.mjs';
 test('an update refuses to overwrite a state another process created mid-run (i19)', async (t) => {
   const dir = tempDir(t);
   const statePath = join(dir, 'briefing-state.json');
-  // Enough items that reading and validating them outlasts the 120 ms that a
-  // competing process waits before creating the file.
+  // Every entry is unique and the batch is large, so reading and validating the
+  // index takes far longer than the competing process needs to start up and
+  // write: the race is decided by the sizes, not by a sleep. (A short delay
+  // against node's own startup was a race the competing write always lost, which
+  // is why this test could pass whether or not the guard worked.)
   const items = [];
-  for (let i = 0; i < 40000; i++) items.push({ title: 'Story ' + i, section: 'global', aspect: 'Economy', outlet: 'BBC', primaryUrl: 'https://e/' + i, flags: [], watch: false });
+  for (let i = 0; i < 400000; i++) items.push({ title: 'Story ' + i, section: 'global', aspect: 'Economy', outlet: 'BBC', primaryUrl: 'https://e/' + i, flags: [], watch: false });
   const itemsPath = writeJson(join(dir, '.items.json'), items);
   assert.ok(!statSync(statePath, { throwIfNoEntry: false }), 'the state must not exist when update starts');
 
   const payload = JSON.stringify({ version: 2, lastBriefingAt: new Date(Date.now() - 5 * 3600000).toISOString(), lastBriefingDate: '2026-10-06', window: null, plannedWindow: null, items: [], watchlist: [] });
   const child = spawn(process.execPath, ['-e',
-    'setTimeout(() => require("fs").writeFileSync(process.argv[1], process.argv[2]), 120)',
+    'setTimeout(() => require("fs").writeFileSync(process.argv[1], process.argv[2]), 150)',
     statePath, payload], { stdio: 'ignore' });
   t.after(() => child.kill('SIGKILL'));
 
-  const res = runScript('update-state.mjs', ['update', '--state', statePath, '--items', itemsPath, '--date', '2026-10-07'], { timeout: 60000 });
+  const res = runScript('update-state.mjs', ['update', '--state', statePath, '--items', itemsPath, '--date', '2026-10-07'], { timeout: 120000 });
   // Regression: the guard was skipped when the file was absent at start, so a
   // state committed during the run was overwritten silently.
-  if (res.status !== 0) {
-    assert.equal(res.status, 2, res.stdout + res.stderr);
-    assert.match(res.stderr, /did not exist when this command started but does now/);
-    assert.equal(readJson(statePath).items.length, 0, 'the competing state is left as it was');
-  } else {
-    assert.equal(readJson(statePath).items.length, 40000);
-  }
+  assert.equal(res.status, 2, res.stdout + res.stderr);
+  assert.match(res.stderr, /did not exist when this command started but does now/);
+  assert.equal(readJson(statePath).items.length, 0, 'the competing state is left as it was');
 });
 
 test('the two marks the run-start promise can break are refused (i20)', (t) => {

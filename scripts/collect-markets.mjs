@@ -88,6 +88,9 @@ function message(err) {
   return String((err && err.message) || err);
 }
 
+// The same ceiling the curl transport's maxBuffer enforces.
+const QUOTE_MAX_BYTES = 8 * 1024 * 1024;
+
 function curlJson(url, ms) {
   const seconds = String(Math.max(5, Math.ceil(ms / 1000)));
   // -f so an HTTP error is reported as one. Without it curl exits 0 on a 404
@@ -110,7 +113,16 @@ async function getJson(url, ms) {
         headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) daily-news-briefing' },
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      return await res.json();
+      // As in fetch-feeds: the curl path is bounded, this one was not.
+      const declared = Number(res.headers.get('content-length'));
+      if (Number.isFinite(declared) && declared > QUOTE_MAX_BYTES) {
+        throw new Error('quote body ' + declared + ' bytes exceeds the ' + QUOTE_MAX_BYTES + '-byte cap');
+      }
+      const text = await res.text();
+      if (text.length > QUOTE_MAX_BYTES) {
+        throw new Error('quote body ' + text.length + ' bytes exceeds the ' + QUOTE_MAX_BYTES + '-byte cap');
+      }
+      return JSON.parse(text);
     } finally {
       clearTimeout(timer);
     }

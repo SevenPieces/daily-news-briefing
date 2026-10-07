@@ -73,11 +73,18 @@ function arg(name, fallback) {
 // exists to remove.
 function readRunStart(path) {
   try {
+    // The contract calls it a file. A directory also has an mtime, so a mistyped
+    // path would otherwise be accepted as a briefing start.
+    const st = statSync(path);
+    if (!st.isFile()) {
+      process.stderr.write('update-state: --run-start ' + path + ' is not a file\n');
+      process.exit(2);
+    }
     // mtimeMs is a float and a date is an integer: rounding at one millisecond
     // is what makes the mark one instant. Truncating the float let two reads of
     // one file disagree by 1ms, so the header's end and the stored baseline
     // could differ by that millisecond.
-    return new Date(Math.round(statSync(path).mtimeMs));
+    return new Date(Math.round(st.mtimeMs));
   } catch (err) {
     process.stderr.write('update-state: cannot stat the --run-start file ' + path + ': '
       + String((err && err.message) || err) + '\n'
@@ -348,8 +355,8 @@ function main() {
 
   if (command === 'plan') {
     let state = raw && typeof raw === 'object' ? raw : null;
-    if (state && state.items !== undefined && state.items !== null && !Array.isArray(state.items)
-        && typeof state.items !== 'object') {
+    if (state && state.items !== undefined && !Array.isArray(state.items)
+        && (state.items === null || typeof state.items !== 'object')) {
       process.stderr.write('update-state: ' + statePath + ' has an "items" field that is '
         + typeof state.items + ', not an array or an object. Nothing was written; correct the file by hand,'
         + ' or delete it to start fresh.\n');
@@ -534,18 +541,37 @@ function main() {
   // exactly the announced-end/stored-baseline drift this change set removes.
   const verdict = classifyPlannedWindow(state, baseline, now);
   if (verdict.reason) {
+    // The fallback is named by what it actually is: with a --run-start mark the
+    // end is the mark, not this shell's clock, and the old message claimed the
+    // clock while the state stored the mark.
+    const fallback = arg('--run-start', null) === null
+      ? 'this run\'s clock (' + nowIso + ')' : 'the --run-start mark instead';
     process.stderr.write('update-state: the recorded planned window ends ' + state.plannedWindow.until + ', which is '
-      + verdict.reason + ', so it is ignored and coverage would end at this run\'s clock (' + nowIso + ') instead.\n');
+      + verdict.reason + ', so it is ignored and coverage would end at ' + fallback + '.\n');
   }
   const plannedEnd = verdict.plannedEnd;
   // Coverage ends where the briefing started when the run gives its start mark,
   // and at this command's own clock otherwise. Reading the same mark plan read
   // keeps the announced end, the stored baseline and the run's real start one
   // instant: update runs minutes after plan, and its clock would otherwise
-  // become the next window's start.
+  // become the next window's start. The mark is only read when it is needed, so
+  // an update that already has an end does not require a file it will not use.
   const runStartPath = arg('--run-start', null);
-  const fallbackEnd = runStartPath === null ? now : readRunStart(runStartPath);
-  const coverageEnd = plannedEnd || fallbackEnd;
+  const fallbackEnd = plannedEnd ? plannedEnd : (runStartPath === null ? now : readRunStart(runStartPath));
+  // A mark the shared predicate would call impossible - more than minutes ahead
+  // of this clock - must not become the baseline: the next run would compute a
+  // negative window and exit 3 until real time caught up with the corrupt
+  // baseline. --run-start is a promise about when the run began, so a broken
+  // promise is refused rather than written.
+  if (!plannedEnd && fallbackEnd.getTime() > now.getTime() + CLOCK_SKEW_TOLERANCE_MS) {
+    process.stderr.write('update-state: the --run-start mark ends coverage at ' + fallbackEnd.toISOString()
+      + ', which is more than ' + (CLOCK_SKEW_TOLERANCE_MS / 60000) + ' minutes ahead of this clock ('
+      + nowIso + '), so accepting it would put the baseline in the future and wedge every later run. '
+      + 'Nothing was written. A host clock that stepped backwards and a mark this run did not write are the '
+      + 'two causes; check the mark before re-running.\n');
+    process.exit(3);
+  }
+  const coverageEnd = fallbackEnd;
   const window = planWindow(state.lastBriefingAt, coverageEnd);
   const force = process.argv.includes('--force');
 
@@ -679,6 +705,24 @@ function main() {
   // anything committed in between: the payload is a full replacement, so
   // overwriting would drop a baseline or an item index this run never saw. A
   // different --out is a fresh target with no previous content to lose.
+  // A file that did not exist when this command started, but does now, is
+  // another process's committed state: re-reading and comparing is the only way
+  // to see it, because there is no text to compare against from the first read.
+  if (outPath === statePath && !loaded.exists) {
+    try {
+      readFileSync(statePath, 'utf8');
+      process.stderr.write('update-state: ' + statePath + ' did not exist when this command started but does now '
+        + '(another plan or update created it), so this update refuses to overwrite a state it never read. '
+        + 'Nothing was written; re-run plan and update.\n');
+      process.exit(2);
+    } catch (err) {
+      if (err && err.code !== 'ENOENT') {
+        process.stderr.write('update-state: cannot re-read ' + statePath + ' before creating it: '
+          + String((err && err.message) || err) + '\n');
+        process.exit(2);
+      }
+    }
+  }
   if (outPath === statePath && loaded.exists) {
     let current;
     try {

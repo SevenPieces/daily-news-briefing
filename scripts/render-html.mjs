@@ -4,7 +4,7 @@
 // Inline CSS and JS only; the result opens correctly from file:// offline.
 
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { STORY_SECTIONS, isStoryLine, sectionOf } from './lib/sections.mjs';
+import { STORY_SECTIONS, headingText, isHeading, isStoryLine, sectionOf } from './lib/sections.mjs';
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(name);
@@ -241,10 +241,10 @@ for (const raw of lines) {
   if (line.startsWith('# ')) continue;
   if (line.startsWith('_') && line.trim().endsWith('_')) continue;
 
-  if (line.startsWith('## ')) {
+  if (isHeading(line, 2)) {
     closeSection(); flushTable();
     secIndex++;
-    const name = line.slice(3).trim();
+    const name = headingText(line);
     currentSection = name;
     // A story line is counted against the aspect it sits under, and only while
     // it sits under one. Without this reset a story in a section with no
@@ -260,7 +260,7 @@ for (const raw of lines) {
     continue;
   }
 
-  if (line.startsWith('### ')) {
+  if (isHeading(line, 3)) {
     closeDetails(); flushTable();
     aspIndex++;
     // The Coverage note's one allowed '### Additional notes / 补充说明' renders as
@@ -268,7 +268,7 @@ for (const raw of lines) {
     // aspects: 15 for the contract's 14 (2026-10-01, 10-02, 10-04). The id
     // counter still advances for every heading, so ids stay unique.
     if (sectionOf(currentSection) === 'global' || sectionOf(currentSection) === 'china') aspectCount++;
-    const name = line.slice(4).trim();
+    const name = headingText(line);
     currentAspect = 'c' + aspIndex;
     counts[currentAspect] = counts[currentAspect] || 0;
     // The count is filled in after the document is assembled: at this point no
@@ -320,8 +320,15 @@ closeSection();
 
 const topicsHtml = topics.map((t) => '<a class="lvl' + t.level + '" href="#' + t.id + '">' + esc(t.name) + '</a>').join('');
 let body = html.join('\n');
+// Every token is consumed exactly once. replaceAll is wrong (a literal '%%c0%%'
+// typed into a summary would move the count) and replace() is worse: the first
+// occurrence wins, so a token appearing earlier in the text left the real aspect
+// span unsubstituted and printed '%%c2%%' in the deliverable. The token is
+// consumed at its first occurrence and removed from the text entirely.
 for (const token of countTokens) {
-  body = body.replace('%%' + token + '%%', String(counts[token] || 0));
+  const placeholder = '%%' + token + '%%';
+  const at = body.indexOf(placeholder);
+  if (at >= 0) body = body.slice(0, at) + String(counts[token] || 0) + body.slice(at + placeholder.length);
 }
 
 const css = [

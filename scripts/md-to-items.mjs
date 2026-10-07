@@ -93,6 +93,13 @@ function main() {
     process.exit(2);
   }
   const outPath = arg('--out', join(dirname(mdPath), '.items.json'));
+  // --out pointing at the input would replace the briefing with its own index
+  // and exit 0: the read-before-remove order fixed the failure, not the damage.
+  if (outPath === mdPath) {
+    process.stderr.write('md-to-items: --out names the input file ' + mdPath
+      + '; the briefing must not be overwritten by its index. Pass a different --out.\n');
+    process.exit(2);
+  }
   // The input is read before anything is removed. Deleting first meant a
   // mistyped path or an unreadable briefing destroyed the previous index and
   // then exited 2, so the failure cost state the run never got back.
@@ -128,10 +135,12 @@ function main() {
   }
 
   const items = [];
+  let lineNo = 0;
   let headlineLess = 0;
   let section = '';
   let aspect = '';
   for (const raw of md.split(/\r?\n/)) {
+    lineNo++;
     const line = raw.replace(/\s+$/, '');
     if (isHeading(line, 2)) {
       const mapped = sectionOf(headingText(line));
@@ -174,6 +183,10 @@ function main() {
     });
   }
 
+  if (headlineLess) {
+    process.stderr.write('md-to-items: ' + headlineLess + ' story-shaped line(s) in ' + mdPath
+      + ' carry no headline; a headline is the story line\'s first element\n');
+  }
   if (!items.length) {
     process.stderr.write('md-to-items: no stories parsed from ' + mdPath
       + (headlineLess ? ' - ' + headlineLess + ' story-shaped line(s) carry no headline'

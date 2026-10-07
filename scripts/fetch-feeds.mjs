@@ -142,6 +142,9 @@ function httpError(status, statusText, url) {
   return err;
 }
 
+// The same ceiling the curl transport's maxBuffer enforces.
+const FEED_MAX_BYTES = 16 * 1024 * 1024;
+
 function curlBuffer(url, ms) {
   const seconds = String(Math.max(5, Math.ceil(ms / 1000)));
   // -f so a 4xx/5xx is an error on this transport too: when fetch is
@@ -162,7 +165,18 @@ async function fetchText(url, ms) {
       // A 404/500 body is not a feed. The status is authoritative, so it must
       // not reach the parser, nor be retried through curl as content.
       if (!res.ok) throw httpError(res.status, res.statusText, url);
-      return decodeBuffer(Buffer.from(await res.arrayBuffer()));
+      // The curl path is bounded by maxBuffer; this one buffered whatever the
+      // host sent. A declared length over the cap is refused before a byte of
+      // the body is read, so an unbounded feed cannot exhaust the run's memory.
+      const declared = Number(res.headers.get('content-length'));
+      if (Number.isFinite(declared) && declared > FEED_MAX_BYTES) {
+        throw new Error('feed body ' + declared + ' bytes exceeds the ' + FEED_MAX_BYTES + '-byte cap');
+      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length > FEED_MAX_BYTES) {
+        throw new Error('feed body ' + buf.length + ' bytes exceeds the ' + FEED_MAX_BYTES + '-byte cap');
+      }
+      return decodeBuffer(buf);
     } finally {
       clearTimeout(timer);
     }
@@ -239,8 +253,14 @@ async function main() {
   // window believed it had filtered and reported the raw string as its window.
   let since = null;
   if (sinceRaw) {
+    // Shape and calendar, as update-state's --date validates: Date.parse
+    // normalises 2026-02-30 to March 2, so a mistyped window would be applied
+    // two days off while the run believed it had filtered.
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(sinceRaw);
+    const realDate = m && new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).toISOString().slice(0, 10)
+      === m[1] + '-' + m[2] + '-' + m[3];
     since = new Date(sinceRaw);
-    if (Number.isNaN(since.getTime())) {
+    if (Number.isNaN(since.getTime()) || !realDate) {
       process.stderr.write('fetch-feeds: --since needs a date the run can compare against, got "'
         + sinceRaw + '"; pass plan\'s window.since\n');
       process.exit(2);
@@ -248,9 +268,14 @@ async function main() {
   }
   const extra = arg('--feeds', '').split(',').map((s) => s.trim()).filter(Boolean);
 
-  const feeds = DIRECT_FEEDS.slice();
-  for (const q of GLOBAL_QUERIES) feeds.push({ url: googleNews(q.q, 'global'), outlet: 'Google News', section: 'global', aspect: q.aspect });
-  for (const q of CHINA_QUERIES) feeds.push({ url: googleNews(q.q, 'china'), outlet: 'Google News', section: 'china', aspect: q.aspect });
+  // --only names the feeds for this run: the default pool is skipped, so a run
+  // (or a test) can exercise one feed without fetching every configured one.
+  const only = process.argv.includes('--only');
+  const feeds = only ? [] : DIRECT_FEEDS.slice();
+  if (!only) {
+    for (const q of GLOBAL_QUERIES) feeds.push({ url: googleNews(q.q, 'global'), outlet: 'Google News', section: 'global', aspect: q.aspect });
+    for (const q of CHINA_QUERIES) feeds.push({ url: googleNews(q.q, 'china'), outlet: 'Google News', section: 'china', aspect: q.aspect });
+  }
   for (const url of extra) feeds.push({ url, outlet: '', section: '', aspect: '' });
 
   const results = await Promise.all(feeds.map((f) => collect(f, ms)));

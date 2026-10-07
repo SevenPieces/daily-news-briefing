@@ -39,8 +39,8 @@ Compute the window deterministically with the state script before collecting:
 - **Never ask the user which window to use.** The rule is identical in every
   run, interactive or not.
 - The header always prints the real coverage window, in one of three shapes. An
-  uncapped window runs from the previous briefing to now and names its real
-  length:
+  uncapped window runs from the previous briefing to this briefing's own start
+  and names its real length:
   `Last briefing 2026-09-08 - covering latest 48h (2026-09-08 17:00 ->
   2026-09-10 17:00 Asia/Shanghai)`. A capped window prints 72h and then the
   skipped span:
@@ -449,8 +449,8 @@ as `(quiet - 今日无重要新闻)`.
 
 ## 6. Quality gate
 
-- Window matches the rule: previous briefing to now, capped at 72h; 24h when
-  there is no previous briefing; no question was asked.
+- Window matches the rule: previous briefing's start to this briefing's start,
+  capped at 72h; 24h when there is no previous briefing; no question was asked.
 - Every item has a primary link and an in-window publication time.
 - Headlines are cited **verbatim** from the publisher: no rewording, no
   truncation, no translation.

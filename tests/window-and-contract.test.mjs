@@ -22,6 +22,14 @@ test('the window rule names the briefing start, and no document still ends it at
   // plan invocation, so consecutive briefings measured to different events.
   assert.ok(!/from its timestamp to now/.test(skill),
     'SKILL.md must not end the window at the plan invocation');
+  // The first fix left three other "to now" clauses in place - SKILL.md's
+  // header shapes and quality gate, and README's usage paragraph - so the
+  // normative sentence was right and the surrounding prose still described the
+  // old rule. The check is the shared phrasing, not one audit's exact string.
+  for (const [name, text] of [['SKILL.md', skill], ['README.md', doc('README.md')], ['reference/state-schema.md', schema]]) {
+    assert.ok(!/briefing to now|timestamp to now/.test(text),
+      name + ' must not describe the window as running to now');
+  }
   assert.match(skill, /the instant the briefing\s+started/,
     'SKILL.md must say the window ends at the briefing start');
   assert.match(schema, /run start mark/,

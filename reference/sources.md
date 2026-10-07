@@ -126,6 +126,15 @@ reason is a licence gate.)
 
 ## Reading an article page
 
+Run the collectors with `node scripts/collect-markets.mjs [--out FILE] [--instruments a,b,c]`
+(default: the whole symbol map in the script) and
+`node scripts/fetch-feeds.mjs [--since ISO] [--out FILE] [--feeds url1,url2]`.
+Both accept `--timeout MS`. `collect-markets` exits 2 when no known instrument was
+requested and 1 when every requested instrument came back unavailable; `fetch-feeds`
+exits 1 when every feed failed, and 2 on a `--since` it cannot parse or a
+non-numeric `--timeout`. Build a window with the state script, not by hand:
+`--since` is plan's `window.since`.
+
 Use `scripts/fetch-page.mjs`, which varies the header profile and transport,
 and reports which date field it used:
 
@@ -154,7 +163,9 @@ fields it saw and refused, and `maxBody` for the cap in effect - and
 `error` instead of the content fields when a URL could not be fetched. `--text`
 adds the stripped page text; `--out FILE` writes the JSON to a file. The top
 level also carries `rounds`, `profiles` and `maxBody`. It exits 0 only when every URL was
-fetched, 1 when any failed, and 2 on a usage error or an unreadable file.
+fetched, 1 when any failed - including a transfer curl could not finish, which is
+a transport failure rather than a partial body - and 2 on a usage error, an
+unreadable file, or an unwritable `--out`.
 
 - **Pass `--text` to read an article's body.** It is the flag that returns the
   page text, truncated at 1500 characters, while the `textLength` the tool
@@ -189,8 +200,9 @@ fetched, 1 when any failed, and 2 on a usage error or an unreadable file.
 - **A 200 whose text is unreadable is not a fetch.** A page that is not UTF-8
   (GBK or GB18030) decodes as mojibake unless its charset is honoured, so
   `fetch-page.mjs` reads the charset from the content-type header, falling back
-  to the page's own `<meta>`, and probes the bytes themselves when the page
-  declares nothing, reporting the encoding it decoded with as `charset`. A page
+  to the page's own `<meta>`, and probes the bytes themselves - the probe runs first
+  and unconditionally, so a page whose bytes are valid UTF-8 is read as UTF-8
+  whatever it declares - reporting the encoding it decoded with as `charset`. A page
   the reader reports as `garbled` has yielded no article body: record the item as
   `[prov:link]`, report it as a body-less fetch in the
   run-level gate notes with the failed charset in `gateNote`, and never upgrade
@@ -312,12 +324,15 @@ a run that lost a source can be audited after the fact:
 | url | the feed URL as configured, or as passed to `--feeds` |
 | outlet, section | the feed's configuration; empty for a one-off `--feeds` URL |
 | status | `ok` when the feed was fetched and items were parsed, `error` otherwise |
-| count | items parsed from that feed (0 on error) |
+| count | items parsed from that feed; 0 on error, and 0 with status `error` when items parsed but none carried a title |
 | error | the failure message - `no items parsed`, or `HTTP <status> <statusText> for <url>` - empty on success |
 
 A non-2xx response is an error, not content: the status goes in `error` and the
 body is never parsed as a feed. A feed that is not UTF-8 is decoded as gb18030
-before latin1, so a GBK feed does not arrive as mojibake. When every feed in
+before latin1. gb18030 covers GBK; a feed in another legacy encoding (Big5, Shift_JIS)
+can still decode cleanly into wrong characters, and unlike `fetch-page.mjs` the
+collector has no `garbled` flag - treat a CJK feed whose text reads as nonsense as a
+gate note, not as clean content. When every feed in
 `feeds` is an error, the collector writes one
 `fetch-feeds: all N feeds failed; itemCount M` line to stderr and exits 1; a
 partial success exits 0 and leaves the audit to the `feeds` records.

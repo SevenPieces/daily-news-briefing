@@ -3,7 +3,7 @@
 // Zero dependencies. Usage: node render-html.mjs briefing.md [--out briefing.html]
 // Inline CSS and JS only; the result opens correctly from file:// offline.
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { STORY_SECTIONS, isStoryLine, sectionOf } from './lib/sections.mjs';
 
 function arg(name, fallback) {
@@ -180,6 +180,9 @@ const outPath = arg('--out', mdPath.replace(/\.md$/, '') + '.html');
 let md;
 try {
   md = readFileSync(mdPath, 'utf8');
+  // A UTF-8 BOM is not content: it used to reach the title and the first heading
+  // as U+FEFF, and a Markdown file saved by a Windows editor starts with one.
+  if (md.charCodeAt(0) === 0xFEFF) md = md.slice(1);
 } catch (err) {
   console.error('render-html: cannot read ' + mdPath + ': ' + String((err && err.message) || err));
   process.exit(2);
@@ -406,7 +409,17 @@ const doc = '<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8"
 // --out naming a directory or an unwritable path used to exit 1 with six frames
 // of Node internals and no message.
 try {
-  writeFileSync(outPath, doc, { mode: 0o644 });
+  // The deliverable is written like the state file: to a temp name in the same
+  // directory and renamed over the target, so an interrupted or short write can
+  // never leave a truncated HTML at the delivered path.
+  const tmp = outPath + '.' + process.pid + '.tmp';
+  try {
+    writeFileSync(tmp, doc, { mode: 0o644 });
+    renameSync(tmp, outPath);
+  } catch (err) {
+    try { unlinkSync(tmp); } catch { /* nothing to remove */ }
+    throw err;
+  }
 } catch (err) {
   process.stderr.write('render-html: cannot write ' + outPath + ': ' + String((err && err.message) || err) + '\n');
   process.exit(2);

@@ -113,7 +113,10 @@ function readState(path) {
 // stays on one filesystem and is atomic - and is renamed over the target. On
 // failure the temp is removed and the previous state is left intact.
 function writeStateAtomic(path, data) {
-  const tmp = path + '.' + process.pid + '.tmp';
+  // No pid in the name: a temp file a killed write left behind must not pile up
+  // beside the state forever, and this pass is already serialised against a
+  // concurrent writer by the read-modify-write check.
+  const tmp = path + '.tmp';
   try {
     // The state is local state, not a deliverable: explicit 0600 rather than the
     // process umask, which made it group-writable under a 0002 umask.
@@ -283,7 +286,9 @@ function toV2(state) {
       primaryUrl: it.primaryUrl || '',
       flags: Array.isArray(it.flags) ? it.flags : [],
       watch: Boolean(it.watch),
-      date: seen ? dateKey(seen) : '',
+      // A missing or unparseable lastSeen would otherwise blank this entry's date,
+      // and the watchlist's earliest-date rule would keep the blank one.
+      date: seen && dateKey(seen) ? dateKey(seen) : (it.date || ''),
       lastSeen: lastSeen,
     });
   }

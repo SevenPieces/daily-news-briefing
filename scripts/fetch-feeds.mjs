@@ -211,6 +211,12 @@ async function collect(feed, ms) {
       });
     }
     record.count = items.length;
+    // 'ok' with count 0 used to mean either an idle feed or a feed whose every
+    // item lacked a title. The audit record says which, as the registry documents.
+    if (!items.length) {
+      record.status = 'error';
+      record.error = blocks.length + ' item(s) parsed but none carried a title';
+    }
   } catch (err) {
     record.status = 'error';
     record.error = String((err && err.message) || err);

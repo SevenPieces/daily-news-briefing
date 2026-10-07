@@ -194,7 +194,10 @@ snapshot, Watchlist, Coverage note, Sources) are bilingual. The China section co
 does not count as a second outlet - a 央广网 page reprinting 央视新闻 is one
 outlet, not two - because it corroborates nothing the page's own producer did
 not publish, and labelling it otherwise is the relabel the story grammar
-forbids. This rule takes precedence over the placement tie-break below: a story **about** Hong Kong, Taiwan or Macau belongs to the China section wherever the event happens, so the place-of-event test decides only the cross-border stories this rule does not already assign (for example, US-China trade decided in Washington stays in Global).
+forbids. When a page's host and its source line name different publishers, the
+label names the outlet whose page carries the text, not the originating body;
+that origin is disclosed in the summary, and the republication rule above still
+makes it one outlet. This rule takes precedence over the placement tie-break below: a story **about** Hong Kong, Taiwan or Macau belongs to the China section wherever the event happens, so the place-of-event test decides only the cross-border stories this rule does not already assign (for example, US-China trade decided in Washington stays in Global).
 
 **Placement tie-break.** The place the event happens decides the section. A
 Global outlet covering a China-subject policy story whose decision is made
@@ -240,7 +243,9 @@ the number of story lines when no line is repeated.
   behind it is recorded separately as `requests` in `.fetch-ledger.json` (see
   `reference/research-input.md`), so state the URL count and the request count
   together in the variable part when the run is near the top of the band - one
-  unresponsive URL can cost eight requests and up to 8 x `--timeout`. Discovery
+  unresponsive URL can cost eight requests and up to 8 x `--timeout`; when the
+  count is far above the band, the number alone is the disclosure, and no
+  further justification is owed. Discovery
   index and section pages are not article-page fetches, and neither are the
   deterministic collectors' polls - the feed URLs in `.feeds.json` and the market
   instruments in `.markets.json`;
@@ -250,12 +255,13 @@ the number of story lines when no line is repeated.
 - the stale-data explanation - any market row whose as-of time is older than the
   run, and why;
 - other disclosures - a paywalled item summarized from its headline alone because
-  its feed carried no description, and any archive attempt.
+  its feed carried no description, the items dropped for a missing clock time, and
+  any archive attempt.
 
 For brevity a label with a number carries the meaning alone, and the fixed part in
 that shape is:
 
-    Story lines: 31 | full: 23 | feed: 8 | link: 0.
+    story lines: 31 | full: 23 | feed: 8 | link: 0.
     Fetches: 42 URLs / 56 requests (guidance 20-30).
     Quiet: China 科技 (无重大新闻).
     Stale rows: CSI 300, Shanghai Composite, Shenzhen Component (2026-09-30 close, holiday).
@@ -296,8 +302,8 @@ used to take whole sections out of the gates' scope in silence.
 The note is short labelled lines, not prose - the fixed part above states each
 item as one line, and the variable part is at most one or two sentences. Its one
 optional sub-heading is `### Additional notes / 补充说明`, at most one, after the
-fixed part, for notes that read better in Chinese, under the same rule: one short
-line, not a paragraph. Both gates refuse any other sub-heading there and refuse a
+fixed part, for any note worth noting whatever language it reads best in, under
+the same rule: one short line, not a paragraph. Both gates refuse any other sub-heading there and refuse a
 story-shaped bullet anywhere in the note. A run used
 `### Additional notes / 补充说明` on 2026-09-30, which nothing policed before.
 

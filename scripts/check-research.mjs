@@ -276,7 +276,13 @@ function recordProblems(rec, window) {
     if (headline) add('headline', headline);
   }
 
-  if (isFilled(rec.provenance) && !['full', 'feed', 'link'].includes(rec.provenance)) {
+  if (!isFilled(rec.provenance)) {
+    // The schema marks provenance Required=yes: without this branch a record
+    // carrying no marker at all passed, and the briefing's own gate - which
+    // requires exactly one marker per story line - was then the first thing to
+    // catch it, after the Markdown had been written.
+    add('provenance', 'missing - full, feed or link');
+  } else if (typeof rec.provenance !== 'string' || !['full', 'feed', 'link'].includes(rec.provenance)) {
     add('provenance', 'not full, feed or link: ' + JSON.stringify(rec.provenance));
   }
   // full rests on the page's own article body, and textLength is the evidence

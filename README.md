@@ -64,8 +64,9 @@ Ask for it in plain language: "today's briefing", "global and China news", or a
 catch-up run after several missed days.
 
 The coverage window is a rule, not a question. The skill computes it with the
-state script and **never asks**: from the previous briefing to now, capped at the
-most recent 72 hours, or the latest 24 hours when there is no previous briefing.
+state script and **never asks**: from the previous briefing's start to this
+briefing's start, capped at the most recent 72 hours, or the latest 24 hours when
+there is no previous briefing.
 When the cap bites, the coverage note says how much was skipped.
 
 A briefing contains two sections across seven aspects (economy, politics,

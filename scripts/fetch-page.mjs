@@ -143,7 +143,11 @@ function usage(msg) {
 // apply is worse than a usage error.
 function parseBytes(raw, origin) {
   const n = Number(raw);
-  if (!Number.isFinite(n) || n <= 0) usage(origin + ' needs a positive byte count, got "' + raw + '"');
+  // Whole numbers only: '0.5' passed the positive check, floored to 0, and the
+  // cap then refused every response with "exceeds the 0 byte cap".
+  if (!Number.isFinite(n) || n <= 0 || !Number.isInteger(n)) {
+    usage(origin + ' needs a positive byte count, got "' + raw + '"');
+  }
   return Math.floor(n);
 }
 
@@ -155,13 +159,21 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--text') { opts.text = true; continue; }
     if (a === '--retries' || a === '--timeout' || a === '--max-body' || a === '--out') {
+      // The value must not be the next flag. A negative-looking token is still
+      // refused, and so is a value that starts a new option - swallowing it made
+      // "--retries --timeout 5000" parse the timeout as the retry count.
       const v = argv[++i];
-      if (v === undefined || v.startsWith('-')) usage(a + ' needs a value');
+      if (v === undefined || (v.startsWith('-') && !/^-?\d/.test(v))) usage(a + ' needs a value');
       if (a === '--out') { opts.out = v; continue; }
       if (a === '--max-body') { opts.maxBody = parseBytes(v, a); continue; }
       const n = Number(v);
-      if (!Number.isFinite(n) || n <= 0) usage(a + ' needs a positive number, got "' + v + '"');
-      if (a === '--retries') opts.retries = Math.floor(n); else opts.timeout = Math.floor(n);
+      // Whole numbers only: 0.5 passed the positive check, floored to 0, and
+      // was then used - "--retries 0.5" spent zero attempts and reported
+      // "exhausted 0 attempt(s)", and "--timeout 0.5" timed out instantly.
+      if (!Number.isFinite(n) || n <= 0 || !Number.isInteger(n)) {
+        usage(a + ' needs a positive whole number, got "' + v + '"');
+      }
+      if (a === '--retries') opts.retries = n; else opts.timeout = n;
       continue;
     }
     if (a.startsWith('--')) usage('unknown option ' + a);
@@ -758,10 +770,23 @@ function viaCurl(url, ms, profile) {
   // reason, and the ladder keeps going. The file is not read on that path at
   // all, because curl creates it only for a response it actually received.
   const status = trailer ? Number(trailer[1]) : 0;
-  if (!trailer || status === 0) {
+  // curl prints the trailer for a response whose body it could not finish
+  // reading, so a status is not by itself proof of a complete response. Exit 18
+  // is "end of response with N bytes missing" (a cut connection, or a declared
+  // length never delivered) and exit 28 is a timeout mid-body; both leave a
+  // partial file. Reporting that as ok:true handed the agent a truncated page to
+  // cite as a full-provenance body - a 202065-byte response truncated after 2065
+  // bytes came back ok, status 200. A partial read is a transport failure, so the
+  // ladder retries it and the run records a failed fetch, not a half-read one.
+  const incomplete = exitCode === 18 || exitCode === 28;
+  if (!trailer || status === 0 || incomplete) {
     return {
       status: 0, buffer: Buffer.alloc(0), via: 'curl', contentType: null,
-      transportError: true, cause: 'curl exit ' + exitCode + ' (' + curlCause(exitCode) + ')',
+      transportError: true,
+      cause: incomplete
+        ? 'curl exit ' + exitCode + ' (' + curlCause(exitCode) + '): the response was truncated after '
+          + size + ' byte(s), so no complete body was obtained'
+        : 'curl exit ' + exitCode + ' (' + curlCause(exitCode) + ')',
     };
   }
   return { status, buffer: readFileSync(bodyFile), via: 'curl', contentType: trailer[2] || null };

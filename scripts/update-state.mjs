@@ -1,13 +1,18 @@
 #!/usr/bin/env node
 // Continuity and coverage-window logic for the daily-news-briefing skill.
 // Zero dependencies. Usage:
-//   node update-state.mjs plan   --state FILE
-//   node update-state.mjs update --state FILE --items FILE [--out FILE] [--date YYYY-MM-DD] [--force]
+//   node update-state.mjs plan   --state FILE [--run-start FILE]
+//   node update-state.mjs update --state FILE --items FILE [--out FILE] [--date YYYY-MM-DD] [--run-start FILE] [--force]
 //
 // Window rule (never prompts):
-//   previous briefing exists -> from its timestamp to now, capped at 72h
+//   previous briefing exists -> from its timestamp to the briefing's own start, capped at 72h
 //   no previous briefing     -> the latest 24h
 //
+// The window's end is the instant the briefing started - the mtime of the run
+// start mark Step 1 writes, passed as --run-start - not the instant a command
+// ran. Without the flag both commands fall back to their own clock, which is
+// what a direct script invocation gets.
+
 // plan records the window it computes in the state as plannedWindow, and update
 // closes coverage at that recorded end rather than at its own clock. The state
 // holds the coverage baseline and a seven-day index of recent stories only: it
@@ -57,6 +62,38 @@ function arg(name, fallback) {
 // with exit 0 and nothing on stderr. Only a missing file is a genuine first run;
 // every other failure - a parse error, or a read error such as EACCES - names
 // the path and exits 2 from both commands, before anything is written.
+// The instant the run began, not the instant a command ran. Step 1 of the skill
+// writes $STAGE/.run-start before anything else, and both the plan that
+// announces the window and the update that closes it read that one mark, so the
+// window is bounded by when the briefing started rather than by when an
+// artifact was generated: a run that takes minutes - or replays Step 2 after a
+// note fix - no longer lengthens its own window or shifts the next baseline.
+// The file's mtime is the mark; the contract requires it to exist when the flag
+// is passed, because an absent mark silently reinstates exactly the drift this
+// exists to remove.
+function readRunStart(path) {
+  try {
+    // The contract calls it a file. A directory also has an mtime, so a mistyped
+    // path would otherwise be accepted as a briefing start.
+    const st = statSync(path);
+    if (!st.isFile()) {
+      process.stderr.write('update-state: --run-start ' + path + ' is not a file\n');
+      process.exit(2);
+    }
+    // mtimeMs is a float and a date is an integer: rounding at one millisecond
+    // is what makes the mark one instant. Truncating the float let two reads of
+    // one file disagree by 1ms, so the header's end and the stored baseline
+    // could differ by that millisecond.
+    return new Date(Math.round(st.mtimeMs));
+  } catch (err) {
+    process.stderr.write('update-state: cannot stat the --run-start file ' + path + ': '
+      + String((err && err.message) || err) + '\n'
+      + 'The run start mark is written by the run itself (Step 1 writes $STAGE/.run-start); '
+      + 'without it the window would end at this command\'s own clock, which is the drift the flag removes.\n');
+    process.exit(2);
+  }
+}
+
 function readState(path) {
   let text;
   try {
@@ -83,7 +120,10 @@ function readState(path) {
 // stays on one filesystem and is atomic - and is renamed over the target. On
 // failure the temp is removed and the previous state is left intact.
 function writeStateAtomic(path, data) {
-  const tmp = path + '.' + process.pid + '.tmp';
+  // No pid in the name: a temp file a killed write left behind must not pile up
+  // beside the state forever, and this pass is already serialised against a
+  // concurrent writer by the read-modify-write check.
+  const tmp = path + '.tmp';
   try {
     // The state is local state, not a deliverable: explicit 0600 rather than the
     // process umask, which made it group-writable under a 0002 umask.
@@ -230,6 +270,15 @@ function usablePlannedWindow(state, baseline, now) {
 function toV2(state) {
   const next = Object.assign({}, state);
   if (Array.isArray(next.items)) return next;
+  // A present-but-unusable `items` is a corrupt index, not an empty one: a
+  // string, number or null used to be read as "no items yet", so update
+  // rewrote the file with items: [] and exited 0 - the same silent loss the
+  // unparseable-file rule at the top of this file exists to refuse.
+  if (next.items !== undefined && !Array.isArray(next.items)
+      && (next.items === null || typeof next.items !== 'object')) {
+    throw new Error('its "items" field is ' + (next.items === null ? 'null' : typeof next.items)
+      + ', not an array or an object');
+  }
   const keyed = next.items && typeof next.items === 'object' ? next.items : {};
   const items = [];
   for (const key of Object.keys(keyed)) {
@@ -244,7 +293,9 @@ function toV2(state) {
       primaryUrl: it.primaryUrl || '',
       flags: Array.isArray(it.flags) ? it.flags : [],
       watch: Boolean(it.watch),
-      date: seen ? dateKey(seen) : '',
+      // A missing or unparseable lastSeen would otherwise blank this entry's date,
+      // and the watchlist's earliest-date rule would keep the blank one.
+      date: seen && dateKey(seen) ? dateKey(seen) : (it.date || ''),
       lastSeen: lastSeen,
     });
   }
@@ -294,7 +345,7 @@ function main() {
   // usage error (exit 1) whatever the file happens to contain, while the
   // unreadable-or-unparseable state check below is the more specific failure.
   if (command !== 'plan' && command !== 'update') {
-    process.stderr.write('usage: update-state.mjs plan|update --state FILE [--items FILE] [--out FILE] [--date YYYY-MM-DD] [--force]\n');
+    process.stderr.write('usage: update-state.mjs plan|update --state FILE [--run-start FILE] [--items FILE] [--out FILE] [--date YYYY-MM-DD] [--force]\n');
     process.exit(1);
   }
   const statePath = arg('--state', 'briefing-state.json');
@@ -303,8 +354,23 @@ function main() {
   const raw = loaded.state;
 
   if (command === 'plan') {
-    const state = raw && typeof raw === 'object' ? raw : null;
-    const window = planWindow(state && state.lastBriefingAt, now);
+    let state = raw && typeof raw === 'object' ? raw : null;
+    if (state && state.items !== undefined && !Array.isArray(state.items)
+        && (state.items === null || typeof state.items !== 'object')) {
+      process.stderr.write('update-state: ' + statePath + ' has an "items" field that is '
+        + typeof state.items + ', not an array or an object. Nothing was written; correct the file by hand,'
+        + ' or delete it to start fresh.\n');
+      process.exit(2);
+    }
+    // The window ends where the briefing started, not where this command ran.
+    const runStartPath = arg('--run-start', null);
+    const announcedEnd = runStartPath === null ? now : readRunStart(runStartPath);
+    if (runStartPath === null) {
+      process.stderr.write('update-state: no run start mark was given (--run-start FILE), so the window ends at this '
+        + "command's own clock (" + now.toISOString() + ') rather than at the instant the briefing started. '
+        + 'Pass --run-start pointing at the run start mark Step 1 writes for a window bounded by the run, not by the artifact.\n');
+    }
+    const window = planWindow(state && state.lastBriefingAt, announcedEnd);
     // Record the window so update closes coverage at the same end time. An
     // absent state is a genuine first run and is left alone: plan never creates
     // the file (an unreadable or unparseable one is fatal in readState).
@@ -419,7 +485,17 @@ function main() {
   // value would poison the whole index for this run; accept only the shape the
   // default (dateKey of the coverage end) produces.
   const dateArg = arg('--date', null);
-  if (dateArg !== null && !/^\d{4}-\d{2}-\d{2}$/.test(String(dateArg))) {
+  // Shape alone is not enough: 2026-13-45 and 2026-02-31 have the right shape
+  // and would key every item of the run, which is exactly the poisoning the
+  // shape check exists to prevent. JS normalises an out-of-range date on
+  // parse, so the round-trip is the calendar test.
+  const calendarDate = (value) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+    if (!m) return false;
+    const normalized = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).toISOString().slice(0, 10);
+    return normalized === m[1] + '-' + m[2] + '-' + m[3];
+  };
+  if (dateArg !== null && !calendarDate(dateArg)) {
     process.stderr.write('update-state: --date ' + dateArg + ' is not YYYY-MM-DD, so it cannot key the item index; '
       + 'pass the Asia/Shanghai briefing date or omit --date.\n');
     process.exit(2);
@@ -444,7 +520,14 @@ function main() {
     process.exit(2);
   }
 
-  const state = toV2(raw && typeof raw === 'object' ? raw : {});
+  let state;
+  try {
+    state = toV2(raw && typeof raw === 'object' ? raw : {});
+  } catch (err) {
+    process.stderr.write('update-state: ' + statePath + ' exists but cannot be read as state: '
+      + String((err && err.message) || err) + '. Nothing was written; correct the file by hand, or delete it to start fresh.\n');
+    process.exit(2);
+  }
   const nowIso = now.toISOString();
   // Coverage ends where plan said the briefing would end, not where this write
   // happens: otherwise the announced end and the stored baseline drift apart by
@@ -458,11 +541,37 @@ function main() {
   // exactly the announced-end/stored-baseline drift this change set removes.
   const verdict = classifyPlannedWindow(state, baseline, now);
   if (verdict.reason) {
+    // The fallback is named by what it actually is: with a --run-start mark the
+    // end is the mark, not this shell's clock, and the old message claimed the
+    // clock while the state stored the mark.
+    const fallback = arg('--run-start', null) === null
+      ? 'this run\'s clock (' + nowIso + ')' : 'the --run-start mark instead';
     process.stderr.write('update-state: the recorded planned window ends ' + state.plannedWindow.until + ', which is '
-      + verdict.reason + ', so it is ignored and coverage would end at this run\'s clock (' + nowIso + ') instead.\n');
+      + verdict.reason + ', so it is ignored and coverage would end at ' + fallback + '.\n');
   }
   const plannedEnd = verdict.plannedEnd;
-  const coverageEnd = plannedEnd || now;
+  // Coverage ends where the briefing started when the run gives its start mark,
+  // and at this command's own clock otherwise. Reading the same mark plan read
+  // keeps the announced end, the stored baseline and the run's real start one
+  // instant: update runs minutes after plan, and its clock would otherwise
+  // become the next window's start. The mark is only read when it is needed, so
+  // an update that already has an end does not require a file it will not use.
+  const runStartPath = arg('--run-start', null);
+  const fallbackEnd = plannedEnd ? plannedEnd : (runStartPath === null ? now : readRunStart(runStartPath));
+  // A mark the shared predicate would call impossible - more than minutes ahead
+  // of this clock - must not become the baseline: the next run would compute a
+  // negative window and exit 3 until real time caught up with the corrupt
+  // baseline. --run-start is a promise about when the run began, so a broken
+  // promise is refused rather than written.
+  if (!plannedEnd && fallbackEnd.getTime() > now.getTime() + CLOCK_SKEW_TOLERANCE_MS) {
+    process.stderr.write('update-state: the --run-start mark ends coverage at ' + fallbackEnd.toISOString()
+      + ', which is more than ' + (CLOCK_SKEW_TOLERANCE_MS / 60000) + ' minutes ahead of this clock ('
+      + nowIso + '), so accepting it would put the baseline in the future and wedge every later run. '
+      + 'Nothing was written. A host clock that stepped backwards and a mark this run did not write are the '
+      + 'two causes; check the mark before re-running.\n');
+    process.exit(3);
+  }
+  const coverageEnd = fallbackEnd;
   const window = planWindow(state.lastBriefingAt, coverageEnd);
   const force = process.argv.includes('--force');
 
@@ -527,9 +636,10 @@ function main() {
 
   // The same case, minutes wide instead of seconds. A second Step 6 pass finds no
   // record left - the first pass consumed it - so it would close a window measured
-  // only from the baseline to its own clock and move lastBriefingAt to a moment no
-  // plan announced, silently skipping the coverage in between. Refuse, and name
-  // both remedies rather than rewrite the baseline in silence.
+  // only from the baseline to its fallback end (the run start mark, or this
+  // shell's clock without one) and move lastBriefingAt to a moment no plan
+  // announced, silently skipping the coverage in between. Refuse, and name both
+  // remedies rather than rewrite the baseline in silence.
   if (!plannedEnd && windowSeconds < RERUN_WINDOW_SECONDS && !force) {
     process.stderr.write('update-state: no usable planned window was recorded, and the window this update would close is only '
       + windowSeconds + 's (under ' + RERUN_WINDOW_SECONDS + 's), so the state was already closed minutes ago (last briefing '
@@ -595,6 +705,24 @@ function main() {
   // anything committed in between: the payload is a full replacement, so
   // overwriting would drop a baseline or an item index this run never saw. A
   // different --out is a fresh target with no previous content to lose.
+  // A file that did not exist when this command started, but does now, is
+  // another process's committed state: re-reading and comparing is the only way
+  // to see it, because there is no text to compare against from the first read.
+  if (outPath === statePath && !loaded.exists) {
+    try {
+      readFileSync(statePath, 'utf8');
+      process.stderr.write('update-state: ' + statePath + ' did not exist when this command started but does now '
+        + '(another plan or update created it), so this update refuses to overwrite a state it never read. '
+        + 'Nothing was written; re-run plan and update.\n');
+      process.exit(2);
+    } catch (err) {
+      if (err && err.code !== 'ENOENT') {
+        process.stderr.write('update-state: cannot re-read ' + statePath + ' before creating it: '
+          + String((err && err.message) || err) + '\n');
+        process.exit(2);
+      }
+    }
+  }
   if (outPath === statePath && loaded.exists) {
     let current;
     try {

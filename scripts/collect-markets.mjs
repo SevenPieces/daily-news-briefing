@@ -88,6 +88,9 @@ function message(err) {
   return String((err && err.message) || err);
 }
 
+// The same ceiling the curl transport's maxBuffer enforces.
+const QUOTE_MAX_BYTES = 8 * 1024 * 1024;
+
 function curlJson(url, ms) {
   const seconds = String(Math.max(5, Math.ceil(ms / 1000)));
   // -f so an HTTP error is reported as one. Without it curl exits 0 on a 404
@@ -110,7 +113,16 @@ async function getJson(url, ms) {
         headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) daily-news-briefing' },
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      return await res.json();
+      // As in fetch-feeds: the curl path is bounded, this one was not.
+      const declared = Number(res.headers.get('content-length'));
+      if (Number.isFinite(declared) && declared > QUOTE_MAX_BYTES) {
+        throw new Error('quote body ' + declared + ' bytes exceeds the ' + QUOTE_MAX_BYTES + '-byte cap');
+      }
+      const text = await res.text();
+      if (text.length > QUOTE_MAX_BYTES) {
+        throw new Error('quote body ' + text.length + ' bytes exceeds the ' + QUOTE_MAX_BYTES + '-byte cap');
+      }
+      return JSON.parse(text);
     } finally {
       clearTimeout(timer);
     }
@@ -205,11 +217,21 @@ async function main() {
     process.exit(2);
   }
   const instruments = await Promise.all(tasks);
+  // "Nothing collected at all" - every instrument answered unavailable - is an
+  // outage, not an empty market: the run must disclose it as a lost source
+  // rather than print a snapshot with no rows. SKILL.md already promises this
+  // of both collectors.
+  const unavailable = instruments.filter((i) => i.status !== 'ok').length;
+  if (unavailable === instruments.length) {
+    process.stderr.write('collect-markets: every requested instrument (' + instruments.length
+      + ') is unavailable; this is an outage, not an empty market\n');
+    process.exitCode = 1;
+  }
   const payload = {
     generatedAt: new Date().toISOString(),
     timezone: 'Asia/Shanghai',
     ok: instruments.filter((i) => i.status === 'ok').length,
-    unavailable: instruments.filter((i) => i.status !== 'ok').length,
+    unavailable,
     instruments,
   };
   const text = JSON.stringify(payload, null, 2);

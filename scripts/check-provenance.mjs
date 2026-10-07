@@ -58,7 +58,10 @@ let items = 0;
 let section = 'preamble';      // the raw heading text, for messages
 let sectionKey = null;         // the mapped section, or null outside a story section
 
-md.split('\n').forEach((line, i) => {
+// Split the way lib/sections.mjs splits: a CRLF briefing used to leave '\r' on
+// every line, so no '## ' heading matched and the gate reported zero story
+// lines with PROVENANCE: OK while the renderer published every story.
+md.split(/\r?\n/).forEach((line, i) => {
   const h2 = /^##\s+(.*)$/.exec(line);
   if (h2) { section = h2[1].trim(); sectionKey = sectionOf(section); return; }
   if (!sectionKey || !STORY_SECTIONS.has(sectionKey)) return;

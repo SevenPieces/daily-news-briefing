@@ -12,7 +12,7 @@
 
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { isStoryLine, sectionOf, unknownHeadings } from './lib/sections.mjs';
+import { headingText, isHeading, isStoryLine, sectionOf, unknownHeadings } from './lib/sections.mjs';
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(name);
@@ -93,6 +93,24 @@ function main() {
     process.exit(2);
   }
   const outPath = arg('--out', join(dirname(mdPath), '.items.json'));
+  // --out pointing at the input would replace the briefing with its own index
+  // and exit 0: the read-before-remove order fixed the failure, not the damage.
+  if (outPath === mdPath) {
+    process.stderr.write('md-to-items: --out names the input file ' + mdPath
+      + '; the briefing must not be overwritten by its index. Pass a different --out.\n');
+    process.exit(2);
+  }
+  // The input is read before anything is removed. Deleting first meant a
+  // mistyped path or an unreadable briefing destroyed the previous index and
+  // then exited 2, so the failure cost state the run never got back.
+  let md;
+  try {
+    md = readFileSync(mdPath, 'utf8');
+  } catch (err) {
+    process.stderr.write('md-to-items: cannot read ' + mdPath + ': ' + String((err && err.message) || err) + '\n');
+    process.exit(2);
+  }
+
   // The index is derived fresh from this run's Markdown, so any previous run's
   // file goes before parsing: a failure below must leave nothing for update to
   // ingest. Removal is forced, so a missing file is not an error.
@@ -100,14 +118,6 @@ function main() {
     rmSync(outPath, { force: true });
   } catch (err) {
     process.stderr.write('md-to-items: cannot remove ' + outPath + ': ' + String((err && err.message) || err) + '\n');
-    process.exit(2);
-  }
-
-  let md;
-  try {
-    md = readFileSync(mdPath, 'utf8');
-  } catch (err) {
-    process.stderr.write('md-to-items: cannot read ' + mdPath + ': ' + String((err && err.message) || err) + '\n');
     process.exit(2);
   }
 
@@ -125,12 +135,15 @@ function main() {
   }
 
   const items = [];
+  let lineNo = 0;
+  let headlineLess = 0;
   let section = '';
   let aspect = '';
   for (const raw of md.split(/\r?\n/)) {
+    lineNo++;
     const line = raw.replace(/\s+$/, '');
-    if (line.startsWith('## ')) {
-      const mapped = sectionOf(line.slice(3).trim());
+    if (isHeading(line, 2)) {
+      const mapped = sectionOf(headingText(line));
       if (mapped === 'top') { section = 'global'; aspect = 'top'; }
       else if (mapped === 'global') { section = 'global'; aspect = ''; }
       else if (mapped === 'china') { section = 'china'; aspect = ''; }
@@ -138,15 +151,27 @@ function main() {
       else { section = ''; aspect = ''; }
       continue;
     }
-    if (line.startsWith('### ')) {
+    if (isHeading(line, 3)) {
       // A '### ' under '## Top stories' must not overwrite the 'top' aspect:
       // only the Global/China aspect headings re-point it.
-      if ((section === 'global' || section === 'china') && aspect !== 'top') aspect = line.slice(4).trim();
+      if ((section === 'global' || section === 'china') && aspect !== 'top') aspect = headingText(line);
       continue;
     }
-    if (!section || !isStoryLine(line) || !line.includes('[src:')) continue;
+    // A story line opens with a bold headline. A bullet that only carries a
+    // [src:] reference is not a story, but one that is story-shaped without a
+    // headline - '- ** ** - ...' - is named rather than skipped, so it can never
+    // be indexed under a title taken from its summary text.
+    const storyShaped = /^-\s+\*\*/.test(line);
+    if (!section || !isStoryLine(line) || !line.includes('[src:')) {
+      if (section && storyShaped && line.includes('[src:')) headlineLess++;
+      continue;
+    }
     const story = parseStory(line);
-    if (!story.title) continue;
+    if (!story.title) {
+      process.stderr.write('md-to-items: line ' + lineNo + ' looks like a story but carries no headline: '
+        + JSON.stringify(line.slice(0, 72)) + '\n');
+      continue;
+    }
     items.push({
       title: story.title,
       section,
@@ -158,9 +183,14 @@ function main() {
     });
   }
 
+  if (headlineLess) {
+    process.stderr.write('md-to-items: ' + headlineLess + ' story-shaped line(s) in ' + mdPath
+      + ' carry no headline; a headline is the story line\'s first element\n');
+  }
   if (!items.length) {
     process.stderr.write('md-to-items: no stories parsed from ' + mdPath
-      + ' - expected story lines of the form - **Headline** - Summary. [src:OUTLET](URL)\n');
+      + (headlineLess ? ' - ' + headlineLess + ' story-shaped line(s) carry no headline'
+        : ' - expected story lines of the form - **Headline** - Summary. [src:OUTLET](URL)') + '\n');
     process.exit(1);
   }
 

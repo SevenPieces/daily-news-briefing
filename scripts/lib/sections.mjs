@@ -40,6 +40,16 @@ export function headingText(line) {
   return m ? m[2].trim() : null;
 }
 
+/**
+ * Whether a line is a '## ' or '### ' heading, accepting any run of whitespace
+ * after the marks. A literal '## ' test missed a tab-separated heading, and a
+ * heading no parser recognises is exactly the silent-drop case this module
+ * exists to refuse.
+ */
+export function isHeading(line, level) {
+  return new RegExp('^' + '#'.repeat(level) + '\\s+').test(line);
+}
+
 /** 'top' | 'global' | 'china' | 'watch' | 'market' | 'coverage' | 'sources' | null. */
 export function sectionOf(heading) {
   const text = String(heading).trim();
@@ -71,7 +81,10 @@ export function looksLikeStory(line) {
  * is not a story, and indexing it as one put a garbage title in the state index.
  */
 export function isStoryLine(line) {
-  return /^- \*\*.+?\*\*/.test(line);
+  // The bold headline must carry something: '- ** ** - summary' used to match
+  // ('.' accepts a space), and md-to-items then fell back to the summary text as
+  // the title, putting '- summary.' in the state index as a headline.
+  return /^- \*\*(?!\s*\*\*).+?\*\*/.test(line);
 }
 
 /**
@@ -94,7 +107,7 @@ export function headings(md) {
   const found = [];
   md.split(/\r?\n/).forEach((line, i) => {
     const text = headingText(line);
-    if (text === null || !line.startsWith('## ')) return;
+    if (text === null || !isHeading(line, 2)) return;
     found.push({ line: i + 1, text, section: sectionOf(text) });
   });
   return found;
@@ -134,15 +147,15 @@ export function structureProblems(md) {
   let coverageSubheadingSeen = false;
 
   lines.forEach((line, i) => {
-    if (line.startsWith('## ')) {
-      const text = line.slice(3).trim();
+    if (isHeading(line, 2)) {
+      const text = headingText(line);
       sectionKey = sectionOf(text);
       coverageSubheadingSeen = false;
       if (sectionKey === null) problems.push({ line: i + 1, kind: 'unmapped-section', text });
       return;
     }
-    if (line.startsWith('### ')) {
-      const text = line.slice(4).trim();
+    if (isHeading(line, 3)) {
+      const text = headingText(line);
       if (sectionKey === 'coverage') {
         if (!subheadingAllowedInCoverage(text)) {
           problems.push({ line: i + 1, kind: 'coverage-subheading', text });

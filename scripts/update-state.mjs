@@ -260,6 +260,15 @@ function usablePlannedWindow(state, baseline, now) {
 function toV2(state) {
   const next = Object.assign({}, state);
   if (Array.isArray(next.items)) return next;
+  // A present-but-unusable `items` is a corrupt index, not an empty one: a
+  // string, number or null used to be read as "no items yet", so update
+  // rewrote the file with items: [] and exited 0 - the same silent loss the
+  // unparseable-file rule at the top of this file exists to refuse.
+  if (next.items !== undefined && !Array.isArray(next.items)
+      && (next.items === null || typeof next.items !== 'object')) {
+    throw new Error('its "items" field is ' + (next.items === null ? 'null' : typeof next.items)
+      + ', not an array or an object');
+  }
   const keyed = next.items && typeof next.items === 'object' ? next.items : {};
   const items = [];
   for (const key of Object.keys(keyed)) {
@@ -333,7 +342,14 @@ function main() {
   const raw = loaded.state;
 
   if (command === 'plan') {
-    const state = raw && typeof raw === 'object' ? raw : null;
+    let state = raw && typeof raw === 'object' ? raw : null;
+    if (state && state.items !== undefined && state.items !== null && !Array.isArray(state.items)
+        && typeof state.items !== 'object') {
+      process.stderr.write('update-state: ' + statePath + ' has an "items" field that is '
+        + typeof state.items + ', not an array or an object. Nothing was written; correct the file by hand,'
+        + ' or delete it to start fresh.\n');
+      process.exit(2);
+    }
     // The window ends where the briefing started, not where this command ran.
     const runStartPath = arg('--run-start', null);
     const announcedEnd = runStartPath === null ? now : readRunStart(runStartPath);
@@ -457,7 +473,17 @@ function main() {
   // value would poison the whole index for this run; accept only the shape the
   // default (dateKey of the coverage end) produces.
   const dateArg = arg('--date', null);
-  if (dateArg !== null && !/^\d{4}-\d{2}-\d{2}$/.test(String(dateArg))) {
+  // Shape alone is not enough: 2026-13-45 and 2026-02-31 have the right shape
+  // and would key every item of the run, which is exactly the poisoning the
+  // shape check exists to prevent. JS normalises an out-of-range date on
+  // parse, so the round-trip is the calendar test.
+  const calendarDate = (value) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+    if (!m) return false;
+    const normalized = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).toISOString().slice(0, 10);
+    return normalized === m[1] + '-' + m[2] + '-' + m[3];
+  };
+  if (dateArg !== null && !calendarDate(dateArg)) {
     process.stderr.write('update-state: --date ' + dateArg + ' is not YYYY-MM-DD, so it cannot key the item index; '
       + 'pass the Asia/Shanghai briefing date or omit --date.\n');
     process.exit(2);
@@ -482,7 +508,14 @@ function main() {
     process.exit(2);
   }
 
-  const state = toV2(raw && typeof raw === 'object' ? raw : {});
+  let state;
+  try {
+    state = toV2(raw && typeof raw === 'object' ? raw : {});
+  } catch (err) {
+    process.stderr.write('update-state: ' + statePath + ' exists but cannot be read as state: '
+      + String((err && err.message) || err) + '. Nothing was written; correct the file by hand, or delete it to start fresh.\n');
+    process.exit(2);
+  }
   const nowIso = now.toISOString();
   // Coverage ends where plan said the briefing would end, not where this write
   // happens: otherwise the announced end and the stored baseline drift apart by

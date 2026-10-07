@@ -43,7 +43,7 @@ const stats = {
 // section was never checked at all.
 const unparsed = [];
 let section = null, aspect = null, lineNo = 0;
-for (const line of md.split('\n')) {
+for (const line of md.split(/\r?\n/)) {
   lineNo++;
   const h2 = /^##\s+(.*)$/.exec(line);
   if (h2) {

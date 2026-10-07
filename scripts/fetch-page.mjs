@@ -143,7 +143,11 @@ function usage(msg) {
 // apply is worse than a usage error.
 function parseBytes(raw, origin) {
   const n = Number(raw);
-  if (!Number.isFinite(n) || n <= 0) usage(origin + ' needs a positive byte count, got "' + raw + '"');
+  // Whole numbers only: '0.5' passed the positive check, floored to 0, and the
+  // cap then refused every response with "exceeds the 0 byte cap".
+  if (!Number.isFinite(n) || n <= 0 || !Number.isInteger(n)) {
+    usage(origin + ' needs a positive byte count, got "' + raw + '"');
+  }
   return Math.floor(n);
 }
 
@@ -155,13 +159,21 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--text') { opts.text = true; continue; }
     if (a === '--retries' || a === '--timeout' || a === '--max-body' || a === '--out') {
+      // The value must not be the next flag. A negative-looking token is still
+      // refused, and so is a value that starts a new option - swallowing it made
+      // "--retries --timeout 5000" parse the timeout as the retry count.
       const v = argv[++i];
-      if (v === undefined || v.startsWith('-')) usage(a + ' needs a value');
+      if (v === undefined || (v.startsWith('-') && !/^-?\d/.test(v))) usage(a + ' needs a value');
       if (a === '--out') { opts.out = v; continue; }
       if (a === '--max-body') { opts.maxBody = parseBytes(v, a); continue; }
       const n = Number(v);
-      if (!Number.isFinite(n) || n <= 0) usage(a + ' needs a positive number, got "' + v + '"');
-      if (a === '--retries') opts.retries = Math.floor(n); else opts.timeout = Math.floor(n);
+      // Whole numbers only: 0.5 passed the positive check, floored to 0, and
+      // was then used - "--retries 0.5" spent zero attempts and reported
+      // "exhausted 0 attempt(s)", and "--timeout 0.5" timed out instantly.
+      if (!Number.isFinite(n) || n <= 0 || !Number.isInteger(n)) {
+        usage(a + ' needs a positive whole number, got "' + v + '"');
+      }
+      if (a === '--retries') opts.retries = n; else opts.timeout = n;
       continue;
     }
     if (a.startsWith('--')) usage('unknown option ' + a);

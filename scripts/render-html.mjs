@@ -122,7 +122,9 @@ const PROV = {
 
 function renderStory(line, index, aspectToken, counts) {
   const story = parseStory(line);
-  counts[aspectToken] = (counts[aspectToken] || 0) + 1;
+  // A null token means the line sits under no aspect; it is still a story line
+  // for the report, but there is no aspect count to move.
+  if (aspectToken) counts[aspectToken] = (counts[aspectToken] || 0) + 1;
   const primary = story.refs.find((r) => r.kind === 'src' && r.url);
   const primaryUrl = primary ? safeUrl(primary.url) : '';
   const prov = story.provenance && PROV[story.provenance]
@@ -192,6 +194,8 @@ for (const line of lines) {
 }
 
 const counts = {};
+// The aspect tokens whose count is interpolated after every story is counted.
+const countTokens = [];
 const topics = [];
 const html = [];
 let openSection = false;
@@ -239,6 +243,12 @@ for (const raw of lines) {
     secIndex++;
     const name = line.slice(3).trim();
     currentSection = name;
+    // A story line is counted against the aspect it sits under, and only while
+    // it sits under one. Without this reset a story in a section with no
+    // '### ' - the Watchlist - was counted against the last aspect of the
+    // section before it, so a two-story 社会 under a two-entry Watchlist
+    // rendered as "社会 4" in the delivered 2026-10-07 HTML.
+    currentAspect = null;
     const id = 's' + secIndex;
     topics.push({ level: 2, id, name });
     html.push('<section class="sec" id="' + id + '"><h2>' + esc(name) + '</h2>'
@@ -258,6 +268,10 @@ for (const raw of lines) {
     const name = line.slice(4).trim();
     currentAspect = 'c' + aspIndex;
     counts[currentAspect] = counts[currentAspect] || 0;
+    // The count is filled in after the document is assembled: at this point no
+    // story beneath the heading has been counted yet, so reading the count here
+    // wrote an empty span for every aspect that actually had stories.
+    countTokens.push(currentAspect);
     const id = 'a' + aspIndex;
     topics.push({ level: 3, id, name });
     html.push('<details class="aspect" id="' + id + '" open><summary><span class="ah">' + esc(name) + '</span><span class="count">%%' + currentAspect + '%%</span></summary><div class="aspect-body">');
@@ -280,7 +294,10 @@ for (const raw of lines) {
     if (isStory) {
       if (!inList) { html.push('<ul class="stories">'); inList = true; }
       storyIndex++;
-      html.push(renderStory(line, storyIndex, currentAspect, counts));
+      // A story line under a story section with no aspect above it - the
+      // Watchlist - belongs to no aspect and is counted against none.
+      if (currentAspect) html.push(renderStory(line, storyIndex, currentAspect, counts));
+      else html.push(renderStory(line, storyIndex, null, counts));
     } else {
       if (!inPlain) { html.push('<ul class="plain">'); inPlain = true; }
       html.push('<li>' + linkify(line.slice(2).trim()) + '</li>');
@@ -300,8 +317,9 @@ closeSection();
 
 const topicsHtml = topics.map((t) => '<a class="lvl' + t.level + '" href="#' + t.id + '">' + esc(t.name) + '</a>').join('');
 let body = html.join('\n');
-for (const key of Object.keys(counts)) body = body.replaceAll('%%' + key + '%%', String(counts[key]));
-body = body.replaceAll('%%c0%%', '0');
+for (const token of countTokens) {
+  body = body.replace('%%' + token + '%%', String(counts[token] || 0));
+}
 
 const css = [
   ':root{--bg:#0f1216;--panel:#161b22;--panel2:#1c232c;--fg:#e6edf3;--dim:#9aa7b4;--line:#28313c;--acc:#4da3ff;--new:#2ea043;--follow:#d29922;--warn:#f85149;}',
@@ -383,7 +401,16 @@ const doc = '<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8"
 // The HTML is the deliverable, so it is explicitly world-readable rather than
 // inheriting the process umask; the scripts' other outputs are local state and
 // are written 0600.
-writeFileSync(outPath, doc, { mode: 0o644 });
+// The deliverable is written like every other output path: a failure is a
+// diagnostic and exit 2, not a raw stack trace out of an unguarded write. An
+// --out naming a directory or an unwritable path used to exit 1 with six frames
+// of Node internals and no message.
+try {
+  writeFileSync(outPath, doc, { mode: 0o644 });
+} catch (err) {
+  process.stderr.write('render-html: cannot write ' + outPath + ': ' + String((err && err.message) || err) + '\n');
+  process.exit(2);
+}
 // storyLines counts story lines in the rendered HTML, one per rendered story
 // list item. It equals the briefing's story count when no story line is
 // repeated, and is larger only when a story is deliberately printed twice - a

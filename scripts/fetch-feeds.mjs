@@ -219,10 +219,27 @@ async function collect(feed, ms) {
 }
 
 async function main() {
-  const ms = Number(arg('--timeout', '20000'));
+  const timeoutRaw = arg('--timeout', '20000');
+  const ms = Number(timeoutRaw);
+  if (!Number.isFinite(ms) || ms <= 0 || !Number.isInteger(ms)) {
+    process.stderr.write('fetch-feeds: --timeout needs a positive whole number of milliseconds, got "'
+      + timeoutRaw + '"\n');
+    process.exit(2);
+  }
   const out = arg('--out', '');
   const sinceRaw = arg('--since', '');
-  const since = sinceRaw ? new Date(sinceRaw) : null;
+  // A --since that is not a date used to be shipped verbatim in the payload
+  // while the window filter was silently skipped, so a run that mistyped the
+  // window believed it had filtered and reported the raw string as its window.
+  let since = null;
+  if (sinceRaw) {
+    since = new Date(sinceRaw);
+    if (Number.isNaN(since.getTime())) {
+      process.stderr.write('fetch-feeds: --since needs a date the run can compare against, got "'
+        + sinceRaw + '"; pass plan\'s window.since\n');
+      process.exit(2);
+    }
+  }
   const extra = arg('--feeds', '').split(',').map((s) => s.trim()).filter(Boolean);
 
   const feeds = DIRECT_FEEDS.slice();

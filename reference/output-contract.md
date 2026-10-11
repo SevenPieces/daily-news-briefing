@@ -483,31 +483,55 @@ enforces can be escaped through a consumer.
 `update` rules on the run's OWN document and on nothing else, in two steps.
 
 First, the run's own name: `--doc FILE` when a caller names one, and otherwise
-`briefing-<--date>.md` - the contract's own name for this run - beside
-`--items`, `--state` and `--run-start`, directly in their parent, one level
-below that parent, or at any depth inside one of the run's own directories, when
-the run moved it aside. Only the name carrying this run's own date is read that
-way, and when it exists it is the **only** document ruled on: the fallback below
-is not reached, which is what keeps the documented `$OUT` route recording while
-a refused briefing the state already delivered still sits in the same directory.
+`briefing-<run date>.md` - the contract's own name for this run - at any depth
+inside one of the run's own directories, when the run moved it aside. The run
+date is `--date` when the caller gave one and the run-start mark's Shanghai day
+otherwise, so this probe runs on the routes that omit `--date` too. Only the
+name carrying this run's own date is read that way - the search goes by the date
+in the basename, so the extension's case does not matter and a delivered briefing
+of an earlier day is not touched at any depth - and the candidate must be a
+regular file once a symbolic link is followed, so a FIFO at the contract name
+cannot block the run. When such a document exists it is the **only** document
+ruled on: the fallback below is not reached, which is what keeps the documented
+`$OUT` route recording while a refused briefing the state already delivered
+still sits in the same directory. **The run's output directory's parent, and every
+sibling of that parent, can never supply the run's own document**: a document
+there neither vetoes a run that has its own date document nor stands in for one
+and suppresses the fallback. The F11-3 "moved one directory over" shape is still
+caught, in the fallback below and only there.
 
 Second, an undated or differently-named document is that fallback, and its scope
-is a **date**, not a fixed list of names. A dated document is read when it
-carries this run's own date, the date the state records as already delivered -
-its own `lastBriefingDate`, the document belonging to the immediately preceding
-run - **or any date on or after that delivered date**. A refused document dated
-after the state's delivery is one nothing in the state accounts for as delivered
-history, so it is the document this run wrote and its refusal governs the record.
-This is **fail-closed on purpose**: the residual the adjudication records as
-ADJ-V1 - a refused document the run cannot be shown to have inherited - must not
-be recorded, because the alternative is a run that publishes a refused briefing.
-A dated document strictly BEFORE `lastBriefingDate` is the reverse case: it is
-delivered history the run did not write, so it is never ruled on, and that floor
-is what keeps refused history from vetoing a clean run. When the state records no
-delivery - there is no state file, or it carries no `lastBriefingDate` - no date
-is accounted for as history, so every dated document is the run's own. An undated
-name is read (the "renamed the briefing beside the items file" escape), and the
-shape test below is what keeps the guard off a README or a note.
+is a **date**, not a fixed list of names, over the run's own directories at **any
+depth**: a document the run moved into a subdirectory - renamed or not - is still
+inside the run's own directories, and the shape test below is what tells it from
+delivered history. The one document outside the run's own directories that is
+still read is the F11-3 "moved one directory over" shape: when nothing inside
+carries the run's own date, a document named for that date in the parent of an
+own directory, or in a sibling of that parent, is added to this fallback's set -
+an addition only, so it can neither decide a run whose own document is present
+nor suppress a refused document inside the run's own directories. A dated document
+is read when it carries this run's own date,
+the date the state records as already delivered - its own `lastBriefingDate`,
+the document belonging to the immediately preceding run - **or any date on or
+after that delivered date**. A refused document dated after the state's delivery
+is one nothing in the state accounts for as delivered history, so it is the
+document this run wrote and its refusal governs the record. This is **fail-closed
+on purpose**: the residual the adjudication records as ADJ-V1 - a refused document
+the run cannot be shown to have inherited - must not be recorded, because the
+alternative is a run that publishes a refused briefing. A dated document strictly
+BEFORE `lastBriefingDate` is the reverse case: it is delivered history the run
+did not write, so it is never ruled on - at the top level exactly as in a
+subdirectory - and that floor is what keeps refused history from vetoing a clean
+run. When the state records no delivery - there is no state file, or it carries
+no `lastBriefingDate` - no date is accounted for as history, so every dated
+document is the run's own; a `lastBriefingDate` the guard cannot read as a real
+calendar date, or one that lies after the run's own date, is **not a floor** the
+state can mean and is treated as absent for the same reason, so a refused dated
+document is still caught rather than skipped by a corrupt floor. An undated name
+is read (the "renamed the briefing beside the items file" escape - and the same
+escape after a move), and the shape test below is what keeps the guard off a
+README or a note. A name with no extension at all is not a Markdown document: the
+contract names its document `briefing-YYYY-MM-DD.md`.
 
 Whatever the run names, the verdict is re-read on the document that
 is actually there: a refused briefing is not recorded
@@ -520,9 +544,12 @@ file is a run artifact and never the run's briefing, and the one the contract
 names - the hidden `$OUT/.run-report.md` - is never read at all: it is the
 run's process reporting and never a deliverable.
 A directory's other documents are never ruled on - an earlier run's delivered
-briefing, a sibling directory, the parent itself, a subdirectory - so a run does
-not inherit the verdict of its history, and the documented route survives an
-output directory that still holds briefings the contract refuses. A briefing
+briefing dated before `lastBriefingDate`, a sibling directory, the parent of the
+run's output directory - so a run does not inherit the verdict of its history,
+and the documented route survives an output directory that still holds briefings
+the contract refuses. A subdirectory of a run's own directory is the one that
+**is** walked, at any depth, because that is where the run may have moved its own
+document. A briefing
 the guard cannot find at all is not this guard's business: a missing input is
 `md-to-items.mjs`'s refusal, and a run whose directories carry no
 briefing-shaped document at all - none under the run's own name, no undated

@@ -19,7 +19,7 @@
 // derives nothing about newness.
 
 import { readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { describeRefusals, gateVerdict, readHeading, titleHeading } from './lib/sections.mjs';
 
 const MAX_WINDOW_HOURS = 72;
@@ -77,7 +77,17 @@ const TEMP_ROOT = /^(?:\/tmp|\/var\/tmp|\/private\/tmp|\/var\/folders\/[^/]+\/[^
  * so every Markdown document the run's own directories carry is read and the
  * answer is the verdict on what is actually there.
  */
-const BRIEFING_DOC = /\.md$/;
+const BRIEFING_DOC = /\.md$/i;
+
+/**
+ * The depth the guard's walks use: "any depth" is the contract's own wording,
+ * and the F14-1/F14-2 escapes it closes are exactly the documents a fixed bound
+ * leaves unread (an eight-level recursion was D3/A1). The walk cannot loop - a
+ * symbolic link to a directory reports isDirectory() false on its own Dirent and
+ * is therefore never entered - and the filesystem bounds the path length, so the
+ * recursion is finite.
+ */
+const ANY_DEPTH = Number.POSITIVE_INFINITY;
 
 /**
  * Whether a document is a briefing this guard may rule on: it carries the
@@ -161,7 +171,7 @@ const CONTRACT_SECTION_NAMES = new Set([
  * offers about which run wrote a briefing, and it is what tells this run's
  * document from the delivered history beside it.
  */
-const DATED_BRIEFING_NAME = /^briefing-(\d{4}-\d{2}-\d{2})\.md$/;
+const DATED_BRIEFING_NAME = /^briefing-(\d{4}-\d{2}-\d{2})\.[mM][dD]$/;
 
 /**
  * The columns of indentation a line carries before its first non-space,
@@ -226,8 +236,18 @@ function dateInName(name) {
   return m ? m[1] : null;
 }
 
-/** Whether a document a path names is a briefing this guard may rule on. */
+/**
+ * Whether a document a path names is a briefing this guard may rule on.
+ *
+ * THE file-type test comes first, exactly as the fallback's own scan applies it.
+ * readFileSync() on a FIFO blocks in open() until a writer appears - forever, on
+ * a run whose document is a leftover pipe - so a probe that read every candidate
+ * by name wedged the documented Step-6 chain (A5). A pipe, a socket and a
+ * directory are not regular files and are not documents this guard can rule on;
+ * a symbolic link is followed to the target the read would have read.
+ */
 function readsAsBriefing(path) {
+  if (!isReadableFile(path)) return false;
   try {
     return isBriefingDocument(readFileSync(path, 'utf8'));
   } catch {
@@ -238,8 +258,10 @@ function readsAsBriefing(path) {
 }
 
 /**
- * One directory's own briefing documents, at its own level, or at any depth
- * when the caller asked for the run's own name (options.maxDepth).
+ * One directory's own briefing documents, at its own level, or at any depth the
+ * caller asked for (options.maxDepth): the own-name probe and the fallback both
+ * pass ANY_DEPTH, because the run may have moved or renamed its document into a
+ * subdirectory of one of its own directories (F14-1, D2, A6).
  *
  * DELIVERED HISTORY IS NOT RULED ON HERE. A document that already existed when
  * this update started was not written by this run: it is an earlier run's
@@ -294,7 +316,11 @@ function briefingsAt(dir, runDate, deliveredDate, options = {}) {
     // pass reads a document by its path (readsAsBriefing follows a link), so a
     // directory of delivered history contributes nothing here.
     if (maxDepth > 0 && entry.isDirectory()) {
-      for (const below of briefingsAt(full, runDate, deliveredDate, { maxDepth: maxDepth - 1 })) {
+      // dateFloor travels down with the walk: the floor is a property of the
+      // state, not of one directory's level, and dropping it here made a
+      // subdirectory the one place delivered history before the floor was ruled
+      // on again (clause 3, F13-1).
+      for (const below of briefingsAt(full, runDate, deliveredDate, { maxDepth: maxDepth - 1, dateFloor })) {
         found.push(below);
       }
       continue;
@@ -327,7 +353,21 @@ function briefingsAt(dir, runDate, deliveredDate, options = {}) {
   return found.sort();
 }
 
-/** The directories directly inside one directory. */
+/** Whether a value is a real YYYY-MM-DD calendar date, not just a 10-character string. */
+function isCalendarDate(value) {
+  if (typeof value !== 'string') return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) return false;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1) return false;
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day <= days[month - 1];
+}
+
+/** The directories directly inside one directory, sorted. */
 function subdirectories(dir) {
   try {
     return readdirSync(dir, { withFileTypes: true })
@@ -340,6 +380,25 @@ function subdirectories(dir) {
 }
 
 /**
+ * The state's lastBriefingDate as far as the guard may use it as a floor, or
+ * null when the state records nothing this run can account for.
+ *
+ * A4: the floor is compared to a document's date, and every document name the
+ * guard reads carries a real ISO date, so a lastBriefingDate that is NOT one -
+ * "not-a-date" and "2026-13-45" both compare above every ISO date as strings -
+ * or that lies after the run's own date (a hand-edited or corrupt state, or a
+ * clock that stepped) would sort above every document and skip the lot. A floor
+ * the guard cannot mean must not hide a document: an unreadable or impossible
+ * one is treated as absent, which scopes the fallback to every dated document -
+ * the same fail-closed arm as a state that records no delivery at all.
+ */
+function usableDateFloor(value, runDate) {
+  if (!isCalendarDate(value)) return null;
+  if (isCalendarDate(runDate) && value > runDate) return null;
+  return value;
+}
+
+/**
  * The run's OWN document, and nothing else.
  *
  * F12-1 [CRITICAL]: the guard used to walk the directory of --items/--state,
@@ -348,34 +407,39 @@ function subdirectories(dir) {
  * the delivered briefings, and on that revision the contract refuses every one
  * of them - so the documented Step-6 block, on a contract-clean run, exited 2
  * naming an earlier run's document and never rendered. A run's verdict is about
- * the run: a neighbour, a parent directory or a subdirectory is never ruled on,
- * and the fallback below recurses into no directory. The one thing that IS read
- * at any depth is a document carrying the run's OWN date under the run's OWN
- * directory: the document the run moved into $OUT/archive/ is still the document
- * that run wrote, wherever inside its own directory it put it (F14-1), and every
- * other dated name stays out of scope at that depth.
+ * the run: the probe that decides WHICH document is the run's own reads only the
+ * run's own directories. The parent of the output directory and every sibling of
+ * it can never supply the run's own document (F12-1, D1/A2) - a document there
+ * must not veto a run that has its own date document, and must not stand in for
+ * one and suppress the fallback that would read a refused document inside the
+ * run's own directories. The F11-3 "moved one directory over" shape is still
+ * caught in the fallback below, and only there: it is an addition to the
+ * fallback's document set, never a short-circuit of it.
  *
  * What the run's own document IS, in order:
  *
  *   1. `--doc`, when the caller names one (the caller's explicit answer).
- *   2. `briefing-<--date>.md`, the contract's own name for THIS run: beside
- *      --items / --state / --run-start, directly in their parent, one level
- *      below that parent, or at ANY DEPTH inside one of the run's own
- *      directories (a document the run MOVED aside, F11-3, F14-1). Only the
- *      name carrying this run's date is read this way - the search is by
- *      basename, so a delivered briefing of an earlier day is not touched at
- *      any depth - and when one exists it is the ONLY document ruled on: the
- *      fallback below is not reached, which is what keeps the documented $OUT
- *      route alive beside a refused delivered briefing (F13-1).
+ *   2. `briefing-<run date>.md`, the contract's own name for THIS run, at ANY
+ *      DEPTH inside one of the run's own directories (a document the run MOVED
+ *      aside, F11-3, F14-1, D2/A1). The run date is `--date` when the caller
+ *      gave one and the run-start mark's Shanghai day when it did not, so the
+ *      probe runs on BOTH routes. Only a name carrying this run's own date is
+ *      read this way - the search goes by the date in the basename, so a
+ *      delivered briefing of an earlier day is not touched at any depth - the
+ *      contract extension is matched however it is cased (A3), and the candidate
+ *      must be a regular file once a link is followed, so a FIFO at the contract
+ *      name cannot wedge the run (A5). When one exists it is the ONLY document
+ *      ruled on: the fallback below is not reached, which is what keeps the
+ *      documented $OUT route alive beside a refused delivered briefing (F13-1).
  *   3. When no document under this run's own name exists, the briefing-shaped
- *      documents directly inside the run's own directories: the F11-3 shapes
- *      where the run's document was RENAMED (notes.md beside the items file) or
- *      carries the date the state already delivered (the --date-shifted shape).
- *      The shape test (isBriefingDocument) is
- *      what keeps this from ruling on the run's other Markdown, and the
- *      fallback is fail-closed: a directory that holds no document under the
- *      run's own name but does hold briefing-shaped Markdown is treated as the
- *      run's own, never silently ignored.
+ *      documents inside the run's own directories at ANY DEPTH (the F11-3 shape
+ *      where the run RENAMED its document - notes.md beside the items file - and
+ *      the F14-1 shape moved one step further: moved into a subdirectory AND
+ *      renamed, so it carries no date at all, D2/A6). The shape test
+ *      (isBriefingDocument) is what keeps this from ruling on the run's other
+ *      Markdown, and the fallback is fail-closed: a directory that holds no
+ *      document under the run's own name but does hold briefing-shaped Markdown
+ *      is treated as the run's own, never silently ignored.
  *
  *      The fallback's scope is a date, not a list of names: a dated document is
  *      read when it carries this run's own date, the state's lastBriefingDate, or
@@ -384,11 +448,15 @@ function subdirectories(dir) {
  *      is this run's own (F14-2, ADJ-V1). Only a document dated strictly BEFORE
  *      lastBriefingDate - "briefing-2026-09-10.md" beside a 2026-10-11 run whose
  *      state stands at 2026-09-29 - is delivered history an earlier run wrote,
- *      and it is never ruled on (F13-1). A name with no date is still read.
+ *      and it is never ruled on (F13-1), at the top level exactly as below it.
+ *      A name with no date is still read. A lastBriefingDate that is not a real
+ *      calendar date, or that lies after the run's own date, is not a floor this
+ *      run can account for and is treated as absent (A4), so the fallback then
+ *      scopes to every dated document.
  *
- * A shared scratch parent (/tmp and the other system temp roots) is not walked
- * even for the run's own name: every concurrent run keeps its scratch there, so
- * a document under that parent belongs to some other run.
+ * A system temp root (/tmp and the other temp roots) is walked at its top level
+ * only, and is never used as the "one directory over" parent: every concurrent
+ * run keeps its scratch there, so its subdirectories belong to other runs.
  */
 function briefingCandidates(itemsPath, statePath, runStartPath, dateArg, deliveredDate) {
   const ownDirs = [];
@@ -401,52 +469,17 @@ function briefingCandidates(itemsPath, statePath, runStartPath, dateArg, deliver
   addDir(statePath);
   addDir(runStartPath);
 
-  if (dateArg) {
-    const named = 'briefing-' + dateArg + '.md';
-    const paths = [];
-    const addPath = (p) => { if (!paths.includes(p)) paths.push(p); };
-    for (const dir of ownDirs) {
-      addPath(join(dir, named));
-      const up = dirname(dir);
-      if (up === dir || TEMP_ROOT.test(up)) continue;
-      addPath(join(up, named));
-      for (const sibling of subdirectories(up)) addPath(join(sibling, named));
-      // F14-1: a document the run moved INTO a subdirectory of its own
-      // directory carries this run's own date, so it is the run's own document
-      // wherever inside that directory it sits. The own-name probe reads at any
-      // depth; no other dated name is read at any depth, because a subdirectory
-      // is where delivered history is kept as much as where the run moves its
-      // own document, and the date is what tells them apart.
-      for (const below of briefingsAt(dir, dateArg, null, { maxDepth: 8 })) if (below.endsWith(named)) addPath(below);
-    }
-    // Clause 1 of the scope: when the run has a document for its OWN date, that
-    // document is the only one ruled on, wherever inside the run's own
-    // directory it sits. Otherwise the fallback below would read the state's
-    // delivered document beside it, and the documented production shape - the
-    // state delivers 2026-10-11, its refused document still sits in $OUT, and
-    // the run writes its own clean 2026-10-12 - would never record again. The
-    // name is what decides: the probe's other candidates (the parent, a
-    // sibling) are not this run's own date unless they carry its name.
-    const present = paths.filter((p) => p.endsWith(named) && readsAsBriefing(p));
-    if (present.length) return present;
-  }
-  // The fallback's scope is the run's own document and the document belonging
-  // to the immediately preceding run: a dated name is read when it carries the
-  // run's own date or the state's lastBriefingDate, and every other dated name
-  // is delivered history this run never inherits a verdict from (F13-1). A name
-  // carrying no date is still read - the "renamed the briefing beside the items
-  // file" escape this fallback exists for (F11-3).
-  //
-  // The run's date is --date when the caller gave one, otherwise the same
-  // Shanghai day the run keys its items with (the --run-start mark's day when
-  // the run has one, this command's day when it does not), so the scope holds
-  // on the routes a caller reaches without --date too.
+  // The run's own date, on BOTH routes. It is --date when the caller gave one,
+  // and otherwise the same Shanghai day the run keys its items with (the
+  // --run-start mark's day when the run has one, this command's day when it does
+  // not). The own-name probe below is keyed on it, so deriving it here - rather
+  // than behind `if (dateArg)` - is what makes the probe run without --date too
+  // (D2/A1). Read quietly: --run-start has its own refusal (a missing or
+  // non-file mark exits 2) on the route that actually consumes it, and the scope
+  // here only needs a date. A mark that cannot be read falls back to this
+  // command's own day, which reads MORE of the directory, never less.
   let runDate = dateArg;
   if (runDate === null) {
-    // Read quietly: --run-start has its own refusal (a missing or non-file mark
-    // exits 2) on the route that actually consumes it, and the scope here only
-    // needs a date. A mark that cannot be read falls back to this command's own
-    // day, which reads MORE of the directory, never less.
     let mark = null;
     try {
       const st = runStartPath === null ? null : statSync(runStartPath);
@@ -454,15 +487,70 @@ function briefingCandidates(itemsPath, statePath, runStartPath, dateArg, deliver
     } catch { /* no mark to read */ }
     runDate = dateKey(mark || new Date());
   }
+
+  // A4: only a floor this state can actually mean may keep a dated document out
+  // of scope; an unreadable or future one is absent, never a floor above every
+  // document.
+  const floor = usableDateFloor(deliveredDate, runDate);
+
+  // Clause 1 of the scope: when the run has a document for its OWN date, that
+  // document is the only one ruled on, wherever inside the run's own directories
+  // it sits. Otherwise the fallback below would read the state's delivered
+  // document beside it, and the documented production shape - the state delivers
+  // 2026-10-11, its refused document still sits in $OUT, and the run writes its
+  // own clean 2026-10-12 - would never record again. The name is what decides:
+  // nothing outside the run's own directories is a candidate at all (D1/A2), and
+  // inside them the DATE in the basename is the test, so the extension's case
+  // does not matter (A3) and only the run's own document is picked out of the
+  // delivered history beside it.
+  const present = [];
+  for (const dir of ownDirs) {
+    const maxDepth = TEMP_ROOT.test(dir) ? 0 : ANY_DEPTH;
+    for (const found of briefingsAt(dir, runDate, null, { maxDepth })) {
+      if (dateInName(basename(found)) === runDate && !present.includes(found)) present.push(found);
+    }
+  }
+  if (present.length) return present;
+
   // F14-2/ADJ-V1: with no document for the run's own date, every refused dated
   // document at or after lastBriefingDate is ruled on, and one older than it
-  // never is (F13-1). When the state records no delivery at all, no date can be
-  // accounted for as history, so every dated document is the run's own.
+  // never is (F13-1). When the state records no delivery at all - or one the
+  // guard cannot read as a date (A4) - no date can be accounted for as history,
+  // so every dated document is the run's own. The fallback walks the same
+  // directories at any depth: the run's document is the run's own whatever it was
+  // renamed to and however deep inside its own directories it was moved (D2, A6).
   const fallback = [];
   for (const dir of ownDirs) {
-    for (const found of briefingsAt(dir, runDate, deliveredDate, { dateFloor: deliveredDate })) {
+    const maxDepth = TEMP_ROOT.test(dir) ? 0 : ANY_DEPTH;
+    for (const found of briefingsAt(dir, runDate, floor, { maxDepth, dateFloor: floor })) {
       if (!fallback.includes(found)) fallback.push(found);
     }
+  }
+
+  // The F11-3 "moved one directory over" arm: when the run's own directories
+  // carry no document under its own name, a document named for the run's own
+  // date in the parent of an own directory - or in a sibling of that parent -
+  // is still read. It is ADDED here, to the fallback, and never used to
+  // short-circuit it: that is the whole of D1/A2. A document outside the run's
+  // own directories may not decide a run that has its own date document (the
+  // probe above has already returned, so this arm is not reached), and it may
+  // not suppress the documents inside - a refused notes.md beside the items
+  // file is read exactly as it is when no such outside document exists. A
+  // document there is reached only by name and only as a last resort, and
+  // readsAsBriefing() applies the same file-type test, so nothing blocks here.
+  const named = 'briefing-' + runDate + '.md';
+  const outside = [];
+  for (const dir of ownDirs) {
+    const up = dirname(dir);
+    if (up === dir || TEMP_ROOT.test(up)) continue;
+    if (!outside.includes(join(up, named))) outside.push(join(up, named));
+    for (const sibling of subdirectories(up)) {
+      const p = join(sibling, named);
+      if (!outside.includes(p)) outside.push(p);
+    }
+  }
+  for (const candidate of outside) {
+    if (!fallback.includes(candidate) && readsAsBriefing(candidate)) fallback.push(candidate);
   }
   return fallback;
 }

@@ -38,8 +38,14 @@
 //
 //   Residual [Low, pre-existing] D-6 closed the unreadable FILE case; an
 //       unreadable DIRECTORY inside the run's own directories was still skipped
-//       and the run RECORDED. The fix fails closed, symmetrically: a non-ENOENT
-//       readdirSync error refuses with a diagnostic naming the path.
+//       and the run RECORDED. This batch first shipped a fail-CLOSE there (a
+//       non-ENOENT readdirSync error refused the whole run); fix round 3
+//       REVERSED it, and the reversal is what ships, so this header states the
+//       behaviour the cases below assert: the walk STEPS OVER a directory it
+//       cannot list, so a document inside it is not found and the run records,
+//       while an unreadable FILE at the run's own name still REFUSES (D-6), and
+//       a document under the run's own name that a LISTING resolved but the
+//       guard cannot stat still refuses (F-3, listable-but-unsearchable).
 //
 // Every case executes the real CLI. FIFO cases are bounded (a hung child is the
 // regression), and the byte-count cases run against a loopback origin so the

@@ -591,7 +591,14 @@ that is the boundary this guard states, not a defect of the run. What is NOT
 lost with the listing is the document that sits in that directory under THIS
 run's own name: the by-name read of briefing-<run date>.md in the parent of an
 own directory does not list anything, so a run refused by a document there is
-refused whether or not the guard could list it. An unlistable directory does
+refused whether or not the guard could list it - with ONE exemption, the
+system temp roots. When the directory holding an own directory is `/tmp`,
+`/var/tmp`, `/private/tmp` or the platform's per-user temp root, the by-name
+one-directory-over read is not made at all: those directories are shared with
+every other concurrent run, so a name there is not this run's document, and a
+refused briefing-<run date>.md beside a run tree under such a root is NOT
+read and the run records (measured: exit 0 from `/tmp/<run>`, exit 2 from the
+same layout under a normal parent). An unlistable directory does
 not, by itself, stop a run: a run is refused for what the guard READS, never for
 a region it could not reach, or a chmod-000 scratch directory would hard-stop
 the documented Step-6 chain. An unreadable FILE is the other case and keeps the

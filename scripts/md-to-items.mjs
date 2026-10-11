@@ -10,7 +10,7 @@
 // watch/watch flagged watch. Sections outside those four (Market snapshot,
 // Coverage note, Sources) hold no stories, so their bullets are ignored.
 
-import { closeSync, constants as fsConstants, fstatSync, openSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, constants as fsConstants, fstatSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describeRefusals, fenceProblems, fenceScan, isStoryLine, looksLikeStory, readHeading, sectionOf, structureProblems, unknownHeadings } from './lib/sections.mjs';
 
@@ -344,7 +344,10 @@ function main() {
       writeFileSync(outPath, JSON.stringify(items, null, 2) + '\n', { mode: 0o600 });
     } else {
       try {
-        writeSync(outFd, JSON.stringify(items, null, 2) + '\n');
+        // F-21-2 (fix round 5): writeFileSync on the descriptor loops and
+        // throws on a short write; writeSync returned the partial count, so a
+        // truncated index was reported as a written one.
+        writeFileSync(outFd, JSON.stringify(items, null, 2) + '\n');
       } finally {
         closeSync(outFd);
       }

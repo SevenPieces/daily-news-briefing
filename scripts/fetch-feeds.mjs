@@ -8,7 +8,7 @@
 // Bing links are redirects; they never resolve to the publisher, so every item
 // from those is discovery only and must be confirmed by a primary fetch.
 
-import { closeSync, constants as fsConstants, fstatSync, openSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, constants as fsConstants, fstatSync, openSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 const DIRECT_FEEDS = [
@@ -334,6 +334,23 @@ function refuseUnknownFlags(argv) {
 const descriptorPath = (p) => /^\/dev\/(?:stdout|stderr|stdin)$/.test(p) || /^\/dev\/fd\/\d+$/.test(p) || /^\/proc\/self\/fd\/\d+$/.test(p);
 
 /**
+ * F-21-3 (fix round 5): statSync() of a path, or null when it cannot be
+ * resolved. Used ONLY in the ENXIO branch, to ask whether a descriptor path
+ * that could not be opened for writing RESOLVES to a FIFO - the one shape whose
+ * fallback open() would block rather than report. statSync() follows the
+ * /dev/fd/N and /proc/self/fd/N links to the target, which is what makes those
+ * spellings agree. A captured stdout on this host is a libuv socketpair, which
+ * is a SOCKET here and never a FIFO, so the captured-stdout exemption stands.
+ */
+function statSyncOrNull(path) {
+  try {
+    return statSync(path);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * F-1 (audit of every write site), narrowed by F-3 and hardened by F-6 (fix
  * round 4): a caller-supplied --out destination this tool cannot write - a pipe,
  * a socket or a directory - must never be written, while a character device such
@@ -364,10 +381,14 @@ const descriptorPath = (p) => /^\/dev\/(?:stdout|stderr|stdin)$/.test(p) || /^\/
  * what it RESOLVES TO, exactly like any other path (F-4/F-5, fix round 4): one
  * that resolves to a directory is refused as a directory and one that resolves to
  * a FIFO is refused as a FIFO, whichever spelling reached it. The only thing the
- * spelling buys is narrow: when such a path cannot be OPENED for writing at all
- * (ENXIO on a socketpair, which is what a captured stdout is on this host), the
- * caller's own transport owns the failure and the write reports it, rather than
- * this guard telling a pipeline run it cannot write to its own stdout.
+ * spelling buys is narrow AND MEASURED: when such a path cannot be OPENED for
+ * writing at all (ENXIO on a socketpair, which is what a captured stdout is on
+ * this host), the caller's own transport owns the failure and the write reports
+ * it, rather than this guard telling a pipeline run it cannot write to its own
+ * stdout. The shapes ARE distinguishable by statSync (MEASURED: a FIFO
+ * descriptor reports isFIFO() true and isSocket() false, a captured-stdout
+ * socketpair the reverse), so only the readerless-FIFO case is refused (F-21-3)
+ * and the socket exemption is not a guess.
  *
  * F-4 [the trailing separator]. POSIX resolves ".../nope/" as "the directory
  * nope", so the open answers EISDIR - a message that does not name what the
@@ -409,6 +430,26 @@ function requireWritableOut(path) {
         + ' written.\n');
       process.exit(2);
     }
+    // F-21-3 (fix round 5): a descriptor path whose non-blocking open answers
+    // ENXIO is classified by what it RESOLVES TO before the exemption is
+    // granted, so a FIFO with no reader - the shape whose fallback open()
+    // would block for ever - is refused here instead of being handed to a
+    // later writeFileSync(). MEASURED at 7297425: /proc/self/fd/3 on a
+    // readerless FIFO exited 2 with the FIFO diagnostic; at 6cf414a the
+    // exemption swallowed it and all three tools hung (killed at 4 s, zero
+    // stderr).
+    const shaped = err && err.code === 'ENXIO' ? statSyncOrNull(path) : null;
+    if (shaped !== null && shaped.isFIFO()) {
+      process.stderr.write('fetch-feeds: cannot write ' + path + ': it is a pipe (FIFO): a FIFO opens'
+        + ' non-blocking as ENXIO, which is this tool\'s "this target would block" answer, and a FIFO with no'
+        + ' reader would block the write for ever; refusing to write it, nothing was written.\n');
+      process.exit(2);
+    }
+    // Every other ENXIO on a descriptor path is still left to the caller's own
+    // transport: a captured stdout is a socketpair here, opening it fails with
+    // ENXIO before this tool writes, and refusing it would tell a pipeline run
+    // it cannot write to its own stdout (F-3). That is the ONE remaining
+    // exemption, and it no longer covers a FIFO.
     if (err && err.code === 'ENXIO' && descriptorPath(path)) return undefined;
     if (err && err.code === 'ENXIO') {
       process.stderr.write('fetch-feeds: cannot write ' + path + ': it is a pipe (FIFO): a FIFO opens'
@@ -565,11 +606,21 @@ async function main() {
     const fd = requireWritableOut(out);
     if (fd !== undefined) {
       try {
-        writeSync(fd, text + '\n');
+        // F-21-2 (fix round 5): writeFileSync on the descriptor loops and throws
+        // on a short write, where writeSync returned the partial count.
+        writeFileSync(fd, text + '\n');
       } finally {
         closeSync(fd);
       }
     } else {
+      // R5 [RESIDUAL, measured - NOT closed by construction]. This fallback is
+      // reached only when the guard returned undefined (its ENOENT branch, and
+      // no named target was created above). Its writeFileSync open is FRESH, so
+      // a FIFO relinked into the momentarily absent name between the guard's
+      // failed open and this one can still block: MEASURED at 6cf414a as 2/50
+      // wedges and at 7297425 as 1/60 - statistically the same, so it is
+      // pre-existing, not introduced by any guard. It is accepted rather than
+      // closed because the alternative measured worse (see the F-6 residual).
       writeFileSync(out, text + '\n', { mode: 0o600 });
     }
   }

@@ -85,7 +85,7 @@
 // meaning what it meant, because downstream records copy dateSource verbatim.
 
 import {
-  closeSync, constants as fsConstants, fstatSync, openSync, writeFileSync, writeSync,
+  closeSync, constants as fsConstants, fstatSync, openSync, writeFileSync,
   readFileSync, mkdtempSync, rmSync, statSync,
 } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -937,6 +937,23 @@ async function fetchOne(url, rounds, ms, wantText) {
 const descriptorPath = (p) => /^\/dev\/(?:stdout|stderr|stdin)$/.test(p) || /^\/dev\/fd\/\d+$/.test(p) || /^\/proc\/self\/fd\/\d+$/.test(p);
 
 /**
+ * F-21-3 (fix round 5): statSync() of a path, or null when it cannot be
+ * resolved. Used ONLY in the ENXIO branch, to ask whether a descriptor path
+ * that could not be opened for writing RESOLVES to a FIFO - the one shape whose
+ * fallback open() would block rather than report. statSync() follows the
+ * /dev/fd/N and /proc/self/fd/N links to the target, which is what makes those
+ * spellings agree. A captured stdout on this host is a libuv socketpair, which
+ * is a SOCKET here and never a FIFO, so the captured-stdout exemption stands.
+ */
+function statSyncOrNull(path) {
+  try {
+    return statSync(path);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * F-1, NARROWED BY F-3: a caller-supplied --out destination this tool cannot
  * write - a pipe, a socket or a directory - must never be written, while a
  * character device such as /dev/null is a legitimate destination. The test is
@@ -1001,6 +1018,26 @@ function requireWritableOut(path) {
         + ' written.\n');
       process.exit(2);
     }
+    // F-21-3 (fix round 5): a descriptor path whose non-blocking open answers
+    // ENXIO is classified by what it RESOLVES TO before the exemption is
+    // granted, so a FIFO with no reader - the shape whose fallback open()
+    // would block for ever - is refused here instead of being handed to a
+    // later writeFileSync(). MEASURED at 7297425: /proc/self/fd/3 on a
+    // readerless FIFO exited 2 with the FIFO diagnostic; at 6cf414a the
+    // exemption swallowed it and all three tools hung (killed at 4 s, zero
+    // stderr).
+    const shaped = err && err.code === 'ENXIO' ? statSyncOrNull(path) : null;
+    if (shaped !== null && shaped.isFIFO()) {
+      process.stderr.write('fetch-page: cannot write ' + path + ': it is a pipe (FIFO): a FIFO opens'
+        + ' non-blocking as ENXIO, which is this tool\'s "this target would block" answer, and a FIFO with no'
+        + ' reader would block the write for ever; refusing to write it, nothing was written.\n');
+      process.exit(2);
+    }
+    // Every other ENXIO on a descriptor path is still left to the caller's own
+    // transport: a captured stdout is a socketpair here, opening it fails with
+    // ENXIO before this tool writes, and refusing it would tell a pipeline run
+    // it cannot write to its own stdout (F-3). That is the ONE remaining
+    // exemption, and it no longer covers a FIFO.
     if (err && err.code === 'ENXIO' && descriptorPath(path)) return undefined;
     if (err && err.code === 'ENXIO') {
       process.stderr.write('fetch-page: cannot write ' + path + ': it is a pipe (FIFO): a FIFO opens'
@@ -1069,11 +1106,21 @@ async function main() {
         const fd = requireWritableOut(opts.out);
         if (fd !== undefined) {
           try {
-            writeSync(fd, text + '\n');
+            // F-21-2 (fix round 5): writeFileSync on the descriptor loops and
+            // throws on a short write, where writeSync returned the partial count.
+            writeFileSync(fd, text + '\n');
           } finally {
             closeSync(fd);
           }
         } else {
+          // R5 [RESIDUAL, measured - NOT closed by construction]. This fallback is
+          // reached only when the guard returned undefined (its ENOENT branch, and
+          // no named target was created above). Its writeFileSync open is FRESH, so
+          // a FIFO relinked into the momentarily absent name between the guard's
+          // failed open and this one can still block: MEASURED at 6cf414a as 2/50
+          // wedges and at 7297425 as 1/60 - statistically the same, so it is
+          // pre-existing, not introduced by any guard. It is accepted rather than
+          // closed because the alternative measured worse (see the F-6 residual).
           writeFileSync(opts.out, text + '\n', { mode: 0o600 });
         }
       } catch (err) {

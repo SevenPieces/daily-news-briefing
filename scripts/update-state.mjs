@@ -18,7 +18,7 @@
 // holds the coverage baseline and a seven-day index of recent stories only: it
 // derives nothing about newness.
 
-import { closeSync, constants as fsConstants, fstatSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, constants as fsConstants, fstatSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { describeRefusals, gateVerdict, readHeading, titleHeading } from './lib/sections.mjs';
 
@@ -385,10 +385,15 @@ function briefingsAt(dir, runDate, deliveredDate, options = {}) {
     // exactly the error class the containment ruling exists to prevent - a run
     // that cannot complete because of something outside the run's own output.
     //
-    // The boundary is now STATED rather than omitted: reference/output-contract.md
-    // says in words that a directory the guard cannot list is NOT ruled on, so a
-    // document inside it is not found - the reader is told what this walk does
-    // and what it therefore cannot catch. An unreadable FILE still refuses:
+    // The boundary is now STATED rather than omitted, and it is NARROWER than
+    // "a directory the guard cannot list is not ruled on": reference/output-
+    // contract.md says the walk cannot ENUMERATE such a directory, so the
+    // by-name sibling candidates it would add are never candidates - but a
+    // document under THIS run's own name in the parent of an own directory is
+    // still read, by name and without listing anything, so the run is refused
+    // whether or not the guard could list it (measured: a run-name document in
+    // a 0400 parent exits 2; F-21-4/F-21-5 sweep). An unreadable FILE still
+    // refuses:
     // readsAsBriefing() carries that arm (D-6), and the two shapes are not the
     // same - a file at a name the guard already resolved is evidence in hand,
     // while a directory it cannot list is a region it never reached.
@@ -525,7 +530,13 @@ function briefingsAt(dir, runDate, deliveredDate, options = {}) {
     // read precisely because it hard-stopped healthy runs, and that reversal
     // stands - a run must not be refused because some OTHER directory or file is
     // unreadable. A general candidate that cannot be read is still stepped over.
-    if (options.ownName && entry.name === 'briefing-' + runDate + '.md') {
+    // F-21-4 (fix round 5): the run's own name is matched through the guard's own
+    // predicate, not a literal lowercase string. BRIEFING_DOC is /\.md$/i and the
+    // contract states that the extension's case does not matter, so the literal
+    // comparison made briefing-<runDate>.MD a document the arm never saw: measured
+    // in a listable but unsearchable directory, .MD exited 0 and RECORDED while
+    // .md refused. Both spellings now take the same branch.
+    if (options.ownName && isRunDocumentName(entry.name, runDate)) {
       let unreadableCause = null;
       try {
         statSync(full);
@@ -559,7 +570,21 @@ function briefingsAt(dir, runDate, deliveredDate, options = {}) {
   return found.sort();
 }
 
-/** Whether a value is a real YYYY-MM-DD calendar date, not just a 10-character string. */
+/**
+ * The contract's own name for THIS run, matched the way the walk matches a
+ * briefing document - the extension's case does not matter, because BRIEFING_DOC
+ * is /\.md$/i and reference/output-contract.md states it in words (A3).
+ *
+ * F-21-4 (fix round 5): the run's-own-name arm used to compare entry.name to the
+ * literal lowercase string, so a refused briefing-<runDate>.MD in a LISTABLE but
+ * unsearchable directory was stepped over by the F-3 arm below while the same
+ * document spelled .md was refused. One predicate, one answer for one document.
+ */
+function isRunDocumentName(name, runDate) {
+  const stem = name.replace(/\.md$/i, '');
+  return stem.toLowerCase() === ('briefing-' + runDate).toLowerCase();
+}
+
 function isCalendarDate(value) {
   if (typeof value !== 'string') return false;
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -762,8 +787,17 @@ function briefingCandidates(itemsPath, statePath, runStartPath, dateArg, deliver
 
   // The F11-3 "moved one directory over" arm: when the run's own directories
   // carry no document under its own name, a document named for the run's own
-  // date in the parent of an own directory - or in a sibling of that parent -
-  // is still read. It is ADDED here, to the fallback, and never used to
+  // date is still read BY NAME from exactly two places per own directory: the
+  // directory that CONTAINS the own directory, and each child of that directory
+  // (a sibling of the OWN directory: subdirectories(dirname(dir))). It is NOT
+  // read from a sibling of the containing directory, nor from the containing
+  // directory's own parent: MEASURED, a refused briefing-2026-10-12.md two
+  // levels up (or one level sideways from the container) is not read and the
+  // run RECORDS, while the same document one level up or in a child of the
+  // container is read and refused. reference/output-contract.md states this
+  // same scope ("the parent of an own directory, and the one of that name in
+  // each child of that parent, which is a sibling of the OWN directory").
+  // This arm is ADDED here, to the fallback, and never used to
   // short-circuit it: that is the whole of D1/A2. A document outside the run's
   // own directories may not decide a run that has its own date document (the
   // probe above has already returned, so this arm is not reached), and it may
@@ -775,6 +809,13 @@ function briefingCandidates(itemsPath, statePath, runStartPath, dateArg, deliver
   const outside = [];
   for (const dir of ownDirs) {
     const up = dirname(dir);
+    // F-21-7: the TEMP_ROOT exemption is the whole reason this arm can be
+    // skipped. When the own directory's container matches TEMP_ROOT the arm is
+    // not run at all - a system temp root is walked at its top level only and is
+    // never used as the one-directory-over parent, because every concurrent run
+    // keeps its scratch there. MEASURED: a refused briefing-2026-10-12.md beside
+    // a /tmp run directory is NOT read and the run records, while the same
+    // document beside a run directory anywhere else IS read and refuses.
     if (up === dir || TEMP_ROOT.test(up)) continue;
     if (!outside.includes(join(up, named))) outside.push(join(up, named));
     for (const sibling of subdirectories(up)) {
@@ -870,9 +911,13 @@ function requireRegularFile(path, what) {
  *
  * A MISSING path is left alone on purpose, exactly as requireRegularFile leaves
  * it: that is the ordinary "create the target" route and writeFileSync owns its
- * outcome. Only a path that exists as something other than a file - or that
- * cannot be resolved to one - is refused, with exit 2 and a diagnostic naming
- * it.
+ * outcome. Only a path that exists as something other than a REGULAR file - or
+ * that cannot be resolved to one - is refused, with exit 2 and a diagnostic
+ * naming it. This is narrower than the three --out guards (F-21-3/R1): those
+ * accept a character device such as /dev/null because a caller may legitimately
+ * send a collector's payload there, while this function writes the state file
+ * and its temp through an atomic temp-then-rename, where a device accepts no
+ * bytes and the rename would install its inode at the state path.
  */
 function requireWritableFile(path, what, options = {}) {
   // F-6 (fix round 4): the write destination is OPENED NON-BLOCKING, and that
@@ -913,8 +958,17 @@ function requireWritableFile(path, what, options = {}) {
   try {
     st = fstatSync(fd);
   } catch { /* a descriptor this process holds and cannot fstat is not a wedge */ }
-  if (st && !st.isFile() && !st.isCharacterDevice()) {
-    const shape = st.isFIFO() ? 'a pipe (FIFO)' : st.isSocket() ? 'a socket' : st.isDirectory() ? 'a directory' : 'not a regular file';
+  // R1 (fix round 5): a REGULAR file, or nothing. A character device is NOT
+  // accepted HERE even though the three --out guards accept /dev/null: this
+  // guard covers the state file and its temp, and the write below is an atomic
+  // temp-then-rename. A character device at the TEMP name is not a place to
+  // write state at all - it accepts no bytes - and renameSync() then INSTALLS
+  // its inode at the state path. MEASURED at 6cf414a: with <state>.tmp a link
+  // to /dev/null the command exited 0, the state path became a link to
+  // /dev/null, and the state no longer parsed. At 7297425 the same fixture
+  // exited 2 with the previous state intact; this restores that answer.
+  if (st && !st.isFile()) {
+    const shape = st.isFIFO() ? 'a pipe (FIFO)' : st.isSocket() ? 'a socket' : st.isDirectory() ? 'a directory' : st.isCharacterDevice() ? 'a character device' : 'not a regular file';
     try { closeSync(fd); } catch { /* nothing to close */ }
     process.stderr.write('update-state: ' + path + ' is ' + shape + ', so it cannot be written as ' + what
       + ' (a pipe, socket or directory would block or misreport the write); refusing to write it, nothing was written.\n');
@@ -978,7 +1032,10 @@ function writeStateAtomic(path, data) {
     // process umask, which made it group-writable under a 0002 umask.
     if (tmpFd !== undefined) {
       try {
-        writeSync(tmpFd, data);
+        // F-21-2 (fix round 5): writeFileSync on the descriptor loops and
+        // throws on a short write; writeSync returned the partial count, so a
+        // truncated state was renamed over a valid one and reported success.
+        writeFileSync(tmpFd, data, { mode: 0o600 });
       } finally {
         closeSync(tmpFd);
       }

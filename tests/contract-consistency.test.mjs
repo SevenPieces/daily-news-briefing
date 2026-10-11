@@ -285,9 +285,28 @@ test('the heading-prefix rule names the whitespace set the reader strips, not on
 //       sibling's or the parent's DOCUMENT is ruled on or vetoes, and the loss
 //       of the file-link/directory-link distinction (assertions 2a-2d).
 //
-// It is NOT a complete entailment check. The paraphrase classes below are
-// measured GREEN against this pin (see the mutation table's L1-L6 rows) and are
-// KNOWN LIMITS, accepted rather than chased:
+// It is NOT a complete entailment check. What follows is what MEASUREMENT
+// supports, with the shapes measured this round named as such.
+//
+// THE LARGEST LIMIT IS THE FIXED WORD LIST, and it is not chased here. The
+// false-claim assertions fire only when the sentence carries BOTH a
+// directory-link mention and FOLLOWS and UNCONDITIONAL, and UNCONDITIONAL is a
+// fixed alternation (unconditionally, always, in every/all cases, regardless,
+// exactly as, as much as, just as, in the same way, no exception/exclusion/
+// bound/limit). A flat false claim phrased OUTSIDE that list is GREEN, and
+// MEASURED GREEN on the shipped contract with each of these appended:
+//
+//     "A directory link is followed in all circumstances, wherever it points."
+//     "A directory link is followed no matter where it points."
+//     "A directory link is followed and no boundary applies to it."
+//     "A directory link is followed under all conditions."
+//     "A directory link is followed without exception."
+//
+// Widening the alternation is the unbounded shape chase this pin stopped
+// taking part in (fix round 4), so these stay GREEN ON PURPOSE. The table
+// below carries no row for them: a row that stays GREEN is not a passing case.
+//
+// The other measured limits, unchanged:
 //
 //   * ELISION with a non-pronoun subject: "Such a document is ruled on ...",
 //     "The same document is ruled on ...". The subject scope merges a unit that
@@ -298,8 +317,19 @@ test('the heading-prefix rule names the whitespace set the reader strips, not on
 //   * DOCUMENT KIND: "A sibling's run-date briefing/file/markdown is ruled on
 //     ..." - the subject regex requires the literal word "document".
 //   * DOUBLE NEGATION on the verb: "is not never ruled on" reads as negated.
+//   * A flat sibling/parent claim whose verb is outside RULES_OR_VETOES (rule
+//     on, veto, decide, suppress, stand in for), or whose subject does not put
+//     sibling/parent within 40 characters of the word "document".
 //   * Any paraphrase outside these spellings that a reader would call a
 //     contradiction while every regex above reads it as the rule.
+//
+// FALSE POSITIVES ARE NOT A MEASURED CLASS. The round that reworked the
+// containment-word rescue bounded it to a negation on the link's TARGET
+// (NOT_THE_BOUND) and to the "only if convenient" spellings (NO_BOUND); MEASURED
+// on the shipped contract, rule-KEEPING rewordings of the containment sentence
+// ("remains inside", "lies within", "stays within the run's own
+// directories") are GREEN, and so are rule-KEEPING cancellations phrased
+// outside those two spans. No false-positive class is claimed here.
 //
 // THE LOAD-BEARING GUARANTEE FOR THIS PROPERTY IS NOT THIS PIN. It is the
 // BEHAVIOURAL pin in the test below this function (the D-3 shape, executed
@@ -453,8 +483,14 @@ function assertDirectoryLinkProse(contract) {
   // own directories is a CONTRADICTION of the rule, not a statement of it, so
   // the negated span is removed before the unconditional-claim assertions read a
   // sentence - leaving that sentence with no bound at all, which is exactly what
-  // it is. The span is bounded to the link's target: a negation anywhere else in
-  // the sentence is left where it is and cannot rescue the claim.
+  // it is. The removed span is the one the negator opens, and the replacement
+  // runs statement-to-statement: a SECOND "not ... inside ... own director"
+  // occurrence in the same sentence is removed too, and a negation the span does
+  // not reach - one that resolves to a different noun phrase, or sits after an
+  // intervening full stop - is left where it is and does not rescue the claim.
+  // MEASURED, this is what the rescue does and does not cover: see the KNOWN
+  // LIMITS list above for the false claims it leaves GREEN (the fixed-word-list
+  // class) and the rule-keeping rewordings it leaves GREEN too.
   const NOT_THE_BOUND = /\b(?:not|never|cannot|without)\b[^.\n]{0,40}?(?:inside|within)\b[^.\n]{0,60}?\bown\s+director/i;
   const NO_BOUND = /\b(?:inside|within)\b[^.\n]{0,90}?\b(?:only\s+if|if\s+it\s+is\s+convenient|when\s+convenient)\b/i;
   const boundCancelled = (s) => NO_BOUND.test(s) || (CONTAINED.test(s) && NOT_THE_BOUND.test(s));
@@ -753,9 +789,16 @@ test('the contract states the directory-link containment rule, not its opposite,
 // no row for them, because a row that stays GREEN is not a passing case. The
 // property itself is carried by the BEHAVIOURAL case in the test above this one,
 // which executes the D-3 shape through the real CLI and cannot be paraphrased
-// around. Every row here is DISTINCT (asserted, not claimed): sweep 19 measured
-// two rows byte-identical, so the count of rows was one more than the count of
-// distinct mutations.
+// around.
+//
+// F-21-6 (fix round 5): every row is DISTINCT under a SEMANTIC test, not a
+// byte test. Sweep 19 found M2 and M9 byte-identical; the fix round 4 check
+// compared bytes, and rows S1 and S2 are byte-distinct while being the SAME
+// mutation with the pipe spacing written differently - so the check as written
+// could not catch the duplication it exists to prevent. The rows are now
+// compared with whitespace runs collapsed and the cell pipes removed, which is
+// what makes S1 and S2 one mutation (and it leaves every other pair distinct:
+// measured, 15 rows, 15 distinct normalized contracts).
 // ---------------------------------------------------------------------------
 test('the D-4 documentation pin is red on every contract that contradicts the rule, and green on a rewording that keeps it (D-4 mutation table)', () => {
   const real = doc('reference/output-contract.md');
@@ -915,16 +958,20 @@ test('the D-4 documentation pin is red on every contract that contradicts the ru
     },
   ];
 
-  // F-1 (fix round 4): EVERY ROW MUST BE A DISTINCT MUTATION. Sweep 19 measured
-  // M2 and M9 byte-identical, so the table's "9 rows" covered 8 distinct
-  // contracts - a row that duplicates another row's bytes proves nothing the
-  // first row did not already prove. This is asserted rather than claimed, so a
-  // future edit cannot silently reintroduce a duplicate.
+  // F-21-6 (fix round 5): EVERY ROW MUST BE A DISTINCT MUTATION, SEMANTICALLY.
+  // A byte comparison is not enough and was measured not to be: rows S1 and S2
+  // differ only in the spacing around their cell pipes, so they are ONE mutation
+  // written twice, and the byte check could not see it. Two rows are the same
+  // mutation when they differ only in whitespace and cell-pipe spelling, which is
+  // what this normalization removes. A row that does not change the mutation a
+  // reader would write proves nothing the first row did not already prove.
+  const semanticKey = (text) => text.replace(/[ \t]+/g, " ").replace(/\s*\|\s*/g, " | ").replace(/ ?\n ?/g, "\n").trim();
   for (let i = 0; i < mutations.length; i++) {
     for (let j = i + 1; j < mutations.length; j++) {
-      assert.notEqual(mutations[i].text, mutations[j].text,
+      assert.notEqual(semanticKey(mutations[i].text), semanticKey(mutations[j].text),
         'fixture premise: the D-4 mutation rows must be DISTINCT mutations: "' + mutations[i].label
-        + '" and "' + mutations[j].label + '" are byte-identical, so one of them is not a case.');
+        + '" and "' + mutations[j].label + '" are the SAME mutation once whitespace and cell pipes'
+        + ' are normalized, so one of them is not a case.');
     }
   }
 

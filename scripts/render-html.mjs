@@ -12,7 +12,7 @@
 // contract deliverable (briefing-YYYY-MM-DD.html); a render to any other path is
 // a preview of a draft and is written as asked.
 
-import { closeSync, constants as fsConstants, fstatSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, constants as fsConstants, fstatSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { STORY_SECTIONS, closesFence, describeRefusals, fenceAt, gateVerdict, isStoryLine, readHeading, sectionOf, titleHeading } from './lib/sections.mjs';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -525,15 +525,35 @@ const js = [
  * reaching open(). The diagnostic keeps the "cannot write" wording this tool
  * already uses, so an unreadable or unwritable --out is still one shape to a
  * caller.
+ *
+ * F-21-1/R2 (fix round 5): the classification must not MODIFY what it classifies.
+ * The caller passes options.nonDestructive for the DELIVERABLE path, which is a
+ * rename destination and must survive a failed write byte for byte; the temp
+ * path is classified with O_CREAT|O_TRUNC because it is the file the bytes are
+ * written into.
  */
-function requireWritableOut(path) {
+function requireWritableOut(path, options = {}) {
   // F-6 (fix round 4): the destination is OPENED NON-BLOCKING and that open is
   // the classification, so a FIFO swapped in between a stat and the write can no
   // longer wedge the tool and ENXIO is the "this target would block" answer. The
   // descriptor returned is the one the caller writes through.
+  // F-21-1/R2 (fix round 5): the DELIVERABLE path is classified NON-DESTRUCTIVELY,
+  // the pattern writeStateAtomic() already used for the state destination. The
+  // previous revision opened --out with O_CREAT|O_TRUNC and used the descriptor
+  // only to classify, so the classification DESTROYED the file it was protecting
+  // - measured: --out through a symlink left the 26-byte target at 0 bytes - and
+  // it also emptied the previous deliverable before the temp write could fail.
+  // The options.nonDestructive call opens without O_CREAT and without O_TRUNC,
+  // so it asks what the name RESOLVES TO without touching it; a missing name
+  // keeps the ordinary create route, because this tool writes <out>.<pid>.tmp
+  // and RENAMES it over --out, so the destination never has to be created here.
+  // The temp file is still opened O_CREAT|O_TRUNC - it is the file the bytes go
+  // into, and it does not exist yet on the ordinary route.
+  const flags = fsConstants.O_WRONLY | fsConstants.O_NONBLOCK
+    | (options.nonDestructive ? 0 : (fsConstants.O_CREAT | fsConstants.O_TRUNC));
   let fd;
   try {
-    fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | fsConstants.O_NONBLOCK, 0o644);
+    fd = openSync(path, flags, options.nonDestructive ? undefined : 0o644);
   } catch (err) {
     if (err && err.code === 'ENOENT') return undefined; // no parent directory: the write owns it
     if (err && err.code === 'ENXIO') {
@@ -593,12 +613,15 @@ try {
   // deliverable path is a classification only (the rename replaces that name
   // atomically), and the descriptor is closed immediately so nothing leak.
   const tmpFd = requireWritableOut(tmp);
-  const outFd = requireWritableOut(outPath);
+  const outFd = requireWritableOut(outPath, { nonDestructive: true });
   if (outFd !== undefined) { try { closeSync(outFd); } catch { /* nothing to close */ } }
   try {
     if (tmpFd !== undefined) {
       try {
-        writeSync(tmpFd, doc);
+        // F-21-2 (fix round 5): writeFileSync on the descriptor loops and
+        // throws on a short write; writeSync returned the partial count and the
+        // truncated temp was renamed over the deliverable as a success.
+        writeFileSync(tmpFd, doc, { mode: 0o644 });
       } finally {
         closeSync(tmpFd);
       }

@@ -318,18 +318,28 @@ test('a story-shaped bullet in Market snapshot, the Coverage note or the Sources
 
 test('an indented bullet is never a story, in any bucket', (t) => {
   const dir = tempDir(t);
-  // Corrected: a bullet carrying a summary and [src:]/[prov:] markers is
-  // story-shaped, and the contract refuses a story-shaped bullet in the
-  // Coverage note. The inert sub-note this control is about carries a label and
-  // plain text only, so the same property is proved in all four buckets.
-  const indented = (label) => '  - ' + label + ': an indented sub-note, not a story.';
+  // What this control PROVES (restored, sweep-3 finding N5): the sub-note
+  // exemption is exactly "a bold label with its own reference and no summary".
+  // Every injected bullet carries a bold headline, a real [src:...](url)
+  // reference AND its [prov:full] marker, so the exemption is the only thing
+  // keeping them inert in all four buckets - a rule that stopped exempting a
+  // labelled reference fails here at once.
+  //
+  // It used to be written with a plain "Label: text" bullet carrying no bold and
+  // no marker. The sweep showed that weakened shape still exits 0 even when the
+  // exemption is removed entirely, so it proved nothing about the exemption.
+  // Do not weaken it back: the assertion below pins the injected shape.
+  const subNote = (label, url) => '  - **' + label + '** - [src:BBC 2026-09-29 12:10](' + url + ') [prov:full]';
   const md = briefing()
-    .replace('| S&P 500 |', indented('Indented market', 'https://example.com/i1') + '\n| S&P 500 |')
-    .replace('- Quiet aspects: none.', '- Quiet aspects: none.\n' + indented('Indented coverage', 'https://example.com/i2'))
-    .replace('- BBC - https://www.bbc.co.uk/news/articles/example-one', indented('Indented sources', 'https://example.com/i3') + '\n- BBC - https://www.bbc.co.uk/news/articles/example-one')
-    .replace('### Politics', indented('Indented global', 'https://example.com/i4') + '\n### Politics');
-  for (const label of ['Indented market', 'Indented coverage', 'Indented sources', 'Indented global']) {
-    assert.ok(md.includes(label), 'injection of "' + label + '" did not apply');
+    .replace('| S&P 500 |', subNote('Indented market', 'https://example.com/i1') + '\n| S&P 500 |')
+    .replace('- Quiet aspects: none.', '- Quiet aspects: none.\n' + subNote('Indented coverage', 'https://example.com/i2'))
+    .replace('- BBC - https://www.bbc.co.uk/news/articles/example-one', subNote('Indented sources', 'https://example.com/i3') + '\n- BBC - https://www.bbc.co.uk/news/articles/example-one')
+    .replace('### Politics', subNote('Indented global', 'https://example.com/i4') + '\n### Politics');
+  for (const [label, url] of [['Indented market', 'https://example.com/i1'],
+    ['Indented coverage', 'https://example.com/i2'], ['Indented sources', 'https://example.com/i3'],
+    ['Indented global', 'https://example.com/i4']]) {
+    assert.ok(md.includes(subNote(label, url)),
+      'the injected sub-note must keep its bold label, its [src:] reference and its [prov:] marker: ' + label);
   }
   const res = runScript(SCRIPT, [writeText(join(dir, 'briefing.md'), md)]);
 

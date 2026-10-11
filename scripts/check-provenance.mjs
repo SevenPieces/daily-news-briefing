@@ -20,7 +20,7 @@
 // that violates a rule).
 
 import { readFileSync } from 'node:fs';
-import { STORY_SECTIONS, describeRefusals, distinctStoryTitles, fenceScan, hasSourceRef, isStoryLine, looksLikeStory, refusalProblems, sectionOf } from './lib/sections.mjs';
+import { STORY_SECTIONS, describeRefusals, distinctStoryTitles, fenceScan, hasSourceRef, isStoryLine, looksLikeStory, readHeading, refusalProblems, sectionOf } from './lib/sections.mjs';
 
 const file = process.argv[2];
 if (!file) { console.error('usage: check-provenance.mjs <briefing.md>'); process.exit(2); }
@@ -55,12 +55,12 @@ let sectionKey = null;         // the mapped section, or null outside a story se
 const scan = fenceScan(md);
 scan.lines.forEach((line, i) => {
   if (scan.inert[i]) return;
-  // F31: an indented heading is read as the heading it was meant to be. The
-  // gates refuse the indentation, but the count must still be the document's
-  // own, never a shorter one invented by absorbing the section.
-  const heading = line.replace(/^[ \t]+/, '');
-  const h2 = /^##\s+(.*)$/.exec(heading);
-  if (h2) { section = h2[1].trim(); sectionKey = sectionOf(section); return; }
+  // F31: an indented heading is read as the heading it was meant to be, through
+  // the same reader lib/sections.mjs and the renderer use: an indented or
+  // BOM-prefixed heading is the section the document meant, so the count is the
+  // document's own and never a shorter one invented by absorbing the section.
+  const h2 = readHeading(line);
+  if (h2 && h2.level === 2) { section = h2.text; sectionKey = sectionOf(section); return; }
   if (!sectionKey || !STORY_SECTIONS.has(sectionKey)) return;
 
   // A bullet that is meant to be a story but is not in the contract's shape

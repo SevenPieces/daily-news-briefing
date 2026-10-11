@@ -66,6 +66,37 @@ language. The renderer treats any paragraph opening with a bracket as the quiet
 block, so the marker is what marks it; a run has written
 `(quiet - 今日无重要新闻)`, which mixes the two languages and is not the form.
 
+## Headings
+
+A `## ` section heading and a `### ` aspect heading are read the same way by both
+gates and by `scripts/render-html.mjs`, through one reader in
+`scripts/lib/sections.mjs`: a UTF-8 BOM (U+FEFF) before the heading, and up to
+three spaces or a tab of indentation, are not content. An indented or
+BOM-prefixed `## Coverage note / 覆盖说明` therefore opens the note exactly as the
+unindented one does - every note rule applies under it, and the renderer
+publishes the section instead of dropping it from the artifact. Four or more
+columns of indentation is CommonMark's indented code block: it is not a heading,
+and both gates refuse it by name.
+
+Each mapped section heading appears **exactly once**. A second `## Top stories`,
+`## Market snapshot`, `## Global`, `## China`, `## Watchlist`,
+`## Coverage note` or `## Sources` heading is refused whichever section it
+repeats: the artifact would otherwise carry the section twice - two market
+tables, two Sources lists - and splitting a section in two used to satisfy the
+aspect rules while the duplicate reached the reader.
+
+Both gates hold a **briefing** to the whole contract: both story sections, every
+declared aspect heading under each, and the mandatory Coverage-note heading. The
+rules are armed on the document's own content, never on the set of section
+headings it happens to keep. A document carries a briefing's content when it
+declares a section outside the two story sections, when one of the two story
+sections is absent - or when it carries lines (story lines, note bullets,
+Sources entries, market rows) that no section heading claims at all, which is
+the state a deleted heading leaves behind. Deleting the Coverage-note heading,
+or the other structural headings, therefore refuses the document rather than
+shrinking it to a shorter briefing. Only a story-half fragment whose every line
+belongs to `## Global` or `## China` is read for the sections it declares.
+
 ## Fenced blocks
 
 A line whose first non-space run is three or more backticks or tildes opens a
@@ -324,6 +355,22 @@ the ledger. The note's prose never quotes marker syntax - `[prov:...]`, `[src:]`
 stands on in words. Marker syntax is also what a gate reads as a story-shaped
 bullet, so quoting it in the note's prose is a defect a gate can catch.
 
+The rule refuses every spelling a reader still reads as the marker, not only the
+lower-case colon form. The keyword is case-insensitive. Whitespace or an
+inline-code backtick may sit inside the brackets, between the bracket and the
+keyword and between the keyword and the separator. The separator may be the
+colon, the fullwidth colon, the ASCII or fullwidth semicolon, the ideographic
+full stop, the small colon (U+FE55), the vertical colon (U+FE13), the ratio sign
+(U+2236), the small semicolon (U+FE54), or a slash or an opening parenthesis -
+so `[prov/link]` and `[prov(link)]` are the same defect as `[prov:link]`. A
+character that renders as nothing hides nothing either: the whole Unicode
+`Default_Ignorable_Code_Point` category - U+FE0E, U+FE0F, U+E0100, U+180B,
+U+17B4, U+2065 and their like - is removed from the line before the rule reads
+it. The opening bracket is the ASCII `[` and nothing else: a fullwidth or CJK
+bracket does not open a story line and does not match a `[src:` grep, so
+ordinary CJK prose around one (`（alt：…）`, `【src：附录】`, `［find：见上文］`)
+is accepted rather than refused.
+
 Two gates count different things, and their figures are not interchangeable.
 `scripts/check-diversity.mjs` counts only the `## Global` and `## China` story
 lines, so its per-section figures leave out the Top stories and the Watchlist -
@@ -337,10 +384,11 @@ Sources. A Top story repeated in its aspect is two lines for
 aspect copy.
 
 Both gates refuse a briefing whose structure they cannot account for, rather than
-skipping what they do not recognise: an unmapped `## ` heading, a `### ` outside
-Global and China, a Coverage-note sub-heading other than the one optional
-`### Additional notes / 补充说明`, or a story-shaped bullet in a section that holds
-no stories. Every one of those used to be possible to ship, and the first two
+skipping what they do not recognise: an unmapped `## ` heading, a second
+occurrence of any mapped section heading, a `### ` outside Global and China, a
+Coverage-note sub-heading other than the one optional
+`### Additional notes / 补充说明`, a heading inside a four-space indented code
+block, or a story-shaped bullet in a section that holds no stories. Every one of those used to be possible to ship, and the first two
 used to take whole sections out of the gates' scope in silence.
 
 The note is short labelled lines, not prose - the fixed part above states each

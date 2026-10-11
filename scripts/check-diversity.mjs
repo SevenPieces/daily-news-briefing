@@ -5,7 +5,7 @@
 // Exit: 0 OK; 1 the briefing violates a rule; 2 usage, an unreadable file, or a
 // briefing whose section grammar this gate cannot account for.
 import { readFileSync } from 'node:fs';
-import { describeRefusals, fenceScan, isStoryLine, looksLikeStory, sectionOf, sourceRef, refusalProblems } from './lib/sections.mjs';
+import { describeRefusals, fenceScan, isStoryLine, looksLikeStory, readHeading, sectionOf, sourceRef, refusalProblems } from './lib/sections.mjs';
 
 const file = process.argv[2];
 if (!file) { console.error('usage: check-diversity.mjs <briefing.md>'); process.exit(2); }
@@ -55,22 +55,20 @@ const scan = fenceScan(md);
 for (const line of scan.lines) {
   lineNo++;
   if (scan.inert[lineNo - 1]) continue;
-  // F31: an indented heading is read as the heading it was meant to be; the
-  // gates refuse the indentation itself, but the section counts stay the
-  // document's own.
-  const heading = line.replace(/^[ \t]+/, '');
-  const h2 = /^##\s+(.*)$/.exec(heading);
-  if (h2) {
+  // F31: an indented heading is read as the heading it was meant to be, through
+  // the same reader lib/sections.mjs and the renderer use; the gates name the
+  // indentation, but the section counts stay the document's own.
+  const head = readHeading(line);
+  if (head && head.level === 2) {
     // Top stories are a selection of stories that already appear in an aspect,
     // so only the two section headings are counted here - counting the digest
     // again would double every prominent story's weight.
-    const mapped = sectionOf(h2[1].trim());
+    const mapped = sectionOf(head.text);
     section = (mapped === 'global' || mapped === 'china') ? mapped : null;
     aspect = null;
     continue;
   }
-  const h3 = /^###\s+(.*)$/.exec(heading);
-  if (h3) { aspect = h3[1].trim(); continue; }
+  if (head && head.level === 3) { aspect = head.text; continue; }
   if (!section || !looksLikeStory(line)) continue;
   const outlet = isStoryLine(line) ? sourceRef(line) : null;
   if (!outlet) {

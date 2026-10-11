@@ -2319,3 +2319,296 @@ test('the state-schema plan row describes what plan actually writes (A8)', (t) =
       + ', watchlist ' + JSON.stringify(after.watchlist) + '; stderr ' + JSON.stringify(res.stderr.slice(0, 200)));
   }
 });
+
+// ===========================================================================
+// Root-cause round (rc-test-brief.md), R1-R5.
+//
+// The root cause: the completeness rule and the mandatory-note rule were armed
+// by INFERRING that a document is a briefing from the set of section headings it
+// happens to contain (isBriefingDocument / the "fragment" carve-out). Every
+// carve-out is therefore a route that disarms them, and every heading a writer
+// can remove is another route. These tests pin the PROPERTY - a document that
+// carries a title/header line or any story line is a briefing and is held to the
+// whole contract - not the implementation that will carry it. Each new test
+// FAILS at 62c02ea for the reason its name gives.
+// ===========================================================================
+
+const RC = {
+  top: '## Top stories / 今日要闻',
+  market: '## Market snapshot / 市场快照',
+  global: '## Global',
+  china: '## China / 中国',
+  watch: '## Watchlist / 持续关注',
+  note: COVERAGE_HEADING_TEXT,
+  sources: '## Sources / 来源',
+};
+
+/** fixtureMd() with each named whole section-heading LINE deleted outright. */
+function dropSectionHeadings(md, headings) {
+  const wanted = new Set(headings);
+  const seen = new Set();
+  const kept = md.split('\n').filter((line) => {
+    if (!wanted.has(line)) return true;
+    seen.add(line);
+    return false;
+  });
+  for (const heading of wanted) {
+    assert.ok(seen.has(heading), 'the fixture must carry the section heading "' + heading + '" to drop it');
+  }
+  return kept.join('\n');
+}
+
+/** fixtureMd() with every '### ' aspect heading line deleted; its stories stay. */
+function dropAspectHeadings(md) {
+  const lines = md.split('\n');
+  const kept = lines.filter((line) => !/^#{3}\s/.test(line));
+  assert.ok(kept.length < lines.length, 'the fixture must carry aspect headings to drop');
+  return kept.join('\n');
+}
+
+/** fixtureMd() with the Coverage-note heading emitted behind one prefix. */
+const rcHeadingUnder = (prefix) => (line) => (line === COVERAGE_HEADING_TEXT ? prefix + line : null);
+
+/** The '<h2>' texts the renderer published, in order. */
+function renderedH2(html) {
+  return [...html.matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>/g)].map((m) => m[1]);
+}
+
+const rcIsNote = (name) => /Coverage note|覆盖说明/i.test(name);
+
+/** Run both gates and the renderer over one document; never asserts. */
+function rcRun(t, md, name) {
+  const f = writeFixture(t, md, name);
+  const g = runGates(f.path, f.dir);
+  const h2 = g.render.status === 0 ? renderedH2(readText(join(f.dir, 'out.html'))) : null;
+  return { dir: f.dir, path: f.path, g, h2 };
+}
+
+/** One compact line of what a consumer did, for a failure message. */
+const rcSaid = (res) => (gateReason(res) || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+
+// ---------------------------------------------------------------------------
+// R1 [HIGH] - dropping BOTH story sections is refused whatever other headings
+// are present or absent. The disarming route is the "fragment" state: a document
+// whose only declared '## ' sections are Global and China has committed to
+// nothing, so both rules switch off. It is still a briefing - it carries a title
+// line and story lines - and every route that removes the note heading together
+// with the other structural headings, or that leaves the document with no
+// section heading it is willing to count, is refused. Control: the
+// contract-shaped fixture passes.
+// ---------------------------------------------------------------------------
+
+test('R1: deleting both story sections is refused whatever other headings remain (completeness is armed by the document, not its section set)', (t) => {
+  const control = rcRun(t, fixtureMd(), 'rc1-control.md');
+  assert.equal(control.g.provenance.status, 0, gateReason(control.g.provenance));
+  assert.equal(control.g.diversity.status, 0, gateReason(control.g.diversity));
+
+  const routes = [
+    // (a) only the two story-section headings go; the other five headings stay.
+    ['both story-section headings deleted, the other five intact',
+      (md) => dropSectionHeadings(md, [RC.global, RC.china])],
+    // (b) all seven section headings go: story lines, note bullets and source
+    //     bullets are all that is left.
+    ['all seven section headings deleted',
+      (md) => dropSectionHeadings(md, [RC.top, RC.market, RC.global, RC.china, RC.watch, RC.note, RC.sources])],
+    // (c) the sweep-3 route: the five structural headings go and both story
+    //     sections stay, so the document declares Global and China and nothing
+    //     else - the exact state the fragment carve-out calls "not a briefing".
+    ['the five structural headings deleted, Global and China kept, aspects intact',
+      (md) => dropSectionHeadings(md, [RC.top, RC.market, RC.watch, RC.note, RC.sources])],
+    // (d) the same, with every aspect heading gone too (the sweep's F6 route):
+    //     a document of story lines and note bullets under two section headings.
+    ['the five structural headings and every aspect heading deleted (sweep-3 F6 route)',
+      (md) => dropAspectHeadings(dropSectionHeadings(md, [RC.top, RC.market, RC.watch, RC.note, RC.sources]))],
+  ];
+
+  const observed = [];
+  for (const [label, route] of routes) {
+    const md = route(fixtureMd());
+    const r = rcRun(t, md, 'rc1.md');
+    for (const [name, res] of [['check-provenance', r.g.provenance], ['check-diversity', r.g.diversity]]) {
+      observed.push({ label, name, status: res.status, said: rcSaid(res) });
+    }
+  }
+  const dump = observed.map((o) => o.name + ' | ' + o.label + ' -> exit ' + o.status + ' | ' + o.said).join('\n');
+  for (const o of observed) {
+    assert.notEqual(o.status, 0, o.name + ' must refuse "' + o.label
+      + '"; the routes and what the gates said were:\n' + dump);
+  }
+  for (const [label] of routes) {
+    // At least one gate must name what it could not account for. (A document
+    // with no story line left to count is refused in those words instead, and
+    // that is still a refusal.)
+    const pair = observed.filter((o) => o.label === label);
+    assert.ok(pair.some((o) => /Global|China|中国|Coverage note|覆盖说明/.test(o.said)),
+      'a gate must name the section or note it could not account for in "' + label
+      + '"; observed:\n' + dump);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// R2 [HIGH] - a Coverage-note heading that is INDENTED (one, two, three spaces
+// or a tab) or BOM-prefixed must be treated exactly as the unindented heading:
+// the note rules apply to the lines under it, and the renderer never drops the
+// section while the gates call the document acceptable. Today three readers
+// disagree about what a heading is - declaredSections() trims the line and
+// counts the section present, coverageNoteProblems() tests the raw line and
+// never enters the note, and the renderer drops the BOM form - so a note line
+// that is over-long, quotes marker syntax, is flush prose, or is absent
+// entirely passes both gates.
+// ---------------------------------------------------------------------------
+
+const RC_HEADING_FORMS = [
+  ['one leading space', ' '],
+  ['two leading spaces', '  '],
+  ['three leading spaces', '   '],
+  ['a leading tab', '\t'],
+  ['a leading BOM', '\uFEFF'],
+];
+
+const RC_NOTE_KINDS = [
+  ['an over-long note line', () => noteText(7) + '\n- ' + 'y'.repeat(250) + '.', /no note line may exceed 200/],
+  ['a note line quoting marker syntax', () => noteText(7) + '\n- The note never quotes [src: x] here.', /quotes marker syntax/],
+  ['a flush prose line', () => noteText(7) + '\nA flush non-bullet prose line.', /not a "- " bullet/],
+  ['no note line at all', () => '', /carries no note line at all/],
+];
+
+for (const [formLabel, prefix] of RC_HEADING_FORMS) {
+  test('R2: a Coverage-note heading with ' + formLabel + ' is checked exactly like the unindented one', (t) => {
+    const observed = [];
+    for (const [kindLabel, noteOf, anchor] of RC_NOTE_KINDS) {
+      const moved = rcRun(t, fixtureMd({ note: noteOf(), inject: rcHeadingUnder(prefix) }), 'rc2-moved.md');
+      observed.push({
+        kindLabel, anchor,
+        prov: moved.g.provenance.status, div: moved.g.diversity.status,
+        provSaid: rcSaid(moved.g.provenance), divSaid: rcSaid(moved.g.diversity),
+        renderStatus: moved.g.render.status,
+        noteH2: moved.h2 ? moved.h2.filter(rcIsNote).length : 0, h2: moved.h2,
+      });
+    }
+    const dump = observed.map((o) => o.kindLabel + ' | prov exit ' + o.prov + ' | div exit ' + o.div
+      + ' | render exit ' + o.renderStatus + ' | Coverage-note <h2>: ' + o.noteH2
+      + ' | prov said: ' + o.provSaid).join('\n');
+    for (const o of observed) {
+      assert.notEqual(o.prov, 0, 'check-provenance must refuse ' + o.kindLabel
+        + ' under a Coverage-note heading with ' + formLabel + '; observed:\n' + dump);
+    }
+    for (const o of observed) {
+      assert.notEqual(o.div, 0, 'check-diversity must refuse ' + o.kindLabel
+        + ' under a Coverage-note heading with ' + formLabel + '; observed:\n' + dump);
+    }
+    for (const o of observed) {
+      // "Treated exactly as the unindented heading": the same note rule fires,
+      // named by the same documented cause. A refusal for some other reason -
+      // the indentation itself, say - is not this property: the note's own rules
+      // must reach the line.
+      assert.match(o.provSaid + ' ' + o.divSaid, o.anchor,
+        'the note rules must apply under a Coverage-note heading with ' + formLabel
+        + ': ' + o.kindLabel + ' must be refused with its documented cause; observed:\n' + dump);
+    }
+    for (const o of observed) {
+      // Never silently dropped: a document the gates accept must not lose the
+      // section from its artifact.
+      assert.ok(o.renderStatus !== 0 || o.noteH2 === 1,
+        'while the gates accepted ' + o.kindLabel + ' under a Coverage-note heading with ' + formLabel
+        + ', the renderer did not publish exactly one Coverage-note section: it published '
+        + o.noteH2 + ' in ' + JSON.stringify(o.h2));
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// R3 [MED] - a second occurrence of ANY mapped section heading is refused, not
+// only Global and China, and the section is never published twice. The counter
+// in aspectProblems() only ever incremented for the two story sections, so a
+// doubled Coverage note, Top stories, Market snapshot, Watchlist or Sources
+// heading passed both gates while the renderer emitted the section twice.
+// ---------------------------------------------------------------------------
+
+const RC_DUPLICATED_SECTIONS = [
+  ['Coverage note', RC.note],
+  ['Top stories', RC.top],
+  ['Market snapshot', RC.market],
+  ['Watchlist', RC.watch],
+  ['Sources', RC.sources],
+];
+
+for (const [label, heading] of RC_DUPLICATED_SECTIONS) {
+  test('R3: a doubled "' + label + '" section heading is refused and never published twice', (t) => {
+    const md = fixtureMd().replace(heading, heading + '\n' + heading);
+    assert.equal(md.split('\n').filter((l) => l === heading).length, 2,
+      'the fixture must carry the "' + label + '" heading twice');
+    const r = rcRun(t, md, 'rc3.md');
+    const name = heading.replace(/^##\s+/, '');
+    const published = r.h2 ? r.h2.filter((n) => n.trim() === name).length : 0;
+    const accepted = r.g.provenance.status === 0 && r.g.diversity.status === 0;
+    const evidence = 'prov exit ' + r.g.provenance.status + ' | div exit ' + r.g.diversity.status
+      + ' | render exit ' + r.g.render.status + ' | rendered <h2>: ' + JSON.stringify(r.h2)
+      + ' | ' + rcSaid(r.g.provenance) + ' | ' + rcSaid(r.g.diversity);
+    assert.notEqual(r.g.provenance.status, 0,
+      'check-provenance must refuse a doubled "' + label + '" section heading; observed: ' + evidence);
+    assert.notEqual(r.g.diversity.status, 0,
+      'check-diversity must refuse a doubled "' + label + '" section heading; observed: ' + evidence);
+    // The published artifact must never carry the section twice while the gates
+    // call the document acceptable.
+    assert.ok(!accepted || published <= 1,
+      'the "' + label + '" section must not be published twice: ' + evidence);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// R5 [LOW] - the marker rule must cover the rest of the Unicode
+// Default_Ignorable_Code_Point category (U+FE0E, U+FE0F, U+E0100, U+180B,
+// U+17B4, U+2065 hide the keyword today) and the separator variants a writer can
+// substitute for the colon (U+FE55, U+FE13, U+2236, U+FE54, plus "/" and "("
+// inside the ASCII brackets). A note line that carries any of them is the
+// marker syntax the note never quotes.
+// ---------------------------------------------------------------------------
+
+const rcMarkerNote = (word) => fixtureMd({ note: noteText(7) + '\n- The note says [' + word + ':link] in passing.' });
+
+test('R5: an invisible character inside the marker keyword hides nothing (Default_Ignorable_Code_Point)', (t) => {
+  const probes = [
+    ['U+FE0E', 'pro\uFE0Ev'], ['U+FE0F', 'pro\uFE0Fv'], ['U+E0100', 'pro\u{E0100}v'],
+    ['U+180B', 'pro\u180Bv'], ['U+17B4', 'pro\u17B4v'], ['U+2065', 'pro\u2065v'],
+  ];
+  const observed = [];
+  for (const [label, word] of probes) {
+    const r = rcRun(t, rcMarkerNote(word), 'rc5-invisible.md');
+    observed.push({ label, prov: r.g.provenance.status, div: r.g.diversity.status,
+      said: rcSaid(r.g.provenance) + ' | ' + rcSaid(r.g.diversity) });
+  }
+  const dump = observed.map((o) => o.label + ' -> prov exit ' + o.prov + ', div exit ' + o.div
+    + ' | ' + o.said).join('\n');
+  for (const o of observed) {
+    assert.notEqual(o.prov, 0, 'check-provenance must refuse "[pro' + o.label + 'v:link]" in a note line'
+      + ' (the character is Default_Ignorable and hides the keyword); observed:\n' + dump);
+    assert.notEqual(o.div, 0, 'check-diversity must refuse "[pro' + o.label + 'v:link]" in a note line; observed:\n' + dump);
+    assert.match(o.said, /marker syntax/, 'the refusal for ' + o.label
+      + ' must name the marker rule; observed:\n' + dump);
+  }
+});
+
+test('R5: the separator variants inside the ASCII brackets are refused (U+FE55, U+FE13, U+2236, U+FE54, /, ()', (t) => {
+  const probes = [
+    ['U+FE55', 'prov\uFE55'], ['U+FE13', 'prov\uFE13'], ['U+2236', 'prov\u2236'],
+    ['U+FE54', 'prov\uFE54'], ['a slash', 'prov/'], ['a parenthesis', 'prov('],
+  ];
+  const observed = [];
+  for (const [label, word] of probes) {
+    const r = rcRun(t, rcMarkerNote(word), 'rc5-separator.md');
+    observed.push({ label, prov: r.g.provenance.status, div: r.g.diversity.status,
+      said: rcSaid(r.g.provenance) + ' | ' + rcSaid(r.g.diversity) });
+  }
+  const dump = observed.map((o) => o.label + ' -> prov exit ' + o.prov + ', div exit ' + o.div
+    + ' | ' + o.said).join('\n');
+  for (const o of observed) {
+    assert.notEqual(o.prov, 0, 'check-provenance must refuse a note line carrying ' + o.label
+      + ' as the marker separator; observed:\n' + dump);
+    assert.notEqual(o.div, 0, 'check-diversity must refuse a note line carrying ' + o.label
+      + ' as the marker separator; observed:\n' + dump);
+    assert.match(o.said, /marker syntax/, 'the refusal for ' + o.label
+      + ' must name the marker rule; observed:\n' + dump);
+  }
+});
+

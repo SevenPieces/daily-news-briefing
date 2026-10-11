@@ -10,7 +10,7 @@
 // gates do.
 
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { STORY_SECTIONS, closesFence, fenceAt, headingText, isHeading, isStoryLine, sectionOf } from './lib/sections.mjs';
+import { STORY_SECTIONS, closesFence, fenceAt, isStoryLine, readHeading, sectionOf } from './lib/sections.mjs';
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(name);
@@ -280,14 +280,18 @@ for (const raw of lines) {
   if (line.startsWith('# ')) continue;
   if (line.startsWith('_') && line.trim().endsWith('_')) continue;
 
-  // F31: a heading indented up to three spaces is read as the heading it was
-  // meant to be, so the rendered document is the one the gates measured.
-  const leading = /^([ \t]+)(?=\S)/.exec(line);
-  const heading = leading && !/ {4,}/.test(leading[1]) ? line.slice(leading[1].length) : line;
-  if (isHeading(heading, 2)) {
+  // F31/R2: THE heading reader lib/sections.mjs and both gates use. A heading
+  // indented up to three spaces and a BOM-prefixed heading are read as the
+  // heading they were meant to be, so the rendered document is the one the gates
+  // measured: the renderer used to strip spaces but not the BOM, so a
+  // BOM-prefixed "## Coverage note / 覆盖说明" was published as a paragraph and
+  // the Coverage-note section vanished from the artifact the gates accepted.
+  // Four or more columns stays CommonMark's indented code block.
+  const head = readHeading(line);
+  if (head && head.level === 2) {
     closeSection(); flushTable();
     secIndex++;
-    const name = headingText(heading);
+    const name = head.text;
     currentSection = name;
     // A story line is counted against the aspect it sits under, and only while
     // it sits under one. Without this reset a story in a section with no
@@ -303,7 +307,7 @@ for (const raw of lines) {
     continue;
   }
 
-  if (isHeading(heading, 3)) {
+  if (head && head.level === 3) {
     closeDetails(); flushTable();
     aspIndex++;
     // The Coverage note's one allowed '### Additional notes / 补充说明' renders as
@@ -313,7 +317,7 @@ for (const raw of lines) {
     if (sectionOf(currentSection) === 'global' || sectionOf(currentSection) === 'china') aspectCount++;
     // (A fragment with no Coverage note is still counted here: the figure is a
     // property of the document's own aspects, never of a rule about briefings.)
-    const name = headingText(heading);
+    const name = head.text;
     currentAspect = 'c' + aspIndex;
     counts[currentAspect] = counts[currentAspect] || 0;
     // The count is filled in after the document is assembled: at this point no

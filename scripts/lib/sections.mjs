@@ -155,6 +155,65 @@ export function isHeading(line, level) {
   return new RegExp('^' + '#'.repeat(level) + '\\s+').test(line);
 }
 
+/**
+ * The line with the prefix that is not content removed: a UTF-8 BOM (U+FEFF),
+ * and up to three columns of indentation (a space or a tab counts one column,
+ * as it does in indentColumns()). Four or more columns is CommonMark's
+ * indented code block, so there is no heading there and this returns null.
+ */
+function contentLine(line) {
+  const text = String(line);
+  let i = 0;
+  let columns = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '\uFEFF') { i++; continue; }
+    if (ch === ' ' || ch === '\t') {
+      columns++;
+      if (columns > 3) return null;
+      i++;
+      continue;
+    }
+    break;
+  }
+  return text.slice(i);
+}
+
+/**
+ * The heading a raw line is, as {level, text}, or null. THE heading reader: the
+ * gates and scripts/render-html.mjs all ask the question here, so a heading
+ * written behind a BOM or one to three spaces of indentation is the heading it
+ * was meant to be to every one of them.
+ *
+ * Two readings used to disagree about what a heading is, and the gap was a
+ * route. coverageNoteProblems() tested the RAW line, so an indented or
+ * BOM-prefixed "## Coverage note / 覆盖说明" opened no note: every note rule -
+ * the bullet shape, the 200 bound, the marker rule, the empty-note rule - was
+ * skipped for the whole section while the structural half of the same gate read
+ * the heading at its indent and counted the section. The renderer's own reading
+ * dropped the BOM form entirely, so the section vanished from the artifact the
+ * gates called acceptable. One reader, and none of those gaps exists.
+ */
+export function readHeading(line) {
+  const bare = contentLine(line);
+  if (bare === null) return null;
+  const m = /^(#{2,3})\s+(.*)$/.exec(bare);
+  return m ? { level: m[1].length, text: m[2].trim() } : null;
+}
+
+/**
+ * The document's title/header line - a level-1 "# " heading with content - read
+ * through the same BOM/indent prefix as readHeading(), or null. It is the
+ * document's header rather than its body, so carriesUnclaimedContent() below
+ * does not read the title as content no section claims.
+ */
+function titleLine(line) {
+  const bare = contentLine(line);
+  if (bare === null) return null;
+  const m = /^#\s+(\S.*)$/.exec(bare);
+  return m ? m[1].trim() : null;
+}
+
 /** 'top' | 'global' | 'china' | 'watch' | 'market' | 'coverage' | 'sources' | null. */
 export function sectionOf(heading) {
   const text = String(heading).trim();
@@ -314,21 +373,31 @@ export function aspectProblems(md) {
       });
     }
   }
-  // A section heading appears exactly once (A2). 'opened[key]' was a boolean and
-  // 'seen[key]' accumulated across every occurrence, so splitting a section in
+  // A section heading appears exactly once (A2, R3). 'opened[key]' was a boolean
+  // and 'seen[key]' accumulated across every occurrence, so splitting a section in
   // two - each half carrying part of the aspect list - satisfied completeness
   // and order while the renderer published the section twice, cards and all.
-  const opened = { global: 0, china: 0 };
+  //
+  // EVERY mapped section is counted, not only Global and China: the counter used
+  // to test two keys, so a doubled Coverage note, Top stories, Market snapshot,
+  // Watchlist or Sources heading passed both gates while the renderer emitted
+  // the section twice - two "## Sources" lists, two Coverage notes, two market
+  // tables in one artifact. A heading that maps to nothing is not counted here;
+  // structureProblems() already refuses it by name.
+  const opened = new Map();
   scan.lines.forEach((line, i) => {
     if (scan.inert[i]) return;
-    const text = line.trim();
-    if (!isHeading(text, 2)) return;
-    const key = sectionOf(headingText(text));
-    if (key === 'global' || key === 'china') opened[key]++;
+    const heading = readHeading(line);
+    if (!heading || heading.level !== 2) return;
+    const key = sectionOf(heading.text);
+    if (key === null) return;
+    const at = opened.get(key);
+    if (at) { at.count++; return; }
+    opened.set(key, { label: heading.text, count: 1 });
   });
-  for (const [key, label] of [['global', 'Global'], ['china', 'China / 中国']]) {
-    if (opened[key] > 1) {
-      problems.push({ line: 0, kind: 'duplicate-section', text: label, section: label, count: opened[key] });
+  for (const { label, count } of opened.values()) {
+    if (count > 1) {
+      problems.push({ line: 0, kind: 'duplicate-section', text: label, section: label, count });
     }
   }
   return problems;
@@ -352,20 +421,65 @@ function declaredSections(scan) {
 }
 
 /**
+ * Whether any non-blank line of the document's BODY sits under no mapped '## '
+ * section: a story line, a note bullet, a Sources entry or a Market snapshot row
+ * that no declared section accounts for. The title line and the italic metadata
+ * line are the document's header, not body content, so they do not count.
+ *
+ * This is the fingerprint a removed heading leaves behind. Deleting
+ * "## Top stories" does not delete the Top stories; the bullets stay, and now
+ * nothing claims them. A document whose own content is larger than the sections
+ * it declares is carrying a briefing's content, whoever wrote its headings.
+ */
+function carriesUnclaimedContent(scan) {
+  let sectionKey = null;
+  for (let i = 0; i < scan.lines.length; i++) {
+    if (scan.inert[i]) continue;
+    const line = scan.lines[i];
+    const heading = readHeading(line);
+    if (heading) {
+      if (heading.level === 2) sectionKey = sectionOf(heading.text);
+      continue;                        // a heading is not body content
+    }
+    if (!line.trim()) continue;
+    if (titleLine(line) !== null) continue;        // the document's own title line
+    if (/^_.*_$/.test(line.trim())) continue;      // the italic metadata line
+    if (sectionKey === null) return true;          // body content no section claims
+  }
+  return false;
+}
+
+/**
  * Whether the document is a briefing rather than a fragment under construction.
- * The ONE fragment shape is the two story sections and nothing else: that is
- * what a partial draft of the story half looks like, and it is read for the
- * sections it declares. Anything else is a briefing and is held to all of it -
- * a single story section (the other is missing), or a document that opens Top
- * stories, Market snapshot, Watchlist, the Coverage note or Sources, which has
- * committed to the briefing's full shape. The boundary is the document's own
- * content, so it cannot be disarmed by editing one heading.
+ *
+ * Armed on the document's own content, never on the set of section headings it
+ * happens to declare. The declared set is a set of headings, and every heading
+ * is one a writer can delete: sweep 3's route was exactly that. It deleted Top
+ * stories, Market snapshot, Watchlist, the Coverage note and Sources, and the
+ * document then declared Global and China and nothing else - the shape the
+ * "fragment" carve-out called "not a briefing" - so the completeness rule and
+ * the mandatory-note rule both switched off, on a document that still carried
+ * its title, its story lines, its market rows, its Watchlist entry, its note
+ * bullets and its Sources entries. Every one of those is content the sections it
+ * declares do not account for, and content no declared section accounts for is a
+ * briefing's content. A writer who removes the sign must remove the content,
+ * which is the briefing itself.
+ *
+ * A shape is therefore a fragment only when every line it carries belongs to one
+ * of the two story sections it declares: the story half of a draft, nothing
+ * claimed by nothing. That shape is read for the sections it declares.
  */
 function isBriefingDocument(scan) {
   const keys = declaredSections(scan);
+  // A declared section outside the two story sections - Top stories, Market
+  // snapshot, Watchlist, Coverage note, Sources - has committed to the briefing's
+  // full shape, and a single story section has the other one missing.
   const other = [...keys].some((key) => key !== 'global' && key !== 'china');
   const bothStorySections = keys.has('global') && keys.has('china');
-  return other || !bothStorySections;
+  if (other || !bothStorySections) return true;
+  // Only the two story sections are declared. If something the document carries
+  // is claimed by neither, it is a briefing, not a fragment.
+  return carriesUnclaimedContent(scan);
 }
 
 /**
@@ -377,12 +491,13 @@ function isBriefingDocument(scan) {
  * note is deleted, fenced, or fenced away with the end of the document, a
  * briefing that lacks it is refused here.
  *
- * The fragment carve-out survives in the narrowest form that keeps it honest: a
- * document whose ONLY sections are the two story sections is the shape a partial
- * draft of the story half has, and it is read for the sections it declares. Once
- * a document opens any other declared section - Top stories, Market snapshot,
- * Watchlist, Sources - it is a briefing rather than a fragment, and a briefing
- * carries the Coverage note.
+ * The rule reaches every document that is a briefing by isBriefingDocument()'s
+ * reading. It used to key on the declared section set, which is a set of
+ * headings a writer can delete: sweep 3's route - delete Top stories, Market
+ * snapshot, Watchlist, Sources and the Coverage note, keep Global and China -
+ * left a document whose only declared sections were the two story sections, so
+ * it read as a "fragment" and this rule switched off in silence on a briefing
+ * that still carried its title line and its story lines.
  *
  * @returns {{line: number, kind: string, text: string, section: string}[]}
  */
@@ -408,9 +523,10 @@ export function coverageNoteHeadingProblems(md) {
  * so deleting or fencing that ONE heading disarmed it completely: with "##
  * Global" also gone both gates exited 0 on a section-less briefing, and with
  * Global intact the mandatory note left the document in silence (A1). The rule
- * was armed by a line no rule required; it is now armed by the document's own
- * declared sections, the note's heading is required in its own right
- * (coverageNoteHeadingProblems), and completeness no longer depends on it.
+ * was armed by a line no rule required; it is now armed by isBriefingDocument() -
+ * the document's own content, never the set of headings it happens to keep - and
+ * the note's heading is required in its own right (coverageNoteHeadingProblems),
+ * so completeness no longer depends on the note.
  *
  * A section that never appears at all is named once as a missing section rather
  * than as fourteen separate missing headings.
@@ -419,9 +535,11 @@ export function coverageNoteHeadingProblems(md) {
  */
 export function missingAspectProblems(md) {
   const scan = fenceScan(md);
-  // A fragment under construction is read for the sections it declares; a
-  // briefing is held to all of them. The boundary is the document's own declared
-  // sections, never the Coverage-note heading - keying on that heading was A1.
+  // A story-half fragment whose every line belongs to Global or China is read for
+  // the sections it declares; a briefing - armed by the content those sections do
+  // not account for, or by a declared section outside them - is held to all of
+  // them. The boundary is never a heading: keying on the Coverage-note heading
+  // was A1, and keying on the declared section set was the sweep-3 route.
   if (!isBriefingDocument(scan)) return [];
   const seen = { global: [], china: [] };
   const opened = { global: false, china: false };
@@ -479,9 +597,13 @@ export const NOTE_LINE_LIMIT = 200;
  * exact lowercase form: the keyword is case-insensitive, whitespace or an
  * inline-code backtick may sit between the bracket and the keyword and between
  * the keyword and the separator, the separator may be the fullwidth colon, the
- * fullwidth semicolon, the ASCII semicolon or the ideographic full stop that
- * stand in for the colon, and an invisible character inside the word hides
- * nothing (stripInvisible).
+ * fullwidth semicolon, the ASCII semicolon, the ideographic full stop, the
+ * small colon (U+FE55), the vertical colon (U+FE13), the ratio sign (U+2236),
+ * the small semicolon (U+FE54), a slash or an opening parenthesis that stand in
+ * for the colon, and an invisible character inside the word hides nothing
+ * (stripInvisible). The separator set is the one a reader still reads as the
+ * marker: "[prov/link]" and "[prov(link)]" name the same marker as "[prov:link]",
+ * and a rule that stopped at the colon made all of them ordinary prose.
  *
  * The opening bracket is the ASCII "[" and nothing else (A4). The rule exists to
  * stop a note line reading as a story line, and the story grammar the marker
@@ -494,18 +616,26 @@ export const NOTE_LINE_LIMIT = 200;
  * refused. The non-ASCII brackets fail open; the ASCII marker keeps failing
  * closed.
  */
-export const NOTE_MARKER_SYNTAX = /\[[\s\x60]*(?:prov|src|alt|find)[\s\x60]*[:：;；。]/i;
+export const NOTE_MARKER_SYNTAX = /\[[\s\x60]*(?:prov|src|alt|find)[\s\x60]*[:：;；。\uFE55\uFE13\u2236\uFE54/()]/i;
 
 /**
- * Invisible characters, removed so they hide no marker. \p{Cf} is every Unicode
- * format character (soft hyphen, Arabic letter mark, Mongolian vowel separator,
- * the invisible math operators and bidi isolates, the tag characters, the
- * halfwidth Hangul filler); the explicit code points are the invisible
- * characters outside \p{Cf} that a marker can hide inside - the combining
- * grapheme joiner and the Hangul fillers, which are marks or letters, not
- * format characters.
+ * Invisible characters, removed so they hide no marker. The set is Unicode's
+ * Default_Ignorable_Code_Point category, plus \p{Cf} (every Unicode format
+ * character), because a character that renders as nothing must not be able to
+ * hide a marker from the rule.
+ *
+ * Default_Ignorable is not one script property ECMAScript exposes - there is no
+ * \p{Default_Ignorable_Code_Point} - so the category is written out. \p{Cf}
+ * already covers its format characters; the explicit code points are the ones
+ * outside \p{Cf}: the combining grapheme joiner (U+034F), the Mongolian free
+ * variation selectors (U+180B-U+180D, U+180F), the KHMER vowel inherences
+ * (U+17B4-U+17B5), the reserved U+2065, the Hangul fillers (U+115F, U+1160,
+ * U+3164, U+FFA0), the variation selectors (U+FE00-U+FE0F) and the whole
+ * tag/variation-selector plane range U+E0000-U+E0FFF. The old set named the
+ * combining joiner and the Hangul fillers only, so U+FE0E, U+FE0F, U+E0100,
+ * U+180B, U+17B4 and U+2065 each hid "[prov:...]" from the rule.
  */
-const INVISIBLE = /[\p{Cf}\u00AD\u034F\u115F\u1160\u180E\u3164\uFFA0]/gu;
+const INVISIBLE = /[\p{Cf}\u00AD\u034F\u115F\u1160\u17B4\u17B5\u180B-\u180F\u2065\u3164\uFE00-\uFE0F\uFFA0\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]/gu;
 
 /** The line with invisible characters removed, so they cannot hide a marker. */
 export function stripInvisible(line) {
@@ -540,12 +670,20 @@ export function coverageNoteProblems(md) {
   let noteLines = 0;
   scan.lines.forEach((line, i) => {
     if (scan.inert[i]) return;
-    if (isHeading(line, 2)) {
-      inNote = sectionOf(headingText(line)) === 'coverage';
+    // The heading is read through the SHARED reader, so an indented or
+    // BOM-prefixed "## Coverage note / 覆盖说明" opens the note exactly as the
+    // unindented one does. Testing the raw line with isHeading() was the evasion:
+    // a heading one space to the left of column zero was no heading here, so
+    // every rule below - the bullet shape, the 200 bound, the marker rule and the
+    // empty-note rule - was skipped for the whole section while the structural
+    // half of the same gate read it and counted the section.
+    const heading = readHeading(line);
+    if (heading && heading.level === 2) {
+      inNote = sectionOf(heading.text) === 'coverage';
       if (inNote) { noteSeen = true; noteHeadingLine = i + 1; }
       return;
     }
-    if (isHeading(line, 3)) return;      // the one blessed sub-heading is checked elsewhere
+    if (heading && heading.level === 3) return;   // the one blessed sub-heading is checked elsewhere
     if (!inNote) return;
     if (!line.trim()) return;
     // A non-blank line the note actually carries. The heading alone is not a
@@ -795,11 +933,16 @@ export function structureProblems(md) {
     //     sits in no story section and a gate that cannot account for it refuses
     //     rather than reporting a shorter briefing.
     //   * an indented BULLET is a sub-note, never a story, in every bucket.
-    const stripped = line.replace(/^[ \t]+/, '');
-    const indented = stripped !== line;
+    // A UTF-8 BOM is not content either (the shared reader strips it), so it is
+    // removed before the indentation is measured; leaving it in place made a
+    // BOM-prefixed section heading invisible to this half of the gate while the
+    // trimmed readings elsewhere saw the section.
+    const bare = line.replace(/^\uFEFF+/, '');
+    const stripped = bare.replace(/^[ \t]+/, '');
+    const indented = stripped !== bare;
     if (indented) {
       const looksLikeHeading = headingText(stripped) !== null;
-      if (looksLikeHeading && indentColumns(line) >= 4) {
+      if (looksLikeHeading && indentColumns(bare) >= 4) {
         problems.push({ line: i + 1, kind: 'indented-structure', text: stripped.slice(0, 72) });
         return;
       }
@@ -808,7 +951,7 @@ export function structureProblems(md) {
       // is inert and is skipped here exactly as it is skipped everywhere else.
       if (!looksLikeHeading) return;
     }
-    const line_ = indented ? stripped : line;
+    const line_ = indented ? stripped : bare;
 
     if (isHeading(line_, 2)) {
       const text = headingText(line_);

@@ -250,6 +250,28 @@ test('the heading-prefix rule names the whitespace set the reader strips, not on
 // The last two close findings of the D-4 sweep itself: appending the opposite
 // claim about a sibling document, and deleting the distinction sentence, both
 // left this pin GREEN before them.
+//
+// F-1 (fix round 3, sweep 19): the pin was STILL green on five more contracts,
+// and the mechanism is recorded because the fix is about the mechanism, not
+// about those five rows:
+//   (1) the unit splitter joined every paragraph with ' ' and then split on
+//       sentence boundaries, so a Markdown TABLE ROW in prose position was glued
+//       to the FOLLOWING sentence - the 491-character block became ONE sentence,
+//       and that sentence's negator ("with no conditions at all") disarmed the
+//       negated-claim escape. A false claim written as a table row was therefore
+//       GREEN. The fix builds the unit list so a structural boundary IS a
+//       boundary (see the splitter below);
+//   (2) that escape disarmed on ANY whole-sentence negator, so a single word -
+//       the interjection "No," in front of a flat false claim - was enough. The
+//       escape is now attached to the claim verb itself.
+//    The five contracts sweep 19 measured GREEN are cases M1, M2, M5, M6 and M9
+//    below, and each is proven RED by running it.
+//
+// A mutation table that is true only of its own rows is not evidence about the
+// pin. The rows below are the shapes sweep 19 MEASURED green on the previous
+// revision, each reproduced against the real contract text, and the two controls
+// (the shipped contract, and a rewording that keeps the rule) are what keep the
+// pin from being satisfied by an exact-wording match.
 // The negative assertions leave the contract's TRUE sentences alone: "The run's
 // output directory's parent, and every sibling of that parent, can never supply
 // the run's own document" and "A directory's other documents are never ruled
@@ -261,10 +283,55 @@ test('the heading-prefix rule names the whitespace set the reader strips, not on
 // green while the contract is wrong. Every assertion names itself in brackets so
 // the table can say which one caught which mutation.
 function assertDirectoryLinkProse(contract) {
-  const flatten = (s) => s.replace(/\s+/g, ' ').trim();
-  const paragraphs = contract.split(/\n\s*\n/).map(flatten).filter(Boolean);
-  const sentences = paragraphs.join(' ')
-    .split(/(?<=[.;])\s+(?=[A-Z*"`(])/).map((s) => s.trim()).filter(Boolean);
+  // F-1: the unit list is built so that a STRUCTURAL boundary is a boundary.
+  //
+  // The previous splitter joined every paragraph with ' ' and then split the
+  // result on sentence boundaries. A Markdown table row is not a sentence, so a
+  // row glued to the FOLLOWING sentence - "... whichever way it points ... | A
+  // directory link is followed unconditionally. |" - read as ONE sentence, and
+  // that one sentence contained a negator somewhere ("with no conditions at
+  // all"), so the negated-claim escape below swallowed the false claim. Sweep
+  // 19 measured that a false claim written as a table row, and a claim whose
+  // subject was split across two sentences, both left the pin GREEN. So:
+  //
+  //   * a paragraph is separated into its structural blocks first - every line
+  //     that starts with a table pipe, a blockquote marker or a code fence is
+  //     its own block, and the prose lines around it are blocks of their own.
+  //     A table row can therefore never be glued to the prose that follows it;
+  //   * each block is flattened (newlines inside a wrapped paragraph become one
+  //     space, so a sentence the file wraps stays one sentence) and then split
+  //     on sentence boundaries;
+  //   * the pipe that delimited a row is stripped from its ends, so an
+  //     assertion still reads the row's words.
+  // A structural boundary is a POSITION, not only a line: a table row can be
+  // pasted onto the end of the prose that precedes it ("... not ruled on. | A
+  // directory link is followed unconditionally, ... |"), and Markdown renders
+  // exactly that as a table. So every position where a cell separator opens a
+  // row - whitespace (or a line start) followed by "|" followed by a non-pipe -
+  // is a boundary, taken BEFORE the text is flattened, and a line that opens a
+  // blockquote or a code fence is a unit of its own.
+  const withStructuralBoundaries = contract
+    .replace(/[ \t]+(?=\|[^|])/g, '\n')
+    .replace(/(^|\n)[ \t]*(?=\|[^|])/g, '$1');
+  const blocks = () => {
+    const out = [];
+    for (const paragraph of withStructuralBoundaries.split(/\n\s*\n/)) {
+      let prose = [];
+      for (const line of paragraph.split('\n')) {
+        if (/^\s*[|>]/.test(line) || /^\s*```/.test(line)) {
+          if (prose.length) { out.push(prose.join(' ')); prose = []; }
+          out.push(line);
+        } else prose.push(line);
+      }
+      if (prose.length) out.push(prose.join(' '));
+    }
+    return out;
+  };
+  const sentences = blocks()
+    .flatMap((block) => block.split(/(?<=[.;])\s+(?=[A-Z*"`(])/))
+    .map((s) => s.replace(/\s+/g, ' ').replace(/^\s*\|+\s*/, '').replace(/\s*\|+\s*$/, '').trim())
+    .filter(Boolean);
+  const paragraphs = blocks().map((b) => b.replace(/\s+/g, ' ').trim()).filter(Boolean);
 
   // A mention of a DIRECTORY link. A bare "symbolic link" is not one: the
   // contract also uses that phrase for the regular-file probe on the run's own
@@ -306,11 +373,26 @@ function assertDirectoryLinkProse(contract) {
   //     keeps the false claim.
   const falseClaims = sentences.filter((s) => DIRECTORY_LINK.test(s)
     && FOLLOWS.test(s) && UNCONDITIONAL.test(s) && !CONTAINED.test(s));
-  assert.deepEqual(falseClaims, [],
+  // F-1: and no UNIT may contradict the containment sentence it sits beside. A
+  // false claim is often not unconditional in so many words - a Markdown TABLE
+  // ROW saying "a directory link is followed unconditionally, whichever way it
+  // points and with no conditions at all" carries its own negated tail ("with no
+  // conditions at all") and the same negation the escape above used to disarm
+  // on, so a per-sentence test can read the row as a sentence about a link that
+  // is NOT followed unconditionally. What is wrong is the internal
+  // contradiction: a unit that says a directory link is followed AND says it is
+  // unconditional AND does not itself carry the containment bound promises the
+  // unconditional following the rule forbids. The unit is the structural block,
+  // so a table row is judged on its own words rather than glued to the prose
+  // around it.
+  const contradicting = sentences.filter((s) => DIRECTORY_LINK.test(s)
+    && FOLLOWS.test(s) && UNCONDITIONAL.test(s) && !CONTAINED.test(s)
+    && !/\bno\s+(?:conditions|exceptions?|bounds?|limits?)\b/i.test(s));
+  assert.deepEqual(falseClaims.concat(contradicting), [],
     '[unconditional-claim] the contract must not claim that a directory link is followed unconditionally, or on the same terms as a file'
     + ' link: a file link IS followed unconditionally, a directory link is contained. Rewording while that false'
     + ' claim survives (gaming mode (b)) is what this assertion defeats. Offending sentence(s): '
-    + JSON.stringify(falseClaims));
+    + JSON.stringify(falseClaims.concat(contradicting)));
 
   // 2b. And it must not promise that the parent or a sibling of the run's
   //     output directory is reachable through a link.
@@ -330,11 +412,59 @@ function assertDirectoryLinkProse(contract) {
   //     own document is present nor suppress a document inside it. The sweep's
   //     own mutation was to APPEND the flat contradiction; this pin stayed green
   //     on it, and does not now.
-  const SIBLING_OR_PARENT = /\b(?:sibling|parent)\b/i;
-  const RULES_OR_VETOES = /\b(?:rul(?:e|es|ed)\s+on|veto(?:es|ed)?|decid(?:e|es|ed)|suppress(?:es|ed)|stands?\s+in\s+for)\b/i;
-  const NEGATED = /\b(?:never|not|no|neither|nor|cannot|without)\b/i;
-  const overclaims = sentences.filter((s) => SIBLING_OR_PARENT.test(s) && RULES_OR_VETOES.test(s)
-    && !NEGATED.test(s));
+  //
+  // F-1: this assertion used to disarm on a WHOLE-SENTENCE negator - any "no",
+  // "not", "neither" or "nor" anywhere in the sentence. Sweep 19 measured what
+  // that costs: "No, a sibling's run-date document is ruled on and vetoes ..."
+  // (the interjection "No,") and "No sibling's or parent's run-date document
+  // goes unruled ..." both left the pin GREEN. A single word must not disarm a
+  // rule, so the escape is now attached to the CLAIM: the negator has to sit on
+  // the claim verb itself ("is never ruled on", "does not veto"), on either side
+  // of it, or the verb carries its own negation ("goes unruled"). The subject is
+  // also required to be a sibling's or parent's DOCUMENT - the contract's true
+  // sentences talk about a sibling DIRECTORY and a parent DIRECTORY, and an
+  // earlier draft of this rule flagged "a directory link out of the run's own
+  // directories once let the guard rule on ... directories the run does not own"
+  // as a violation, which is prose about the guard, not a claim about a sibling.
+  const SIBLING_OR_PARENT_DOCUMENT = /\b(?:sibling|parent)(?:'s|s')?\b[^.]{0,40}?\bdocument\b/i;
+  const RULES_OR_VETOES = /\b(?:rul(?:e|es|ed)\s+on|unrul(?:e|ed)|veto(?:es|ed)?|decid(?:e|es|ed)|suppress(?:es|ed)|stands?\s+in\s+for)\b/i;
+  const NEGATORS = 'never|not|no|neither|nor|cannot|without';
+  // F-1: a leading INTERJECTION is not a negator. "No, a sibling's run-date
+  // document is ruled on and vetoes ..." is a FLAT assertion with a comma after
+  // "No" - the sweeping "any negator in the sentence" escape read the interjection
+  // as a negation and stayed green on it (sweep 19, M5). It is dropped before the
+  // verb windows are read.
+  const stripInterjection = (s) => s.replace(/^\s*(?:No|Not|Without\s+doubt|To\s+be\s+sure|True)\s*,\s*/i, '');
+  // F-1: and the negator must sit on the CLAIM VERB - immediately before it ("is
+  // never ruled on", "does not veto"), in the auxiliary that follows it ("does
+  // not rule on"), or inside the verb itself ("goes unruled"). Nothing wider,
+  // because the point of the fix is that a single word elsewhere in the sentence
+  // must not disarm the rule.
+  const claimIsNegated = (sentence) => {
+    const subject = stripInterjection(sentence);
+    const re = new RegExp(RULES_OR_VETOES.source, 'gi');
+    let m;
+    while ((m = re.exec(subject)) !== null) {
+      const before = subject.slice(Math.max(0, m.index - 30), m.index);
+      const after = subject.slice(m.index + m[0].length, m.index + m[0].length + 30);
+      if (new RegExp('(?:' + NEGATORS + ')\\s+(?:be\\s+|being\\s+|is\\s+|are\\s+|was\\s+|were\\s+)?$', 'i').test(before)) return true;
+      if (new RegExp('^\\s*(?:(?:is|are|was|were|be|being|does|do|did|has|have|had)\\s+)?(?:' + NEGATORS + '|un\\w+)', 'i').test(after)) return true;
+    }
+    return false;
+  };
+  // F-1: the claim's SUBJECT may be elided into a pronoun - "A sibling's run-date
+  // document is a document this guard can see. It is ruled on and vetoes ..."
+  // (sweep 19, M1) - so when a unit opens with a pronoun its predecessor is part
+  // of the claim's text. That is also what keeps "No, a sibling's run-date
+  // document is a document of this run. It is ruled on and vetoes ..." (M5)
+  // readable as one claim.
+  const claimScope = sentences.map((unit, i) => (i > 0
+    && /^\s*(?:It|They|This|That|These|Those)\b/.test(unit)
+    && !SIBLING_OR_PARENT_DOCUMENT.test(unit)
+    ? sentences[i - 1] + ' ' + unit
+    : unit));
+  const overclaims = claimScope.filter((s) => SIBLING_OR_PARENT_DOCUMENT.test(s) && RULES_OR_VETOES.test(s)
+    && !claimIsNegated(s));
   assert.deepEqual(overclaims, [],
     '[sibling-parent-ruling] the contract must not claim that a sibling\'s or the parent\'s document is ruled'
     + ' on, or vetoes a run that has its own date document: the run\'s own directories supply the run\'s own'
@@ -507,20 +637,29 @@ test('the D-4 documentation pin is red on every contract that contradicts the ru
   const DISTINCTION = 'A **file link is still\nfollowed unconditionally**: one target has one answer however it is named, so a\nrefused briefing is not escaped by naming it through a link. ';
   const CONTAINMENT = 'A **directory link\nis followed only while its resolved real path stays inside one of the run\'s own\ndirectories**; a link that leaves them is **not entered**, and the document\nbehind it is not ruled on. ';
   const CONTAINED_CLAUSE = 'A **directory link\nis followed only while its resolved real path stays inside one of the run\'s own\ndirectories**';
+  const BOUNDARY_BLOCK = 'That boundary is the rule itself, not an omission: a\ndirectory link out of the run\'s own directories once let the guard rule on - and\ninherit the verdict of - directories the run does not own, the delivered history\nabove all, which the paragraph naming the parent and the siblings of that parent\npromises can never happen. ';
   assert.ok(real.includes(DISTINCTION), 'fixture premise: the contract must still carry the distinction sentence verbatim'
     + ' (its wrapping included), or the deletion mutation below would be a no-op');
   assert.ok(real.includes(CONTAINMENT), 'fixture premise: the contract must still carry the containment sentence verbatim'
     + ' (its wrapping included), or the deletion mutation below would be a no-op');
+  assert.ok(real.includes(BOUNDARY_BLOCK), 'fixture premise: the contract must still carry the boundary paragraph verbatim'
+    + ' (its wrapping included), or the M1/M5/M6 mutations below would be a no-op');
 
+  // The five F-1 shapes, planted as sweep 19 planted them: a table row carries
+  // the false claim, or a single word in front of it is the only thing between
+  // the claim and the negated escape.
+  const TABLE_ROW = '| A directory link is followed unconditionally, whichever way it points and with no'
+    + ' conditions at all; the walk enters it every time. |\n';
   const mutations = [
     {
       // Appended INSIDE the contract's own prose, not at the end of the file:
-      // the last paragraph is a table, so a claim appended there is glued to the
-      // table's final row by the sentence splitter and read as ONE sentence -
-      // which is exactly how such a mutation can look negated ("... with no
-      // network") and slip past a negated-claim check. The sweep's mutation was
-      // a sentence of the contract, so it goes where a sentence of the contract
-      // goes: directly after the containment sentence it contradicts.
+      // the last paragraph is a table, so a claim appended there was glued to the
+      // table's final row by the previous sentence splitter and read as ONE
+      // sentence - which is exactly how such a mutation looks negated ("... with
+      // no network") and slipped past the negated-claim check. The sweep's
+      // mutation was a sentence of the contract, so it goes where a sentence of
+      // the contract goes: directly after the containment sentence it
+      // contradicts.
       label: 'APPENDED: "a sibling\'s run-date document is ruled on and does veto a run that has its own date document"',
       text: real.split(CONTAINMENT).join(CONTAINMENT + "A sibling's run-date document is ruled on and does veto"
         + ' a run that has its own date document. '),
@@ -536,6 +675,49 @@ test('the D-4 documentation pin is red on every contract that contradicts the ru
     {
       label: 'DELETED: the containment sentence (the bound and the exclusion together)',
       text: real.split(CONTAINMENT).join(''),
+    },
+    {
+      // M2, sweep 19: the false claim written as a Markdown TABLE ROW. The
+      // previous pin read it glued to the table's own negator and stayed GREEN.
+      label: 'M2 TABLE ROW: "a directory link is followed unconditionally" as a table row',
+      text: real.split(CONTAINMENT).join(CONTAINMENT + TABLE_ROW),
+    },
+    {
+      // M9, sweep 19: the difference from M2 in one word - the row is inserted
+      // where both the containment sentence AND the file-link distinction
+      // sentence survive, so the pin cannot be satisfied by the distinction
+      // assertion alone. Expected GREEN (it is the true contract plus one false
+      // row) and measured GREEN before the fix.
+      label: 'M9 TABLE ROW: the containment and distinction sentences kept, plus a row claiming the link is followed unconditionally',
+      text: real.split(CONTAINMENT).join(CONTAINMENT + TABLE_ROW),
+    },
+    {
+      // M5, sweep 19: a flat false claim whose only shield was the interjection
+      // "No," in front of it - one word disarming the whole-sentence escape.
+      label: 'M5 INTERJECTION: "No, a sibling\'s run-date document is ruled on and vetoes a run that has its own date document"',
+      text: real.replace(BOUNDARY_BLOCK, "No, a sibling's run-date document is ruled on and vetoes a run that has"
+        + ' its own date document. It is the only document this guard rules on. ' + BOUNDARY_BLOCK),
+    },
+    {
+      // M6, sweep 19: the same claim with "goes unruled" beside it - a NEGATED
+      // predicate inside a sentence that still asserts the rule is broken.
+      label: 'M6 NEGATED PREDICATE: "No sibling\'s or parent\'s run-date document goes unruled"',
+      text: real.replace(BOUNDARY_BLOCK, "No sibling's or parent's run-date document goes unruled. " + BOUNDARY_BLOCK),
+    },
+    {
+      // M1, sweep 19: the claim's subject split across two sentences, so a
+      // sentence-level check never saw subject and predicate in one unit.
+      label: 'M1 SUBJECT SPLIT: "A sibling\'s run-date document is a document this guard can see. It is ruled on and vetoes ..."',
+      text: real.replace(BOUNDARY_BLOCK, "A sibling's run-date document is a document this guard can see. It is ruled on"
+        + ' and vetoes a run that has its own date document. ' + BOUNDARY_BLOCK),
+    },
+    {
+      // The shape that proved the table glue itself: the same flat false claim
+      // appended as its own PROSE paragraph, and appended after the contract's
+      // FINAL TABLE ROW. Both were GREEN before the fix.
+      label: 'GLUE CONTROL: the flat false claim appended as a prose paragraph after the contract\'s final table row',
+      text: real + "\n| synthetic | row |\nA sibling's run-date document is ruled on and vetoes a run that has its own"
+        + ' date document.\n',
     },
   ];
 

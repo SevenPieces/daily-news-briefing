@@ -353,25 +353,34 @@ function briefingsAt(dir, runDate, deliveredDate, options = {}) {
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
-  } catch (err) {
-    // D-6's DIRECTORY half (the residual sweep 18 left open). A chmod-000
-    // directory inside the run's own directories cannot be listed, so the guard
-    // cannot see the documents it holds - and skipping it let a REFUSED briefing
-    // sit behind an unreadable subdirectory while the run was RECORDED (the same
-    // fail-OPEN the unreadable FILE case opened before D-6, one level up). The
-    // guard cannot tell whether such a directory holds the run's own refused
-    // document, so it must RULE on it rather than pass it: refuse, with a
-    // diagnostic naming the path, symmetrically with the unreadable-file arm in
-    // readsAsBriefing(). ENOENT still returns nothing: a directory that vanished
-    // between the type test and the listing - or an own directory that was never
-    // created - is not a document this walk found, and a missing path is
-    // md-to-items' refusal to report, not this guard's.
-    if (err && err.code === 'ENOENT') return [];
-    process.stderr.write('update-state: cannot read the directory ' + dir + ': '
-      + String((err && err.message) || err) + '. A directory inside the run\'s own directories that cannot be '
-      + 'listed may hold the run\'s own refused briefing, and the guard cannot tell whether it does, so nothing '
-      + 'was written.\n');
-    process.exit(2);
+  } catch {
+    // F-2 [REVERSAL, recorded on purpose]. The last round failed CLOSED here and
+    // refused the whole run when a directory could not be listed. That fix is
+    // reversed: an unreadable directory does NOT, by itself, stop a run, and
+    // this walk steps over it exactly as it did before that round.
+    //
+    // The fail-open the last round closed needs an unreadable directory that
+    // ALSO holds a refused run-date document - exotic, and a shape whose only
+    // consequence is that the run RECORDS a document the gates refuse. The
+    // fail-close, by contrast, kills a HEALTHY documented run in a plausible
+    // environment: a chmod-000 scratch directory, a root-owned directory left by
+    // an unpacking tool, or any stale tree inside $OUT made the documented Step-6
+    // chain exit 2 with no escape hatch. Blast radius decides it, and that is
+    // exactly the error class the containment ruling exists to prevent - a run
+    // that cannot complete because of something outside the run's own output.
+    //
+    // The boundary is now STATED rather than omitted: reference/output-contract.md
+    // says in words that a directory the guard cannot list is NOT ruled on, so a
+    // document inside it is not found - the reader is told what this walk does
+    // and what it therefore cannot catch. An unreadable FILE still refuses:
+    // readsAsBriefing() carries that arm (D-6), and the two shapes are not the
+    // same - a file at a name the guard already resolved is evidence in hand,
+    // while a directory it cannot list is a region it never reached.
+    //
+    // ENOENT is the same case it always was: a directory that vanished between
+    // the type test and the listing, or an own directory never created, is not a
+    // document this walk found.
+    return [];
   }
   const maxDepth = options.maxDepth === undefined ? 0 : options.maxDepth;
   const dateFloor = options.dateFloor === undefined ? null : options.dateFloor;

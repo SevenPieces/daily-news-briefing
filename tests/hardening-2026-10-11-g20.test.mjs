@@ -1,8 +1,10 @@
 // Hardening 2026-10-11 - fix round 2, G20 batch. Revision under test: the
 // working tree on top of 45366de (branch harden/2026-10-11, suite 514/514/0 at
-// that revision). Three of this file's cases FAIL at 45366de and in the working
-// tree before the round's fixes; the fourth is the control that keeps them
-// honest.
+// that revision). FOUR of this file's cases FAIL at 45366de: the FIFO-at---out
+// case on all three tools, the symlink-to-FIFO half of the preserve case (the
+// same hang, measured - the count was wrong at three before this round), the
+// audit case, and the unreadable-directory case below. The rest are controls
+// that keep them honest. (F-6: the header said "three" until this round.)
 //
 // WHAT IS PINNED HERE
 //
@@ -303,10 +305,153 @@ test("F-1: creating a new target and following a symlink to a regular file still
 });
 
 // ===========================================================================
+// F-3 [Low]: the write guard was too WIDE, and its diagnostic was FALSE about
+// what it refused. Measured: fs.writeFileSync('/dev/null','x') succeeds and
+// returns immediately, so a blanket "not a regular file" test refused a
+// destination that can neither wedge nor misreport, and told the caller it
+// "would block or misreport the write". Narrowed to what can actually wedge
+// open() (a FIFO, a socket) or fail with EISDIR (a directory); a character
+// device is accepted again.
+// ===========================================================================
+
+test("F-3: a character device destination is accepted, and the refusal names the shape it refused", { skip: !MKFIFO }, () => {
+  const dir = scratchDir("g20-f3-chardev");
+  // The three character devices this run can write to. /dev/stdout is the same
+  // character device class in a terminal; here the child's stdout is the pipe
+  // spawnSync reads, so the payload is observable on r.stdout.
+  for (const device of ["/dev/null", "/dev/zero"]) {
+    for (const [script, argsOf] of WRITERS) {
+      const r = spawnCli(script, argsOf(device), { timeout: 30_000 });
+      assert.ok(!r.hung && r.status !== 2, script + " --out " + device + " must be ACCEPTED: it is a character"
+        + " device, writeFileSync returns immediately and the destination is not misreported. Measured at 407052a:"
+        + " exit 2 with the claim that it \"would block or misreport the write\", which is false for " + device
+        + ". exit " + r.status + " in " + r.ms + "ms, stderr " + JSON.stringify(r.stderr.slice(0, 300)));
+      assert.doesNotMatch(r.stderr, /cannot write/, script + " --out " + device + ": the guard must not refuse it."
+        + " stderr: " + JSON.stringify(r.stderr.slice(0, 300)));
+    }
+  }
+  // /dev/stdout: the write must actually LAND, not merely be allowed.
+  //
+  // This is the shape that made the narrowing more than a type test.
+  // statSync("/dev/stdout") resolves through /proc/self/fd to whatever the
+  // caller's stdout IS - a character device on a terminal, a PIPE under a
+  // redirect - and a guard that refused "what the path resolves to" told a
+  // pipeline run it could not write to its own stdout (at 407052a: exit 2,
+  // "cannot write /dev/stdout" claiming a pipe would block for ever).
+  //
+  // TWO environment facts are measured here and neither is a property of the
+  // guard:
+  //
+  //   (1) Node's captured-pipe transport is a libuv SOCKETPAIR, and
+  //       fs.writeFileSync("/dev/stdout") on a socket raises ENXIO - measured on
+  //       this host: "fd1 is socket:[...] | ERR ENXIO open '/dev/stdout'". So an
+  //       assertion that expects a payload on a captured stdout cannot pass here
+  //       whatever the guard does. What CAN be asserted on that transport is
+  //       that the failure is not the guard's refusal.
+  //   (2) With fd 1 a real file (or a real pipe), /dev/stdout is writable and the
+  //       payload lands: measured, 461 bytes of JSON in the redirect target.
+  //       That is the positive half, run under bash so the child inherits a real
+  //       file rather than the harness socket.
+  const collector = WRITERS.find(([s]) => s === "collect-markets.mjs");
+  const captured = spawnCli(collector[0], collector[1]("/dev/stdout"), { timeout: 30_000 });
+  assert.doesNotMatch(captured.stderr, /cannot write/,
+    "the guard must ACCEPT /dev/stdout: the shape statSync sees there is the caller's own stdout, not a leftover pipe"
+    + " at a named destination. stderr: " + JSON.stringify(captured.stderr.slice(0, 300)));
+  if (captured.status === 0) {
+    assert.match(captured.stdout, /"instruments"/,
+      "when the transport allows the write, the payload must reach /dev/stdout. stdout: "
+      + JSON.stringify(captured.stdout.slice(0, 200)));
+  } else {
+    assert.match(captured.stderr, /ENXIO/,
+      "on this host a captured stdout is a libuv socketpair, and opening /dev/stdout on a socket fails with ENXIO"
+      + " before any of this tool's code writes - measured at both 45366de and 407052a (where the guard refused"
+      + " first) and on the fixed tree. Any other failure is not that artefact. status " + captured.status
+      + ", stderr " + JSON.stringify(captured.stderr.slice(0, 300)));
+  }
+  // The positive half, on a real file: bash redirects the child's stdout, so
+  // /dev/stdout resolves to that file and the payload must land in it.
+  const stdoutPath = join(dir, "via-dev-stdout.json");
+  writeFileSync(stdoutPath, "");
+  const realStdout = spawnSync("bash",
+    ["-c", "exec " + [process.execPath, join(SKILL_ROOT, "scripts", collector[0]),
+      ...collector[1]("/dev/stdout")].map((a) => JSON.stringify(a)).join(" ")
+      + " > " + JSON.stringify(stdoutPath)], { encoding: "utf8", timeout: 40_000 });
+  assert.equal(realStdout.status, 0,
+    "collect-markets --out /dev/stdout must succeed when stdout is a real file: bash's redirect is the shape a"
+    + " pipeline run gives it. exit " + realStdout.status + ", stderr "
+    + JSON.stringify((realStdout.stderr || "").slice(0, 300)));
+  assert.match(readFileSync(stdoutPath, "utf8"), /"instruments"/,
+    "the payload written through /dev/stdout must land in the redirect target. bytes: "
+    + statSync(stdoutPath).size);
+
+  // The refusal must name the shape it refused, and must not claim a cause it
+  // never measured. A FIFO is still refused: that is the F-1 rule, unchanged.
+  const fifo = join(dir, "collector.fifo");
+  execFileSync("mkfifo", [fifo]);
+  const refused = spawnCli(collector[0], collector[1](fifo), { timeout: 8_000 });
+  assertFifoRefused(refused, fifo, "collect-markets --out <fifo>, after the F-3 narrowing");
+  assert.match(refused.stderr, /pipe \(FIFO\)|FIFO|socket|directory/,
+    "the diagnostic must name the shape it refused (a pipe, a socket or a directory) instead of the false"
+    + " \"would block or misreport\" claim. stderr: " + JSON.stringify(refused.stderr.slice(0, 300)));
+  assert.doesNotMatch(refused.stderr, /would block or misreport the write/,
+    "the false causal claim must be gone: it was never true of the shapes the guard actually refused."
+    + " stderr: " + JSON.stringify(refused.stderr.slice(0, 300)));
+
+  // A directory is still refused (it fails with EISDIR, a message that does not
+  // name the destination's real defect).
+  const asDir = join(dir, "adir");
+  mkdirSync(asDir, { recursive: true });
+  const dirRefused = spawnCli(collector[0], collector[1](asDir), { timeout: 8_000 });
+  assert.equal(dirRefused.status, 2, "a directory destination must still be refused with exit 2. exit "
+    + dirRefused.status + ", stderr " + JSON.stringify(dirRefused.stderr.slice(0, 300)));
+});
+
+// ===========================================================================
+// F-4 [Low]: --out <missing-path/> (a TRAILING SEPARATOR). Measured at 45366de
+// and at 407052a: collect-markets and fetch-feeds exited 1 with a raw
+// "EISDIR: illegal operation on a directory", and no diagnostic named the
+// destination - the earlier round's claim that a non-regular destination exits
+// 2 with a diagnostic was false for this shape. The guard now refuses it.
+// ===========================================================================
+
+test("F-4: a --out with a trailing separator is refused with exit 2 and a diagnostic on all three tools", () => {
+  const dir = scratchDir("g20-f4-trailing");
+  for (const [script, argsOf] of WRITERS) {
+    const dest = join(dir, script + "-nope") + "/";
+    const r = spawnCli(script, argsOf(dest), { timeout: 30_000 });
+    assert.ok(!r.hung && r.status !== null, script + " --out <dir/> must return a verdict. exit " + r.status
+      + " in " + r.ms + "ms, stderr " + JSON.stringify(r.stderr.slice(0, 300)));
+    assert.equal(r.status, 2, script + " --out <missing-path/> must exit 2 with a diagnostic: a path that ends in a"
+      + " separator never names the regular file this tool writes. Measured at 45366de and 407052a: exit 1"
+      + " (collect-markets, fetch-feeds) with the raw EISDIR error, and exit 2 (fetch-page) through its older"
+      + " catch. exit " + r.status + ", stderr " + JSON.stringify(r.stderr.slice(0, 300)));
+    assert.match(r.stderr, /path separator|regular file/,
+      script + ": the diagnostic must name the rule, not the raw EISDIR error. stderr: "
+      + JSON.stringify(r.stderr.slice(0, 300)));
+    assert.ok(r.stderr.includes("nope") || r.stderr.includes(dest),
+      script + ": the diagnostic must name the destination it refused. stderr: "
+      + JSON.stringify(r.stderr.slice(0, 300)));
+  }
+});
+
+// ===========================================================================
 // F-1 AUDIT: every other write site in scripts/, and the pre-fix behaviour each
 // measured. md-to-items, render-html and update-state are not named by the
 // finding, so they are pinned as one case with the measurement that made them
 // worth changing.
+//
+// F-5 [NOTE, fix round 3]: `update-state.mjs plan` has NO --out write site, and
+// the audit must not be read as saying it has one. update-state.mjs writes its
+// state through writeStateAtomic(path, data), which is called with the --state
+// path, and the only other sink in either command is process.stdout: `plan`
+// prints {"command":"plan","statePath":...,"window":...} and returns. So
+// `plan --out FIFO` exits 0, prints that JSON and leaves the FIFO intact - the
+// flag is PARSED (the usage line lists it, and the update path's refusal message
+// echoes it) and then never opened. That is a documented-route note, not a
+// finding: SKILL.md's Step 4 block calls plan without --out, and there is nothing
+// at that name for the write guard to protect. The two sites that DO take the
+// caller's name are the ones audited below: `update --out` (written through the
+// same atomic rename) and <out>.tmp, which is where the wedge was.
 // ===========================================================================
 
 test("F-1 audit: md-to-items, render-html and update-state refuse a non-regular destination too", { skip: !MKFIFO }, () => {
@@ -364,13 +509,29 @@ test("F-1 audit: md-to-items, render-html and update-state refuse a non-regular 
 });
 
 // ===========================================================================
-// Residual [Low, fail-open]: an unreadable DIRECTORY inside the run's own
-// directories. Measured at 45366de: readdirSync's EACCES was swallowed, the
-// walk skipped the directory, and the run RECORDED - the unreadable FILE case
-// D-6 closed, one level up. Fixed: fail closed, with the path named.
+// Residual [Low, fail-open] -> REVERSED (fix round 3, F-2). An unreadable
+// DIRECTORY inside the run's own directories. Measured at 45366de: readdirSync's
+// EACCES was swallowed, the walk skipped the directory, and the run RECORDED -
+// the unreadable FILE case D-6 closed, one level up. The round that closed this
+// failed CLOSED instead: a non-ENOENT readdirSync error refused the whole run.
+//
+// MEASURED AT 407052a, and the reason the fix is REVERSED: an unreadable EMPTY
+// subdirectory inside $OUT with NO refused document anywhere - and the same for a
+// README-only directory and an unreadable directory at depth 2 - made the
+// documented Step-6 chain exit 2 with no escape hatch. A chmod-000 scratch
+// directory, a root-owned directory left by an unpacking tool, or any stale tree
+// inside $OUT now HARD-STOPS a healthy run, which is the error class the
+// containment ruling exists to prevent. The fail-open it closed needs an
+// unreadable directory that ALSO holds a refused run-date document: exotic, and
+// a run that only records. Blast radius decides it.
+//
+// The behaviour is now the documented one: the walk STEPS OVER a directory it
+// cannot list, so a document inside it is not found (reference/output-contract.md
+// states this boundary in words), while an unreadable FILE at the run's own name
+// still REFUSES (D-6). Both directions are pinned below.
 // ===========================================================================
 
-test("Residual: an unreadable directory inside the run's own directories refuses instead of recording", () => {
+test("F-2: an unreadable directory does not stop a run, and an unreadable FILE at the run's name still does", () => {
   const refused = refusedBriefing();
   assert.ok(gateVerdict(refused).length > 0,
     "fixture premise: the refused fixture must be genuinely refused by gateVerdict(), so a recorded run below is a"
@@ -378,22 +539,52 @@ test("Residual: an unreadable directory inside the run's own directories refuses
 
   // The finding's shape: $OUT/hidden is chmod 000 and holds the run's own refused
   // briefing-<run date>.md.
-  const hidden = makeRun("g20-resid-hidden");
+  // (a) THE REVERSAL. The finding's own shape: $OUT/hidden is chmod 000 and holds
+  //     the run's own refused briefing-<run date>.md. The walk cannot list it, so
+  //     the document inside is NOT found and the run RECORDS - the documented
+  //     boundary, pinned here as the behaviour a reader is told to expect.
+  const hidden = makeRun("g20-f2-hidden-doc");
   mkdirSync(join(hidden.out, "hidden"), { recursive: true });
   writeFileSync(join(hidden.out, "hidden", "briefing-" + RUN_DATE + ".md"), refused);
   chmodSync(join(hidden.out, "hidden"), 0o000);
   const upd = runUpdate(hidden);
   chmodSync(join(hidden.out, "hidden"), 0o755); // leave the scratch removable
-  assert.ok(upd.status === 0 || upd.status === 2,
-    "fixture premise: the run must reach the record guard's own decision (exit 0 or 2). " + upd.dump);
-  assert.equal(upd.status, 2, "an unreadable directory inside the run's own directories must REFUSE, not be skipped:"
-    + " the guard cannot see whether it holds the run's own refused document, so it must rule on it rather than pass"
-    + " it. Measured at 45366de: exit 0, recorded - the fail-open this closes. " + upd.dump);
-  assert.match(upd.stderr, /cannot read the directory/,
-    "the refusal must say what it could not read. stderr: " + JSON.stringify(upd.stderr));
-  assert.ok(upd.stderr.includes(join(hidden.out, "hidden")),
-    "the diagnostic must name the directory. stderr: " + JSON.stringify(upd.stderr));
-  assert.ok(!upd.recorded, "a refused run must not write the state. " + upd.dump);
+  assert.equal(upd.status, 0, "an unreadable directory must NOT by itself stop a healthy run: the walk steps over a"
+    + " directory it cannot list, so a document inside it is not found and the run RECORDS. Measured at 407052a:"
+    + " exit 2 with \"cannot read the directory\", which hard-stopped the documented Step-6 chain on a chmod-000"
+    + " scratch directory that held no refused document at all - the fail-close this round reverses. " + upd.dump);
+  assert.ok(upd.recorded, "the run must write the state, as the contract now states. " + upd.dump);
+  assert.ok(!/cannot read the directory/.test(upd.stderr),
+    "no directory-read refusal may be emitted for this shape any more. stderr: " + JSON.stringify(upd.stderr));
+
+  // (b) THE BLAST-RADIUS DIRECTION the reversal turns on: the same unreadable
+  //     directory EMPTY of any refused document. At 407052a this alone refused
+  //     the run; an unreadable directory the run never put anything in must not
+  //     be able to stop it.
+  const blind = makeRun("g20-f2-blind");
+  mkdirSync(join(blind.out, "hidden"), { recursive: true });
+  chmodSync(join(blind.out, "hidden"), 0o000);
+  const ctrl3 = runUpdate(blind);
+  chmodSync(join(blind.out, "hidden"), 0o755); // leave the scratch removable
+  assert.equal(ctrl3.status, 0, "an unreadable EMPTY directory must not stop the run either: it can hold nothing,"
+    + " and failing closed on it is what refused healthy runs at 407052a. " + ctrl3.dump);
+  assert.ok(ctrl3.recorded, "control: the run must write the state. " + ctrl3.dump);
+
+  // (c) THE OTHER DIRECTION, so the reversal cannot be read as "readability is
+  //     ignored": an unreadable FILE carrying the run's OWN date name still
+  //     REFUSES. That is the D-6 arm (readsAsBriefing), which the reversal does
+  //     not touch - a file the walk already resolved is evidence in hand, while a
+  //     directory it cannot list is a region it never reached. The same shape is
+  //     pinned by the g19 D-6 case under a non-run name.
+  const ownFile = makeRun("g20-f2-unreadable-run-name");
+  const ownDoc = join(ownFile.out, "briefing-" + RUN_DATE + ".md");
+  writeFileSync(ownDoc, refused);
+  chmodSync(ownDoc, 0o000);
+  const ctrl4 = runUpdate(ownFile);
+  chmodSync(ownDoc, 0o644);
+  assert.equal(ctrl4.status, 2, "control: an unreadable document at the RUN'S OWN name must still refuse - the"
+    + " reversal is about a directory the walk cannot list, not about readability in general. " + ctrl4.dump);
+  assert.ok(!ctrl4.recorded, "control: nothing may be written for an unreadable run document. " + ctrl4.dump);
 
   // Control 1: the SAME layout with a READABLE directory is refused too - by the
   // document inside it. This is the pre-existing behaviour the residual must not
@@ -415,19 +606,4 @@ test("Residual: an unreadable directory inside the run's own directories refuses
   assert.equal(ctrl2.status, 0, "control: a readable subdirectory holding no briefing-shaped document must record"
     + " exactly as it did before. " + ctrl2.dump);
   assert.ok(ctrl2.recorded, "control: the run must write the state. " + ctrl2.dump);
-
-  // Control 3 [the trade, pinned on purpose]: an UNREADABLE EMPTY directory
-  // refuses as well. The guard cannot read it, so it cannot tell an empty
-  // directory from one holding the run's refused document; failing closed on
-  // both is the same trade D-6 makes for an unreadable FILE, and the alternative
-  // - reading the directory and trusting what is visible - is the fail-open
-  // above. A future change that makes this record reopens the finding.
-  const blind = makeRun("g20-resid-blind");
-  mkdirSync(join(blind.out, "hidden"), { recursive: true });
-  chmodSync(join(blind.out, "hidden"), 0o000);
-  const ctrl3 = runUpdate(blind);
-  chmodSync(join(blind.out, "hidden"), 0o755);
-  assert.equal(ctrl3.status, 2, "control: an unreadable directory refuses even when it looks empty - the guard"
-    + " cannot see into it. " + ctrl3.dump);
-  assert.ok(!ctrl3.recorded, "control: nothing may be written. " + ctrl3.dump);
 });

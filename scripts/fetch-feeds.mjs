@@ -323,8 +323,9 @@ function refuseUnknownFlags(argv) {
 }
 
 /**
- * F-1: a caller-supplied --out destination that is NOT a regular file once a
- * symbolic link is followed must never be written.
+ * F-1, NARROWED BY F-3: a caller-supplied --out destination this tool cannot
+ * write - a pipe, a socket or a directory - must never be written, while a
+ * character device such as /dev/null is a legitimate destination.
  *
  * writeFileSync() opens the path with O_WRONLY|O_CREAT|O_TRUNC, and open() on a
  * FIFO BLOCKS until a reader appears - for ever, for a leftover pipe at a
@@ -334,32 +335,86 @@ function refuseUnknownFlags(argv) {
  * on this collector, so the documented route never returned and printed
  * nothing - the same availability class as N4, which closed the READ side. A
  * socket blocks in open() the same way, and a directory makes the write fail
- * with a message that does not say why. This is the WRITE half of the same
- * rule: a caller-supplied path must be a regular file, or absent.
+ * with a message that does not say why.
  *
  * The test is statSync(), which FOLLOWS a symbolic link, so a link to a regular
  * file is still a regular file here and still works exactly as before, and a
  * link to a FIFO is refused exactly like the FIFO itself.
  *
  * A destination that does not exist yet is left alone: that is the ordinary
- * "create the target" route and writeFileSync owns its outcome. Only the
- * not-a-regular-file case changes - it exits 2 with a one-line diagnostic
- * naming the path and why, instead of blocking for ever.
+ * "create the target" route and writeFileSync owns its outcome.
+ *
+ * F-3 [the narrowing]. The previous revision refused everything that was not a
+ * regular file, and that was wrong about character devices: measured,
+ * fs.writeFileSync('/dev/null', 'x') succeeds and returns immediately, and
+ * /dev/zero and /dev/stdout behave the same way - so the diagnostic's claim
+ * that they "would block or misreport the write" was FALSE for them, and
+ * pointing --out at /dev/null (the ordinary way to discard a payload) stopped
+ * working. What is refused now is what can actually wedge or misreport: a pipe
+ * and a socket block open() until a peer appears, and a directory fails with
+ * EISDIR, which does not name the destination's real defect.
+ *
+ * The same narrowing keeps /dev/stdout and the other descriptor paths writable:
+ * statSync() resolves them through /proc/self/fd to whatever the caller's stdout
+ * IS (a character device on a terminal, a PIPE under a redirect), and a write
+ * there goes to an already-open descriptor rather than to a fresh open of a
+ * named FIFO. Refusing on the resolved shape told every pipeline run it could
+ * not write to its own stdout.
+ *
+ * F-4 [the trailing separator]. statSync('.../nope/') raises ENOENT even when
+ * nothing exists there, so the old guard returned and the raw write below
+ * failed with EISDIR "illegal operation on a directory", exit 1. A path ending
+ * in a separator never names a regular file, so it is refused here.
  */
 function requireWritableOut(path) {
   let st;
   try {
     st = statSync(path);
   } catch (err) {
-    if (err && err.code === 'ENOENT') return; // No such file (yet): the create route, unchanged.
+    // F-4: a trailing separator is not a file candidate. POSIX resolves
+    // ".../nope/" to "the directory nope", statSync raises ENOENT for it even
+    // when nothing exists there, and the raw writeFileSync that followed failed
+    // with EISDIR "illegal operation on a directory" - exit 1 on collect-markets
+    // and fetch-feeds at 45366de and 407052a, and no diagnostic naming the
+    // destination. The rule this tool documents is "a regular file, or absent":
+    // a path ending in a separator is never a regular file, so it is refused
+    // here rather than left to the raw write. Any other ENOENT keeps the create
+    // route unchanged.
+    if (err && err.code === 'ENOENT' && !/[\\/]$/.test(path)) return;
+    if (err && err.code === 'ENOENT') {
+      process.stderr.write('fetch-feeds: cannot write ' + path + ': it ends in a path separator, so it names a directory'
+        + ' rather than a file, and this tool writes a regular file (or stdout). Refusing to write it, nothing was'
+        + ' written.\n');
+      process.exit(2);
+    }
     process.stderr.write('fetch-feeds: cannot write ' + path + ': it cannot be resolved to a file ('
       + String((err && err.message) || err) + '); refusing to write it, nothing was written.\n');
     process.exit(2);
   }
-  if (!st.isFile()) {
-    process.stderr.write('fetch-feeds: cannot write ' + path + ': it is not a regular file once a symbolic link '
-      + 'is followed (a pipe, socket or directory would block or misreport the write); refusing to write it, '
-      + 'nothing was written.\n');
+  // F-3: refuse the shapes that can wedge open() (a pipe, a socket) or fail with
+  // EISDIR (a directory), and accept a character device such as /dev/null or
+  // /dev/zero, which neither blocks nor misreports.
+  //
+  // /dev/stdout was the exception that proved the rule. It is a descriptor path,
+  // not a fresh open of a caller-named file: statSync() resolves "/dev/stdout"
+  // through /proc/self/fd to whatever the child's stdout IS - a character device
+  // on a terminal (the measurement the mandate records: the payload printed),
+  // and a PIPE when the caller redirected stdout, which is exactly how a test
+  // harness and every pipeline run it. writeFileSync() on such a path writes to
+  // the already-open descriptor and blocks only if the reader goes away - the
+  // ordinary broken-pipe behaviour every writer has - so refusing it told a
+  // pipeline run it could not write to its own stdout, and the diagnostic named
+  // a SHAPE (a pipe/socket at that moment) that is not what the caller named.
+  const isDescriptorPath = (p) => /^\/dev\/(?:stdout|stderr|stdin)$/.test(p) || /^\/dev\/fd\/\d+$/.test(p);
+  const blocked = isDescriptorPath(path) ? null
+    : st.isFIFO() ? 'a pipe (FIFO)'
+      : st.isSocket() ? 'a socket'
+        : st.isDirectory() ? 'a directory'
+          : null;
+  if (blocked) {
+    process.stderr.write('fetch-feeds: cannot write ' + path + ': it is ' + blocked + '; a FIFO and a socket block'
+      + ' open() until a peer appears, and a directory fails the write with EISDIR - writeFileSync cannot put a'
+      + ' regular file there; refusing to write it, nothing was written.\n');
     process.exit(2);
   }
 }

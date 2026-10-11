@@ -580,7 +580,16 @@ briefing-shaped document at all - none under the run's own name, no undated
 briefing, and no refused dated document at or after the state's
 `lastBriefingDate` - is recorded as it always was. A run whose directories carry
 only delivered history older than that date also records, which is the same
-statement. The renderer's refusal is scoped to the deliverable
+statement. A directory the guard cannot LIST is not ruled on: the walk steps
+over it and the documents inside it are not found, so a refused briefing
+behind a chmod-000 or otherwise unlistable directory is not caught - that is
+the boundary this guard states, not a defect of the run. An unlistable
+directory does not, by itself, stop a run: a run is refused for what the
+guard READS, never for a region it could not reach, or a chmod-000 scratch
+directory would hard-stop the documented Step-6 chain. An unreadable FILE is
+the other case and keeps the opposite answer: a document the guard resolved
+by name and could not read is refused, never skipped, because unreadable is
+not "not a briefing" (D-6). The renderer's refusal is scoped to the deliverable
 the output contract names, "briefing-YYYY-MM-DD.html", wherever that file is
 written and whatever the source document is called: a render to any other path
 is a preview of a draft and is written as asked. The documented Step-6 block

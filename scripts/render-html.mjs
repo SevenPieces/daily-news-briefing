@@ -10,7 +10,7 @@
 // gates do.
 
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { STORY_SECTIONS, closesFence, fenceAt, isStoryLine, readHeading, sectionOf } from './lib/sections.mjs';
+import { STORY_SECTIONS, closesFence, fenceAt, isStoryLine, readHeading, sectionOf, titleHeading } from './lib/sections.mjs';
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(name);
@@ -197,7 +197,16 @@ const lines = md.split('\n');
 
 let title = 'Daily Briefing';
 let meta = '';
-if (lines[0] && lines[0].startsWith('# ')) title = lines[0].slice(2).trim();
+// F9-4: THE title reader (lib/sections.mjs), whose prefix normalisation is the
+// one both gates read headings with. The private `startsWith('# ')` test this
+// replaced saw only a column-zero title: with the title line indented, written
+// behind a BOM and a space, or behind an NBSP, both gates still accepted the
+// document (the line is not a section heading to refuse), while this renderer
+// published its default `<h1>` and re-published the real title as a paragraph.
+// The reader is the same one the section headings ask, so the artifact's title
+// is the document's title at any prefix.
+const firstTitle = lines[0] ? titleHeading(lines[0]) : null;
+if (firstTitle !== null) title = firstTitle;
 for (const line of lines) {
   if (line.startsWith('_') && line.trim().endsWith('_')) { meta = line.trim().slice(1, -1); break; }
 }
@@ -277,7 +286,10 @@ for (const raw of lines) {
     continue;
   }
   if (!line.trim()) { flushTable(); continue; }
-  if (line.startsWith('# ')) continue;
+  // The same title reader decides what an H1 line is: skipping only the
+  // column-zero spelling published the indented / BOM-prefixed title line as a
+  // paragraph even once the title itself was read (F9-4).
+  if (titleHeading(line) !== null) continue;
   if (line.startsWith('_') && line.trim().endsWith('_')) continue;
 
   // F31/R2: THE heading reader lib/sections.mjs and both gates use. A heading

@@ -120,12 +120,14 @@ SINCE=$(node "$SKILL/scripts/update-state.mjs" plan --state "$OUT/briefing-state
 node "$SKILL/scripts/collect-markets.mjs" --out "$OUT/.markets.json"
 node "$SKILL/scripts/fetch-feeds.mjs" --since "$SINCE" --out "$OUT/.feeds.json"
 # ... write "$OUT/briefing-$DATE.md" against reference/output-contract.md ...
+# gates first: the coverage note's counts are copied from check-provenance's output.
+# One && chain through update-state and render-html, so a gate refusal records
+# nothing in the state and publishes no HTML.
 node "$SKILL/scripts/md-to-items.mjs" "$OUT/briefing-$DATE.md" --out "$OUT/.items.json" \
   && node "$SKILL/scripts/check-diversity.mjs" "$OUT/briefing-$DATE.md" \
-  && node "$SKILL/scripts/check-provenance.mjs" "$OUT/briefing-$DATE.md"
-# gates first: the coverage note's counts are copied from check-provenance's output
-node "$SKILL/scripts/update-state.mjs" update --state "$OUT/briefing-state.json" --items "$OUT/.items.json" --out "$OUT/briefing-state.json" --date "$DATE" --run-start "$STAGE/.run-start"
-node "$SKILL/scripts/render-html.mjs" "$OUT/briefing-$DATE.md" --out "$OUT/briefing-$DATE.html"
+  && node "$SKILL/scripts/check-provenance.mjs" "$OUT/briefing-$DATE.md" \
+  && node "$SKILL/scripts/update-state.mjs" update --state "$OUT/briefing-state.json" --items "$OUT/.items.json" --out "$OUT/briefing-state.json" --date "$DATE" --run-start "$STAGE/.run-start" \
+  && node "$SKILL/scripts/render-html.mjs" "$OUT/briefing-$DATE.md" --out "$OUT/briefing-$DATE.html"
 ```
 
 | Script | Role |
@@ -177,6 +179,13 @@ argument.
   missing instrument is marked unavailable, never estimated from prose.
 - Neither section may rest on a single outlet; a section written from one feed is
   a failed briefing.
+- The `## Sources` list carries one line per distinct outlet label cited as a
+  `[src:]` or an `[alt:]`, in first-appearance order and with no repeats. Both
+  gates refuse an empty list, a cited outlet with no line, and a label listed
+  twice, naming the outlet. `scripts/check-diversity.mjs` and
+  `scripts/check-provenance.mjs` run **before** `update-state.mjs` and
+  `render-html.mjs` in one `&&` chain, so a refusal records nothing and publishes
+  nothing.
 - Quiet aspects are noted as quiet. Nothing is padded to hit the item count.
 
 ## Limitations

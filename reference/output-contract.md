@@ -66,11 +66,24 @@ language. The renderer treats any paragraph opening with a bracket as the quiet
 block, so the marker is what marks it; a run has written
 `(quiet - 今日无重要新闻)`, which mixes the two languages and is not the form.
 
+Both gates enforce the list's content, because the heading alone proved nothing:
+an empty `## Sources` body, or a list that omitted an outlet the briefing cited,
+passed both gates while the deliverable cited the outlet and listed none. The
+gate reads the labels the document itself cites - every `[src:]` and `[alt:]`
+outside `## Sources` - and refuses the document when the section carries no line
+at all, when a cited label has no line, or when one label carries more than one,
+naming the section and the outlet. `[find:]` carries a search query, not an
+outlet, and is not a citation. The first-appearance-order clause above stays a
+writer's obligation rather than a refusal: relocating a section's content is a
+legal edit (the quiet shape keeps every heading and empties a body), and moving it
+reorders the labels' first citations while the list stays as written, so an order
+refusal would refuse a document the rest of this contract accepts.
+
 ## Headings
 
-A `## ` section heading and a `### ` aspect heading are read the same way by both
-gates, by `scripts/md-to-items.mjs` and by `scripts/render-html.mjs`, through one
-reader in `scripts/lib/sections.mjs`: the whole ECMAScript WhiteSpace set that
+A `## ` section heading, a `### ` aspect heading and the document's `# ` title
+line are read the same way by both gates and by `scripts/render-html.mjs`, through
+one reader in `scripts/lib/sections.mjs`: the whole ECMAScript WhiteSpace set that
 `String.prototype.trim()` strips - TAB, VT, FF, NBSP, the Zs separators U+1680
 and U+2000-U+200A, U+202F, U+205F and U+3000, the line separators U+2028 and
 U+2029, and a UTF-8 BOM (U+FEFF) - is removed from the front of the line before
@@ -82,7 +95,10 @@ code block, which is not a heading and which both gates refuse by name. An
 indented or BOM-prefixed `## Coverage note / 覆盖说明` therefore opens the note
 exactly as the unindented one does - every note rule applies under it, the indexer
 files its stories under it, and the renderer publishes the section instead of
-dropping it from the artifact.
+dropping it from the artifact. The `# ` title line is that reader's too: an
+indented, BOM-prefixed or NBSP-prefixed title is the document's title to the
+renderer exactly as it is to the gates, so the artifact's `<h1>` carries the
+title the document carries and the line is never re-published as a paragraph.
 
 Each mapped section heading appears **exactly once**. A second `## Top stories`,
 `## Market snapshot`, `## Global`, `## China`, `## Watchlist`,

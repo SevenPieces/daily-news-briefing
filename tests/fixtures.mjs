@@ -104,9 +104,15 @@ export function briefing(o = {}) {
   for (const l of o.extraStoryLines ?? []) lines.push(l);
   lines.push('');
   lines.push('## Sources / 来源');
+  // F9-1: the list carries one line per distinct outlet label the stories cite,
+  // or both gates refuse the document. The fixture's stories cite The Guardian
+  // (Global Economy 2, its aspect repeat and the Watchlist alt) and 央广网
+  // (China 时政), so their lines belong here.
   lines.push(`- BBC - ${SRC.bbc}`);
   lines.push(`- Al Jazeera - ${SRC.aljazeera}`);
+  lines.push(`- The Guardian - ${SRC.guardian}`);
   lines.push(`- 新华网 - ${SRC.xinhua}`);
+  lines.push(`- 央广网 - ${SRC.cnr}`);
   lines.push('');
   return lines.join('\n');
 }

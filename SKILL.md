@@ -364,19 +364,25 @@ Write "$OUT/briefing-$DATE.md" in the exact structure in
 ~~~sh
 node "$SKILL/scripts/md-to-items.mjs" "$OUT/briefing-$DATE.md" --out "$OUT/.items.json" \
   && node "$SKILL/scripts/check-diversity.mjs" "$OUT/briefing-$DATE.md" \
-  && node "$SKILL/scripts/check-provenance.mjs" "$OUT/briefing-$DATE.md"
-node "$SKILL/scripts/update-state.mjs" update --state "$OUT/briefing-state.json" --items "$OUT/.items.json" --out "$OUT/briefing-state.json" --date "$DATE" --run-start "$STAGE/.run-start"
-node "$SKILL/scripts/render-html.mjs" "$OUT/briefing-$DATE.md" --out "$OUT/briefing-$DATE.html"
+  && node "$SKILL/scripts/check-provenance.mjs" "$OUT/briefing-$DATE.md" \
+  && node "$SKILL/scripts/update-state.mjs" update --state "$OUT/briefing-state.json" --items "$OUT/.items.json" --out "$OUT/briefing-state.json" --date "$DATE" --run-start "$STAGE/.run-start" \
+  && node "$SKILL/scripts/render-html.mjs" "$OUT/briefing-$DATE.md" --out "$OUT/briefing-$DATE.html"
 ~~~
 
 `md-to-items.mjs` parses the Markdown you just wrote into the item index `update`
 stores, so it runs first, and `update` must run against the same `--state` file
 `plan` wrote, while the recorded window is still usable, so it closes coverage
 at the end `plan` announced. Which shell runs it is irrelevant. If `md-to-items`
-fails, do not run `update`. The `&&` chain still guards the run, though not
-because a stale file would survive: `md-to-items` removes the `.items.json`
-before it parses, so a failed parse leaves no file behind and `update` then
-fails loudly with exit 2 on the missing index instead of ingesting one.
+fails, do not run `update`. The `&&` chain is one statement from `md-to-items`
+through `update` and `render-html`, so **a gate refusal stops both of them**:
+the run is neither recorded in the state nor published as an HTML artifact while
+the document is refused. Run the block as written - never split it across
+statements or drop a `&&` - and if you run the commands another way, put the
+whole run under `set -e` so a refusal stops it just the same. The chain guards
+the run for a second reason too, though not because a stale file would survive:
+`md-to-items` removes the `.items.json` before it parses, so a failed parse
+leaves no file behind and `update` then fails loudly with exit 2 on the missing
+index instead of ingesting one.
 
 Both gates run **before** `update`, on purpose: the coverage note's per-story-line
 counts and its fetch figure are copied from their output, and a note reconciled
@@ -547,6 +553,11 @@ so never leave a stray fence in the Markdown.
   `node "$SKILL/scripts/check-provenance.mjs" "$OUT/briefing-$DATE.md"` after
   writing the Markdown; it exits non-zero on any story missing a marker,
   carrying more than one, or carrying no `[src:...]` source reference.
+- The `## Sources` list carries one line per distinct outlet label cited
+  anywhere in the briefing as a `[src:]` or an `[alt:]`, in first-appearance
+  order and with no repeats, each line the first URL cited for its label. Both
+  gates refuse an empty list, a cited outlet with no line, and a label listed
+  twice, naming the outlet; fix the list, never the stories.
 - Source diversity: neither section may rest on a single outlet. Run
   `node "$SKILL/scripts/check-diversity.mjs" "$OUT/briefing-$DATE.md"` after
   writing the Markdown; it exits non-zero when a section's primaries are all one

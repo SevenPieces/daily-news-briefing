@@ -76,10 +76,8 @@ _Asia/Shanghai - generated 2026-09-10 17:30 - Last briefing 2026-09-05 - coverin
 
 ## Sources / 来源
 - EXAMPLE WIRE - https://example.com/a
-- EXAMPLE WIRE - https://example.com/d
-- EXAMPLE WIRE - https://example.com/j
 - EXAMPLE NEWS - https://example.com/b
-- EXAMPLE NEWS - https://example.com/e
+- EXAMPLE POST - https://example.com/c
 - EXAMPLE TECH - https://example.com/f
 - 示例财经 - https://example.com/g
 - 示例日报 - https://example.com/h

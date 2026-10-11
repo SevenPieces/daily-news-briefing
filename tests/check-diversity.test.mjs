@@ -82,9 +82,14 @@ function doc(chinaLines, chinaHeading = '## China / 中国') {
     '- Window: 2026-09-30 08:30 Asia/Shanghai.',
     '- story lines: ' + storyLines + ' | full: 0 | feed: 0 | link: 0.',
     '',
+    // F9-1: every outlet these stories cite carries its line here, or the
+    // document is refused before the rule under test is reached.
     '## Sources / 来源',
     '- BBC - https://example.com/g1',
     '- Al Jazeera - https://example.com/g2',
+    '- The Guardian - https://example.com/w1',
+    '- 新华网 - https://example.com/c1',
+    '- 央广网 - https://example.com/c2',
     '',
   ].join('\n');
 }
@@ -140,6 +145,8 @@ test('a section whose primaries are all one outlet fails with exit 1', (t) => {
     '',
     '## Sources / 来源',
     '- BBC - https://example.com/g1',
+    '- 新华网 - https://example.com/c1',
+    '- 央广网 - https://example.com/c2',
     '',
   ].join('\n');
   const mdPath = writeText(join(dir, 'briefing.md'), md);

@@ -3376,14 +3376,21 @@ test('D2 control: a heading with no trailing line terminator is read the same wa
 // ---------------------------------------------------------------------------
 // D3 [LOW] - a section body may be emptied while its heading is kept, and the
 // document passes. The finding's own analysis supports no refusal here: a quiet
-// day legitimately carries an empty Watchlist and an empty Sources list, so
+// day legitimately carries an empty Watchlist and an empty Market snapshot, so
 // "the heading is the declaration" is the documented boundary, not a defect to
 // close. What IS worth pinning is the boundary itself, so that the D1 arming fix
 // does not start refusing an empty-bodied section.
+//
+// F9-1 NARROWED THIS PIN, deliberately: a document that cites outlets and leaves
+// its "## Sources" body empty is now refused by both gates, naming the section
+// and the outlets it cannot account for (reference/output-contract.md: the list
+// carries one line per distinct outlet label cited as a [src:] or an [alt:]).
+// The empty-Sources shape was the F9-1 defect, so it can no longer be pinned as
+// accepted; the emptied Market snapshot and Watchlist bodies still are.
 // ---------------------------------------------------------------------------
 
 test('D3 control: a section whose body is emptied but whose heading is kept is still accepted (no over-refusal)', (t) => {
-  const headings = [RC.market, RC.watch, RC.sources];
+  const headings = [RC.market, RC.watch];
   const observed = [];
   for (const heading of headings) {
     const md = d12EmptyBody(fixtureMd(), heading);

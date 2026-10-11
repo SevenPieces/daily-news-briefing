@@ -240,6 +240,28 @@ export function readHeading(line) {
   return marksOnly ? { level: marksOnly[1].length, text: '' } : null;
 }
 
+/**
+ * The document's H1 title line, read through THE heading reader's own prefix
+ * normalisation (contentLine): the whole ECMAScript WhiteSpace set and up to
+ * three columns of indentation are removed before the marks are read, exactly as
+ * they are for a "## " section heading. The renderer kept a private
+ * `startsWith('# ')` test for the title while both gates read every heading
+ * through this module (F9-4): an indented, BOM+space or NBSP-prefixed title line
+ * was still the document's title to the gates - they accept the document and
+ * never refuse the line - but the renderer published its default <h1> and
+ * re-published the real title as a paragraph. The two title consumers in
+ * scripts/render-html.mjs ask this one function, so the title the artifact
+ * carries is the title the reader sees at any prefix.
+ *
+ * @returns {string|null} the title text, or null when the line is not an H1.
+ */
+export function titleHeading(line) {
+  const bare = contentLine(line);
+  if (bare === null) return null;
+  const m = /^#\s+(.*)$/.exec(bare.replace(/\s+$/, ''));
+  return m ? m[1].trim() : null;
+}
+
 /** 'top' | 'global' | 'china' | 'watch' | 'market' | 'coverage' | 'sources' | null. */
 export function sectionOf(heading) {
   const text = String(heading).trim();
@@ -662,6 +684,144 @@ export function missingSectionProblems(md) {
 }
 
 // ---------------------------------------------------------------------------
+// The Sources list's content (F9-1). reference/output-contract.md fixes what
+// "## Sources" carries: one line per distinct outlet label cited anywhere in the
+// briefing as a [src:] or an [alt:], one line per label, with no repeats. The
+// heading was required (missingSectionProblems) and its BODY was not, so an
+// empty Sources list - or a list that omitted an outlet the briefing cited -
+// passed both gates while the deliverable cited outlets and listed none.
+//
+// The rule is armed on the document's own citations, never on a shape a writer
+// picks: any briefing that cites an outlet carries that outlet's line, whatever
+// its content shapes are. The entry's shape is read leniently - the contract's
+// "- Label - URL" spelling is recognised, and any other bullet under the section
+// is read for the label it opens with rather than refused, because the refusal
+// this rule owes the reader is a missing outlet, not punctuation.
+//
+// The first-appearance ORDER clause is deliberately not enforced here. Relocating
+// a section's content is a legal edit (the quiet shape the contract accepts keeps
+// every heading and empties a body), and moving it changes the order in which the
+// labels are first cited while the Sources list stays as written, so an order
+// refusal would refuse a document the rest of the contract accepts. The clause
+// stays a writer's obligation, stated in reference/output-contract.md.
+// ---------------------------------------------------------------------------
+
+/**
+ * The distinct outlet labels a briefing cites, in first-appearance order: every
+ * [src:LABEL ...] and [alt:LABEL] reference outside "## Sources". Fenced lines
+ * are inert, so a quoted reference is not a citation. A [src:] label has its
+ * timestamp removed the way sourceRef() reads it; [find:] carries a search
+ * query, not an outlet, so it is not a citation.
+ *
+ * @returns {string[]}
+ */
+export function citedOutletLabels(md) {
+  const scan = fenceScan(md);
+  const out = [];
+  let inSources = false;
+  scan.lines.forEach((line, i) => {
+    if (scan.inert[i]) return;
+    const heading = readHeading(line);
+    if (heading && heading.level === 2) { inSources = sectionOf(heading.text) === 'sources'; return; }
+    if (inSources) return;
+    for (const m of line.matchAll(/\[(src|alt):([^\]]*)\]\(/g)) {
+      let label = m[2].trim();
+      if (m[1] === 'src') label = label.replace(/\s+\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?\s*$/, '').trim();
+      if (label && !out.includes(label)) out.push(label);
+    }
+  });
+  return out;
+}
+
+/**
+ * The label a "## Sources" line carries, or null when the line carries none: the
+ * contract's "- Label - URL" spelling first, then any "- ..." bullet read for
+ * the text it opens with (its trailing URL removed). A line with no label at all
+ * - a bare URL, a blank line - is not an entry.
+ */
+function sourceEntryLabel(line) {
+  const text = String(line).trim();
+  if (!text) return null;
+  const shaped = /^-\s+(.*?)\s+-\s+\S+$/.exec(text);
+  if (shaped) return shaped[1].trim() || null;
+  if (!text.startsWith('- ')) return null;
+  const opened = text.slice(2).replace(/\s*[-\u2013\u2014:]?\s*https?:\/\/\S+\s*$/, '').trim();
+  return opened || null;
+}
+
+/**
+ * The Sources list's content problems (F9-1), each naming the section: the
+ * section carries no line at all while the briefing cites outlets, a cited label
+ * has no line there, or one label carries more than one line.
+ *
+ * An absent "## Sources" section is missingSectionProblems()' business and is not
+ * reported here, so one absence has one cause.
+ *
+ * @returns {{line: number, kind: string, text: string, section: string, count?: number}[]}
+ */
+export function sourcesProblems(md) {
+  const cited = citedOutletLabels(md);
+  const scan = fenceScan(md);
+  let headingLine = 0;
+  let inSources = false;
+  const entries = [];
+  scan.lines.forEach((line, i) => {
+    if (scan.inert[i]) return;
+    const heading = readHeading(line);
+    if (heading && heading.level === 2) {
+      inSources = sectionOf(heading.text) === 'sources';
+      if (inSources) headingLine = i + 1;
+      return;
+    }
+    if (!inSources || !String(line).trim()) return;
+    const label = sourceEntryLabel(line);
+    if (label) entries.push({ line: i + 1, label });
+  });
+  if (!inSources) return [];
+  const section = 'Sources / 来源';
+  const problems = [];
+  if (entries.length === 0) {
+    // An empty list is one absence, not one per cited outlet: the reader needs
+    // the cause and the outlets it covers, not seven lines saying the same thing.
+    if (cited.length) {
+      problems.push({ line: headingLine, kind: 'sources-empty', text: cited.join(', '), count: cited.length, section });
+    }
+    return problems;
+  }
+  const listed = entries.map((e) => e.label);
+  for (const label of cited) {
+    if (!listed.includes(label)) problems.push({ line: headingLine, kind: 'sources-missing-outlet', text: label, section });
+  }
+  const counts = new Map();
+  for (const e of entries) counts.set(e.label, (counts.get(e.label) || 0) + 1);
+  for (const [label, n] of counts) {
+    if (n > 1) problems.push({ line: headingLine, kind: 'sources-duplicate-outlet', text: label, count: n, section });
+  }
+  return problems;
+}
+
+/** One line per Sources content problem (F9-1). */
+export function describeSourcesProblems(problems) {
+  return problems.map((p) => {
+    if (p.kind === 'sources-empty') {
+      return 'the "' + p.section + '" section carries no outlet line at all, while the briefing cites '
+        + p.count + ' distinct outlet label(s): ' + p.text + ' - every outlet cited anywhere in the briefing'
+        + ' as a [src:] or an [alt:] carries one line in this section ("- Label - URL")';
+    }
+    if (p.kind === 'sources-missing-outlet') {
+      return 'the cited outlet "' + p.text + '" has no line in the "' + p.section + '" section - every outlet'
+        + ' label cited anywhere in the briefing as a [src:] or an [alt:] carries one line there'
+        + ' ("- Label - URL"), in first-appearance order';
+    }
+    if (p.kind === 'sources-duplicate-outlet') {
+      return 'the outlet label "' + p.text + '" appears ' + p.count + ' times in the "' + p.section
+        + '" section - one line per distinct outlet label, with no repeats';
+    }
+    return 'the "' + p.section + '" section carries a line this rule cannot read: "' + p.text + '"';
+  });
+}
+
+// ---------------------------------------------------------------------------
 // The Coverage note's shape (F40 gate half + F14). Every non-blank line in the
 // note is a plain '- ' bullet and none exceeds 200 characters. The positive half
 // of the rule was stated in prose and enforced by nothing: dash bullets, flush
@@ -983,7 +1143,8 @@ export function refusalProblems(md) {
     .concat(coverageNoteHeadingProblems(md))
     .concat(aspectProblems(md))
     .concat(missingAspectProblems(md))
-    .concat(missingSectionProblems(md));
+    .concat(missingSectionProblems(md))
+    .concat(sourcesProblems(md));
 }
 
 /** One human-readable line per refusal problem, for a tool's stderr. */
@@ -992,10 +1153,12 @@ export function describeRefusals(problems) {
   const aspect = problems.filter((p) => p.kind === 'unknown-aspect' || p.kind === 'missing-aspect'
     || p.kind === 'missing-section' || p.kind === 'duplicate-aspect' || p.kind === 'aspect-out-of-order'
     || p.kind === 'section-out-of-order' || p.kind === 'duplicate-section');
-  const rest = problems.filter((p) => !shape.includes(p) && !aspect.includes(p));
+  const sources = problems.filter((p) => p.kind.startsWith('sources-'));
+  const rest = problems.filter((p) => !shape.includes(p) && !aspect.includes(p) && !sources.includes(p));
   return describeProblems(rest)
     .concat(describeCoverageNoteProblems(shape))
-    .concat(describeAspectProblems(aspect));
+    .concat(describeAspectProblems(aspect))
+    .concat(describeSourcesProblems(sources));
 }
 
 // The Coverage note is paragraphs. One optional sub-heading is blessed - the

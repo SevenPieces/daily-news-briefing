@@ -10,6 +10,8 @@
 | .markets.json | run artifact: the market collector's rows, kept in the output directory |
 | .feeds.json | run artifact: the feed collector's output, kept in the output directory |
 | .items.json | run artifact: the parsed item index, written by md-to-items.mjs, kept in the output directory |
+| .run-report.md | run artifact: the run's own process reporting, hidden and written `0600` by the agent, kept in the output directory. It is never a deliverable and may be absent. It is the one permitted home for run mechanics - the per-URL and per-agent fetch bookkeeping, duplicate-count arithmetic, date-source label inventories, archive no-ops and tie-break reasoning the Coverage note may not carry |
+| .state-seed.json | run artifact: the hidden `0600` copy of the state as it stood before `plan` or `update` touched it, written by the agent at Step 1 and deleted at the end of Step 7, after the delivery is presented and the sweep has run. It keeps the post-`update` repair possible for the whole run |
 | .fetch-ledger.json | run artifact: every article-page URL the run fetched, with the per-agent split and the union, written by the agent (reference/research-input.md), kept in the output directory. It also records the blocked-wire resolutions and the archive attempts as `blockedWireResolutions` and `archiveAttempts`; an empty array is the shape when the run probed nothing - never omitted, never null |
 
 Deliver only the HTML. Keep the Markdown, the state and the run artifacts
@@ -50,7 +52,14 @@ Deliver only the HTML. Keep the Markdown, the state and the run artifacts
     - BBC - https://...
     - 财新 - https://...
 
-A quiet aspect carries no stories. Its heading is followed by the marker, and
+`## Sources` carries one line per distinct outlet label cited anywhere in the
+briefing, as a `[src:]` or an `[alt:]`; one line per label, with no repeats, in
+first-appearance order. The URL is the first URL cited for that label - its
+primary when it has one, otherwise its alt URL. The entry shape is exactly:
+
+    - Label - URL
+
+The quiet aspect carries no stories; its heading is followed by the marker, and
 nothing else: `(quiet - no significant news today)` under `## Global`,
 `(无重大新闻)` under `## China / 中国`. The marker is written in the section's own
 language. The renderer treats any paragraph opening with a bracket as the quiet
@@ -185,9 +194,12 @@ row is dropped, re-timed or hand-picked.
 | Global | English | Economy, Politics, Business, Tech, Foreign affairs, Military, Social |
 | China | Chinese | 经济, 时政, 商业, 科技, 外交, 军事, 社会 |
 
-A China line is written from the Chinese-language page. A Chinese outlet's
-foreign-language edition (`jp.news.cn`, `en.news.cn` and the like) is not the
-China source, however directly it carries the story.
+A China line for an event in China is written from the Chinese-language page or
+from the publisher's own page; a Chinese outlet's foreign-language edition
+(`jp.news.cn`, `en.news.cn` and the like) is not the China source, however
+directly it carries the story. When the only in-window page for a China story is
+in another language, cite that page and disclose the other-language citation in
+the coverage note's variable part.
 
 Both sections use the same aspect order. Structural labels (Top stories, Market
 snapshot, Watchlist, Coverage note, Sources) are bilingual. The China section covers the mainland plus Hong Kong, Taiwan and Macau, and includes city-level stories when they are worth noting. All Hong Kong, Taiwan and Macau stories belong in the China section, including those involving a foreign power, because they are parts of China. A republication of the same originating body
@@ -238,14 +250,16 @@ the number of story lines when no line is repeated.
   while `update` has not run;
 - the fetch count - how many distinct **article-page** fetches the run made (one
   per URL, however many HTTP requests the retries cost), against the 20-30
-  target, which stays guidance and not a gate. The count is by URL, never by
-  request: a URL that exhausted all eight attempts counts once. The request cost
-  behind it is recorded separately as `requests` in `.fetch-ledger.json` (see
-  `reference/research-input.md`), so state the URL count and the request count
-  together in the variable part when the run is near the top of the band - one
-  unresponsive URL can cost eight requests and up to 8 x `--timeout`; when the
-  count is far above the band, the number alone is the disclosure, and no
-  further justification is owed. Discovery
+  guidance band. The band never caps coverage: coverage decides, and the band is
+  what the note reports against. The count is by URL, never by request: a URL
+  that exhausted all eight attempts counts once. State it in the fixed part in
+  the uniform "N URLs / M requests" form, always both figures, so the URL count
+  and the request cost recorded as `requests` in `.fetch-ledger.json` (see
+  `reference/research-input.md`) are read together - one unresponsive URL can
+  cost eight requests and up to 8 x `--timeout`. No threshold band separates one
+  count from another: a bare count needs no justification, and a count above 30
+  adds one short line giving the reason - what the coverage required to reach
+  that number. Discovery
   index and section pages are not article-page fetches, and neither are the
   deterministic collectors' polls - the feed URLs in `.feeds.json` and the market
   instruments in `.markets.json`;
@@ -258,11 +272,15 @@ the number of story lines when no line is repeated.
   its feed carried no description, the items dropped for a missing clock time, and
   any archive attempt.
 
-For brevity a label with a number carries the meaning alone, and the fixed part in
-that shape is:
+Every note line is a plain `- Label: value` bullet: the marker and the indent
+come from the list, never from the writer - never bold, never a flush paragraph,
+never prose. The marker and indent come from the list, so a note line is never
+re-dressed by hand. Countable items use the label-with-number shape, where the label
+and its number carry the meaning alone. No note line exceeds 200 characters, and
+the variable part is at most two sentences. A bold or story-shaped bullet in the note stays refused, always - the note is bullets or it is not the note. The fixed part in that shape is:
 
     story lines: 31 | full: 23 | feed: 8 | link: 0.
-    Fetches: 42 URLs / 56 requests (guidance 20-30).
+    Fetches: 42 URLs / 56 requests (guidance band 20-30, no cap).
     Quiet: China 科技 (无重大新闻).
     Stale rows: CSI 300, Shanghai Composite, Shenzhen Component (2026-09-30 close, holiday).
     Blocked: Bloomberg pages 403, cited from its own RSS, two headline-only.

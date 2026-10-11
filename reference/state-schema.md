@@ -216,9 +216,10 @@ only appears in a briefing when that new development exists.
 
     node scripts/update-state.mjs plan --state <path>
 
-Prints JSON with since, until, hours, capped, gapHours, uncoveredHours,
-previousBriefingAt, maxWindowHours, firstRunHours and a label string, applying
-exactly this rule:
+Prints JSON with `command`, `statePath` and a `window` object; the window
+object's fields are since, until, hours, capped, gapHours, uncoveredHours,
+previousBriefingAt, maxWindowHours, firstRunHours and a one-line label string,
+applying exactly this rule:
 
 - previous briefing exists: since = max(lastBriefingAt, end - 72h)
 - no previous briefing: since = end - 24h

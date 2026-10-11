@@ -22,8 +22,13 @@ when that is set.
 
 Only the HTML is a deliverable; `render-html.mjs` writes it `0644`. Every
 other file the scripts write - `.markets.json`, `.feeds.json`, `.items.json`
-and `briefing-state.json` - is written `0600`. A file mode is still masked by
-the process umask, so a restrictive umask can leave even the HTML owner-only.
+and `briefing-state.json` - is written `0600`, and `$OUT/.run-report.md` and
+`$OUT/.state-seed.json` are written `0600` too. The writer sets the mode
+itself, so a script that creates a file gets the mode it asks for; a file
+re-materialised by a shell copy, however, follows the umask rather than the
+writer, so a restrictive umask can leave even the HTML owner-only. Step 7
+therefore re-asserts `0600` on `briefing-state.json`, `.items.json`,
+`.feeds.json` and `.markets.json` once the run has stopped writing them.
 The state and the run artifacts are local state, never deliverables: ship the
 HTML and keep the rest on disk.
 
@@ -121,7 +126,7 @@ node "$SKILL/scripts/render-html.mjs" "$OUT/briefing-$DATE.md" --out "$OUT/brief
 | `md-to-items.mjs` | Parses the briefing Markdown into the item index `update` consumes |
 | `update-state.mjs` | `plan` computes the coverage window and records it; `update` appends this run's items, rebuilds the watchlist and writes the state |
 | `collect-markets.mjs` | Yahoo Finance (keyless), with Eastmoney as the cross-check for the China 10-year bond row |
-| `fetch-feeds.mjs` | Publisher RSS feeds (dated, usable as primaries) and Google News items (discovery only) |
+| `fetch-feeds.mjs` | Publisher RSS feeds (dated, usable as primaries) and Google News items (discovery only). `--feeds url1,url2` **adds to** the built-in pool rather than replacing it; `--only` skips the built-in pool and the Google News queries and polls just the `--feeds` URLs |
 | `check-diversity.mjs` | Exits non-zero when a section's primaries are all one outlet |
 | `check-provenance.mjs` | Exits non-zero when a story line lacks a `[src:]` reference or exactly one `[prov:*]` marker |
 | `fetch-page.mjs` | Reads an article page with retry and browser/plain profile variation; reports `dateSource` |

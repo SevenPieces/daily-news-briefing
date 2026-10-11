@@ -13,21 +13,33 @@ import { readText, tempDir, writeText } from './helpers.mjs';
 
 const doc = (rel) => readFileSync(join(SKILL_ROOT, rel), 'utf8');
 
-test('a quiet aspect is rendered with its heading and the marker, never omitted (F9)', () => {
+test('a quiet aspect is rendered with its heading and the marker, never omitted (F9, F29)', () => {
   const skill = doc('SKILL.md');
   const contract = doc('reference/output-contract.md');
   // Regression: SKILL.md's Volume row said "empty aspects are omitted" while
   // section 5 and the output contract said the heading is rendered with the
   // marker. Two consecutive briefings (10-06 and 10-07) each followed a
   // different sentence of the same revision, and no gate polices it.
-  assert.ok(!/empty aspects are omitted/.test(skill),
-    'SKILL.md must not tell a run to omit a quiet aspect');
-  assert.match(skill, /quiet aspect .*heading is followed by the marker/s,
-    'SKILL.md must state the quiet-aspect rendering rule');
-  assert.match(contract, /heading is followed by the marker/,
-    'the output contract must keep the rendering rule F9 depends on');
-  assert.match(skill, /every aspect .*heading is rendered|heading is rendered even when/i,
+  //
+  // F29: this guard used to assert !/empty aspects are omitted/, a sentence no
+  // revision ever carried, so it passed while hard rule 7 still read "An aspect
+  // with no real news is omitted and noted as quiet" - which is how F1 survived
+  // the 2026-10-07 hardening run. The negative assertion now matches the text
+  // that actually existed, and the general "quiet ... omitted" pairing with it.
+  const pair = new RegExp('quiet[^.\n]{0,120}?(?<!never )omit|(?<!never )omit[^.\n]{0,120}?quiet', 'i');
+  const m = pair.exec(skill);
+  assert.ok(!m, 'SKILL.md must not pair "quiet" with "omitted": ' + (m && m[0]));
+  assert.ok(!/aspect with no real news is omitted/.test(skill),
+    'SKILL.md must not tell a run to omit an aspect with no real news');
+  const c = pair.exec(contract);
+  assert.ok(!c, 'the output contract must not pair "quiet" with "omitted": ' + (c && c[0]));
+  // And the three statements must agree on the outcome the ruling requires.
+  assert.match(skill, /heading is rendered[^.]{0,120}?\bquiet\b|\bquiet\b[^.]{0,120}?heading is rendered/i,
     'SKILL.md must say the heading is rendered even when the aspect is quiet');
+  assert.match(skill, /\bquiet aspect\b[^.\n]*\bnever omitted\b/i,
+    'SKILL.md must keep saying a quiet aspect is never omitted');
+  assert.match(contract, /quiet aspect carries no stories[\s\S]{0,200}?heading is followed by the marker/i,
+    'the output contract must keep the rendering rule the fix depends on');
 });
 
 test('the label for a republished page follows the page host when its source line disagrees (F2)', () => {
@@ -80,12 +92,23 @@ test('the one-run-at-a-time rule names how it is enforced (F6)', () => {
   assert.match(skill, /preflight check/, 'and name the executable preflight a run can do');
 });
 
-test('the plan JSON field list is the whole object, not an excerpt (F7)', () => {
+test('the plan JSON field list is the whole object, not an excerpt (F7, F33)', () => {
   const skill = doc('SKILL.md');
+  // F7: the list is the whole object, not an excerpt.
   for (const field of ['gapHours', 'uncoveredHours', 'maxWindowHours', 'firstRunHours']) {
     assert.ok(new RegExp('\\b' + field + '\\b').test(skill),
       'SKILL.md must list plan\'s ' + field + ' field');
   }
+  // F33: the ten window fields are nested under a window object beside command
+  // and statePath - verified by running plan - so the sentence naming them has
+  // to name the window path. The old sentence "JSON containing since, until,
+  // hours, capped, previousBriefingAt and a one-line label (that is the whole
+  // object; this list is not an excerpt)" read as if they were top-level, and
+  // this test used to treat its first clause as load-bearing.
+  const step2 = skill.slice(skill.indexOf('### Step 2'), skill.indexOf('### Step 3'));
+  assert.ok(step2.length > 0, 'SKILL.md has no Step 2 region');
+  assert.match(step2, /\bwindow\b[^.]{0,400}\bsince\b/,
+    'Step 2 must name the window path its field list lives under');
   assert.ok(!/JSON containing since, until, hours, capped, previousBriefingAt and a/.test(skill),
     'the truncated field list must be gone');
 });

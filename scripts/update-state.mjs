@@ -331,6 +331,35 @@ function retained(items, now) {
   return keep;
 }
 
+// The index is read as one entry per (date, title), and update is the command
+// that writes it: the invariant belongs here, on every write, not only on the
+// entries this batch happens to append. A state carrying a pair an older run
+// left behind used to be rewritten with the pair intact, so the delivered index
+// could hold several entries for one story on one day even though nothing reads
+// it that way. Each key keeps exactly one entry - the sighting with the newest
+// lastSeen, with its own fields - so the surviving entry is the one the index is
+// actually read by; the alternative, keeping the first entry, would keep a stale
+// lastSeen and let a re-reported story read as aged. The first appearance keeps
+// its position and two equal timestamps keep the entry already stored, so the
+// surviving order is the order the index was built in.
+function dedupeItems(items) {
+  const at = new Map();
+  const out = [];
+  for (const it of items) {
+    const key = String((it && it.date) || '') + '\u0000' + String((it && it.title) || '');
+    const seen = at.get(key);
+    if (seen === undefined) {
+      at.set(key, out.length);
+      out.push(it);
+      continue;
+    }
+    const heldSeen = validDate(out[seen] && out[seen].lastSeen);
+    const thisSeen = validDate(it && it.lastSeen);
+    if (thisSeen && (!heldSeen || thisSeen.getTime() > heldSeen.getTime())) out[seen] = it;
+  }
+  return out;
+}
+
 // The watchlist is an index derived from the retained items, never a separately
 // maintained list: deduplicated by title, keeping the earliest date - when the
 // title entered the list - and the newest lastSeen, when it was last reported.
@@ -672,7 +701,20 @@ function main() {
   }
 
   const lastBriefingDate = dateArg !== null ? dateArg : dateKey(coverageEnd);
-  const items = retained(state.items, now);
+  // Retention first, then the (date,title) invariant: an aged-out sighting is
+  // dropped before the pair is compared, so a pair whose older half is outside
+  // the window collapses to the surviving half rather than to a dropped one.
+  const retainedItems = retained(state.items, now);
+  const items = dedupeItems(retainedItems);
+  const collapsed = retainedItems.length - items.length;
+  if (collapsed) {
+    // Never silent: the write drops entries, and an index that quietly shrank
+    // would be indistinguishable from one that lost data. The count and the key
+    // are named, and the surviving rule is stated, which is all a reader needs.
+    process.stderr.write('update-state: the stored item index in ' + statePath + ' held ' + collapsed + ' duplicate '
+      + (collapsed === 1 ? 'entry' : 'entries') + ' sharing a (date,title) key with another entry, so the index written back keeps one entry '
+      + 'per key - the sighting carrying the newest lastSeen, with its own fields.\n');
+  }
   // Step 6 can write the same curated line twice: a re-run of the step rebuilds
   // the index from the same Markdown, and two briefings on one calendar day that
   // both carry a recurring title - a retained watchlist entry, say - collide on

@@ -156,10 +156,28 @@ export function isHeading(line, level) {
 }
 
 /**
- * The line with the prefix that is not content removed: a UTF-8 BOM (U+FEFF),
- * and up to three columns of indentation (a space or a tab counts one column,
- * as it does in indentColumns()). Four or more columns is CommonMark's
- * indented code block, so there is no heading there and this returns null.
+ * The ECMAScript WhiteSpace set, as one character class: exactly what
+ * String.prototype.trim() strips (TAB, VT, FF, SP, NBSP, ZWNBSP, the Zs
+ * category and the two line separators). It lives here because the readers of a
+ * heading must ask one question, and trim() was the other question.
+ */
+const ECMASCRIPT_WHITESPACE = /[\t\n\v\f\r \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]/;
+
+/**
+ * The line with the prefix that is not content removed: the whole ECMAScript
+ * WhiteSpace set String.prototype.trim() strips, and up to three columns of
+ * indentation (a space or a tab counts one column, as it does in
+ * indentColumns()). Four or more COLUMNS is CommonMark's indented code block,
+ * so there is no heading there and this returns null.
+ *
+ * Every other white-space character is stripped without consuming a column.
+ * The old reader stripped only ' ', '\t' and U+FEFF, while declaredSections()
+ * and its siblings asked trim(): one NBSP (or U+3000, U+2009, U+2007, U+202F,
+ * U+000B, U+000C, U+2028, U+2029) before "## " made the same line a heading to
+ * one reader and a paragraph to the other, so the note, duplicate and
+ * structure rules were disarmed while the renderer published the heading as
+ * prose. They are not indentation columns: a heading behind any number of them
+ * is the heading the writer meant, so every reader sees it and may refuse it.
  */
 function contentLine(line) {
   const text = String(line);
@@ -167,14 +185,14 @@ function contentLine(line) {
   let columns = 0;
   while (i < text.length) {
     const ch = text[i];
-    if (ch === '\uFEFF') { i++; continue; }
     if (ch === ' ' || ch === '\t') {
       columns++;
       if (columns > 3) return null;
       i++;
       continue;
     }
-    break;
+    if (!ECMASCRIPT_WHITESPACE.test(ch)) break;
+    i++;
   }
   return text.slice(i);
 }
@@ -275,9 +293,9 @@ export function headings(md) {
   const scan = fenceScan(md);
   scan.lines.forEach((line, i) => {
     if (scan.inert[i]) return;
-    const text = headingText(line);
-    if (text === null || !isHeading(line, 2)) return;
-    found.push({ line: i + 1, text, section: sectionOf(text) });
+    const heading = readHeading(line);
+    if (!heading || heading.level !== 2) return;
+    found.push({ line: i + 1, text: heading.text, section: sectionOf(heading.text) });
   });
   return found;
 }
@@ -326,13 +344,19 @@ export function aspectProblems(md) {
   const declared = { global: [], china: [] };
   scan.lines.forEach((line, i) => {
     if (scan.inert[i]) return;
-    if (isHeading(line.trim(), 2)) { sectionKey = sectionOf(headingText(line.trim())); return; }
-    if (!isHeading(line.trim(), 3)) return;
+    // THE heading reader: an aspect heading is the heading it was meant to be
+    // behind a space, a tab, a BOM or any other ECMAScript white-space prefix, so
+    // a misspelled one is named whichever of those it sits behind.
+    const heading = readHeading(line);
+    if (heading && heading.level === 2) { sectionKey = sectionOf(heading.text); return; }
+    if (!heading || heading.level !== 3) return;
     const allowed = contractAspects(sectionKey);
     if (!allowed) return;
-    // An indented aspect heading is refused by structureProblems, but it is still
-    // validated here so a misspelled aspect is named whichever column it sits in.
-    const text = headingText(line.trim());
+    // An aspect heading indented up to three columns is refused by
+    // structureProblems, but it is still validated here so a misspelled aspect is
+    // named whichever column it sits in. Four or more columns is CommonMark's code
+    // block and is not a heading to any reader (structureProblems names it).
+    const text = heading.text;
     if (!allowed.includes(text)) {
       problems.push({
         line: i + 1,
@@ -412,9 +436,12 @@ function declaredSections(scan) {
   const keys = new Set();
   scan.lines.forEach((line, i) => {
     if (scan.inert[i]) return;
-    const text = line.trim();
-    if (!isHeading(text, 2)) return;
-    const key = sectionOf(headingText(text));
+    // THE heading reader, never trim(): trim() stripped a white-space prefix
+    // readHeading() did not, so a section written behind one NBSP was "declared"
+    // here while every rule that reads the section was skipped.
+    const heading = readHeading(line);
+    if (!heading || heading.level !== 2) return;
+    const key = sectionOf(heading.text);
     if (key) keys.add(key);
   });
   return keys;
@@ -546,14 +573,14 @@ export function missingAspectProblems(md) {
   let sectionKey = null;
   scan.lines.forEach((line, i) => {
     if (scan.inert[i]) return;
-    const heading = line.trim();
-    if (isHeading(heading, 2)) {
-      sectionKey = sectionOf(headingText(heading));
+    const heading = readHeading(line);
+    if (heading && heading.level === 2) {
+      sectionKey = sectionOf(heading.text);
       if (sectionKey === 'global' || sectionKey === 'china') opened[sectionKey] = true;
       return;
     }
-    if (!isHeading(heading, 3)) return;
-    if (sectionKey === 'global' || sectionKey === 'china') seen[sectionKey].push(headingText(heading));
+    if (!heading || heading.level !== 3) return;
+    if (sectionKey === 'global' || sectionKey === 'china') seen[sectionKey].push(heading.text);
   });
   const problems = [];
   for (const [key, label] of [['global', 'Global'], ['china', 'China / 中国']]) {
@@ -643,6 +670,31 @@ export function stripInvisible(line) {
 }
 
 /**
+ * The payload a bold bullet carries after its label, i.e. the text following
+ * '- **Label** - ', or null when the line is not a bold bullet. One reading of
+ * "the payload", so noteStoryLine() and the inert-sub-note exemption cannot
+ * disagree about what the bullet after the label says.
+ */
+function bulletPayload(bullet) {
+  const m = /^- \*\*(?!\s*\*\*).+?\*\*[^\S\n]+-[^\S\n]+([\s\S]*)$/.exec(bullet);
+  return m ? m[1] : null;
+}
+
+/**
+ * Whether a bullet's payload is NOTHING BUT its own references: a real
+ * [src:...](url) reference and/or a marker-family bracket, with no prose around
+ * them. This is the criterion for the inert-sub-note exemption. A payload that
+ * merely MENTIONS marker syntax in prose - "see [src: x] above" - is the note
+ * quoting the marker the rule exists to keep out, because a naive marker grep
+ * reads it; it is not a labelled reference, so it never earns the exemption
+ * (sweep-4 NEW-3).
+ */
+function referencesOnly(payload) {
+  return !/[\p{L}\p{N}]/u.test(payload
+    .replace(/\[[\s\x60]*(?:prov|src|alt|find)[^\]]*\](\([^)]*\))?/gi, ''));
+}
+
+/**
  * Whether an indented Coverage-note bullet is the contract's full STORY line:
  * a bold headline, then a summary, then the [src:] reference that makes it a
  * story. A sub-note is the bullet that carries only its own reference under a
@@ -650,10 +702,10 @@ export function stripInvisible(line) {
  * inert, while a bullet carrying a summary sentence is a story wherever it sits.
  */
 function noteStoryLine(bullet) {
-  const m = /^- \*\*(?!\s*\*\*).+?\*\*[^\S\n]+-[^\S\n]+([\s\S]*)$/.exec(bullet);
-  if (!m) return false;
-  const at = m[1].search(/\[src:[^\]]*\]\(/);
-  return at >= 0 && /[\p{L}\p{N}]/u.test(m[1].slice(0, at));
+  const payload = bulletPayload(bullet);
+  if (payload === null) return false;
+  const at = payload.search(/\[src:[^\]]*\]\(/);
+  return at >= 0 && /[\p{L}\p{N}]/u.test(payload.slice(0, at));
 }
 
 /**
@@ -717,7 +769,15 @@ export function coverageNoteProblems(md) {
     // always (A3). Reading looksLikeStory here instead exempted exactly the trap
     // the rule exists for, and exempting every isStoryLine() bullet exempted the
     // stripped story line too, which is what the sweep's shape exploited.
-    const inertSubNote = indented && isStoryLine(stripped) && !noteStoryLine(stripped);
+    // The inert sub-note is the indented bold bullet whose payload is NOTHING
+    // BUT its own references. A payload that merely quotes marker syntax in prose
+    // ("see [src: x] above") is not a labelled reference, and exempting it here
+    // was the sweep-4 NEW-3 bypass: the early return sat before the marker rule,
+    // so the sentence the rule exists to catch was never tested while a naive
+    // "[src:" grep read it.
+    const payload = bulletPayload(stripped);
+    const inertSubNote = indented && isStoryLine(stripped) && !noteStoryLine(stripped)
+      && payload !== null && referencesOnly(payload);
     if (inertSubNote) return;
     if (indented && isStoryLine(stripped)) {
       problems.push({ line: i + 1, kind: 'coverage-note-story-shaped', text: stripped.trim().slice(0, 72) });
@@ -834,9 +894,9 @@ export function distinctStoryTitles(md) {
   let sectionKey = null;
   scan.lines.forEach((line, i) => {
     if (scan.inert[i]) return;
-    const heading = line.trim();
-    if (isHeading(heading, 2)) { sectionKey = sectionOf(headingText(heading)); return; }
-    if (isHeading(heading, 3)) return;
+    const heading = readHeading(line);
+    if (heading && heading.level === 2) { sectionKey = sectionOf(heading.text); return; }
+    if (heading && heading.level === 3) return;
     if (sectionKey !== 'top' && sectionKey !== 'global' && sectionKey !== 'china') return;
     if (!isStoryLine(line) || !hasSourceRef(line)) return;
     const title = titleOf(line);
@@ -940,6 +1000,11 @@ export function structureProblems(md) {
     const bare = line.replace(/^\uFEFF+/, '');
     const stripped = bare.replace(/^[ \t]+/, '');
     const indented = stripped !== bare;
+    // THE heading reader. A heading written behind any ECMAScript white-space
+    // prefix - NBSP and U+3000 included - is the heading it was meant to be here
+    // too, so a mapped one opens its section and an unmapped one is refused by
+    // name instead of reaching the reader as a paragraph no rule saw.
+    const heading = readHeading(line);
     if (indented) {
       const looksLikeHeading = headingText(stripped) !== null;
       if (looksLikeHeading && indentColumns(bare) >= 4) {
@@ -947,21 +1012,21 @@ export function structureProblems(md) {
         return;
       }
       if (looksLikeHeading) problems.push({ line: i + 1, kind: 'indented-heading', text: stripped.slice(0, 72) });
-      // Read on only when the heading was meant as structure; an indented bullet
-      // is inert and is skipped here exactly as it is skipped everywhere else.
-      if (!looksLikeHeading) return;
+      // Read on only when the line was meant as structure; an indented bullet is
+      // inert and is skipped here exactly as it is skipped everywhere else.
+      if (!looksLikeHeading && !heading) return;
     }
     const line_ = indented ? stripped : bare;
 
-    if (isHeading(line_, 2)) {
-      const text = headingText(line_);
+    if (heading && heading.level === 2) {
+      const text = heading.text;
       sectionKey = sectionOf(text);
       coverageSubheadingSeen = false;
       if (sectionKey === null) problems.push({ line: i + 1, kind: 'unmapped-section', text });
       return;
     }
-    if (isHeading(line_, 3)) {
-      const text = headingText(line_);
+    if (heading && heading.level === 3) {
+      const text = heading.text;
       if (sectionKey === 'coverage') {
         if (!subheadingAllowedInCoverage(text)) {
           problems.push({ line: i + 1, kind: 'coverage-subheading', text });

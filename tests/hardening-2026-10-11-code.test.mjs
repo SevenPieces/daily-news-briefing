@@ -2612,3 +2612,265 @@ test('R5: the separator variants inside the ASCII brackets are refused (U+FE55, 
   }
 });
 
+
+// ===========================================================================
+// Reader-unification round: the Unicode-whitespace heading family (U1-U5).
+//
+// THE DEFECT: two heading readers disagree. declaredSections(), aspectProblems(),
+// missingAspectProblems(), headings()/unknownHeadings() and distinctStoryTitles()
+// test "line.trim() + isHeading", and String.prototype.trim() strips the whole
+// ECMAScript WhiteSpace set. readHeading()/contentLine() - THE heading reader
+// used by coverageNoteProblems(), structureProblems(), both gate loops and
+// scripts/render-html.mjs - strips only ' ', '\t' and U+FEFF. One U+00A0 (or
+// U+3000, U+2009, U+2007, U+202F, U+000B, U+000C, U+2028, U+2029) before a
+// heading therefore makes the heading invisible to the note, duplicate and
+// structure rules while declaredSections() still counts the section declared,
+// and the renderer publishes the heading line as a paragraph.
+//
+// Every test below FAILS at 58533ca for the reason its name gives. The property
+// they pin is uniform: a heading written behind any ECMAScript whitespace prefix
+// is the heading it was meant to be to every reader. The fix direction is one
+// reader (or contentLine() stripping the same set), so no test here asserts a
+// private implementation.
+//
+// Process finding behind them (adversarial-sweep-4 NEW-2/NEW-3, security-rc
+// RC-1/RC-2/RC-3): the suite passed 346/0 while all of these were live, because
+// the only heading forms the suite exercised were space x1-3, a tab and a BOM.
+// ===========================================================================
+
+/** The ECMAScript-WhiteSpace characters trim() strips and contentLine() does not. */
+const RU_WS_PREFIXES = [
+  ['U+00A0 NO-BREAK SPACE', '\u00A0'],
+  ['U+3000 IDEOGRAPHIC SPACE', '\u3000'],
+  ['U+2009 THIN SPACE', '\u2009'],
+  ['U+2007 FIGURE SPACE', '\u2007'],
+  ['U+202F NARROW NO-BREAK SPACE', '\u202F'],
+  ['U+000B LINE TABULATION', '\u000B'],
+  ['U+000C FORM FEED', '\u000C'],
+  ['U+2028 LINE SEPARATOR', '\u2028'],
+  ['U+2029 PARAGRAPH SEPARATOR', '\u2029'],
+];
+
+/** Both gates only: the note, duplicate and structure rules all live here. */
+function ruGates(path, dir) {
+  return {
+    provenance: runScript('check-provenance.mjs', [path], { cwd: dir }),
+    diversity: runScript('check-diversity.mjs', [path], { cwd: dir }),
+  };
+}
+
+/** Write a fixture and run both gates over it; never asserts. */
+function ruRun(t, md, name) {
+  const f = writeFixture(t, md, name);
+  return { dir: f.dir, path: f.path, g: ruGates(f.path, f.dir) };
+}
+
+/** Both gates' refusals in one line, for a failure message. */
+const ruBoth = (g) => 'check-provenance (exit ' + g.provenance.status + '): ' + rcSaid(g.provenance)
+  + ' | check-diversity (exit ' + g.diversity.status + '): ' + rcSaid(g.diversity);
+
+// ---------------------------------------------------------------------------
+// U1 [HIGH] - the mandatory-note rule must not be disarmed by a heading prefix
+// the two readers disagree about. For every prefix above the note rules stay
+// armed: a note line quoting marker syntax, a note line over 200 code points and
+// a zero-line note are each refused, and each refusal names the line it refuses.
+// ---------------------------------------------------------------------------
+
+const RU_NOTE_KINDS = [
+  {
+    label: 'a note line quoting marker syntax',
+    note: (base) => base + '\n- The note never quotes [src: x] here.',
+    needle: '[src: x] here',
+  },
+  {
+    label: 'a note line over 200 code points',
+    note: (base) => base + '\n- ' + 'y'.repeat(250) + '.',
+    needle: 'y'.repeat(40),
+  },
+  {
+    label: 'a zero-line note',
+    note: () => '',
+    needle: 'Coverage note / 覆盖说明',
+  },
+];
+
+for (const [prefixLabel, prefix] of RU_WS_PREFIXES) {
+  test('U1: a Coverage-note heading behind ' + prefixLabel + ' still arms every note rule', (t) => {
+    const observed = [];
+    for (const kind of RU_NOTE_KINDS) {
+      const md = fixtureMd({ note: kind.note(noteText(7)), inject: rcHeadingUnder(prefix) });
+      const expected = lastLineOf(md, kind.needle);
+      assert.ok(expected > 0, 'the fixture must place the note line this case refuses');
+      const r = ruRun(t, md, 'ru1.md');
+      observed.push({
+        kind: kind.label, expected,
+        prov: r.g.provenance.status, div: r.g.diversity.status, said: ruBoth(r.g),
+      });
+    }
+    const dump = observed.map((o) => o.kind + ' (note line ' + o.expected + ') -> prov '
+      + o.prov + ', div ' + o.div + ' | ' + o.said).join('\n');
+    for (const o of observed) {
+      assert.notEqual(o.prov, 0, 'check-provenance must refuse ' + o.kind
+        + ' under a Coverage-note heading behind ' + prefixLabel + '; observed:\n' + dump);
+      assert.notEqual(o.div, 0, 'check-diversity must refuse ' + o.kind
+        + ' under a Coverage-note heading behind ' + prefixLabel + '; observed:\n' + dump);
+      const named = /line\s+(\d+)/i.exec(o.said);
+      assert.ok(named && Number(named[1]) === o.expected,
+        'the refusal for ' + o.kind + ' behind ' + prefixLabel + ' must name line ' + o.expected
+        + ' - the note line it refuses; observed:\n' + dump);
+      assert.match(o.said, /Coverage note/i,
+        'the refusal for ' + o.kind + ' behind ' + prefixLabel
+        + ' must name the Coverage note it refuses; observed:\n' + dump);
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// U2 [HIGH] - the duplicate-section rule refuses a SECOND occurrence of every
+// mapped section heading, whatever prefix the second one carries. The counter
+// asks readHeading(); a prefix readHeading() does not strip makes the second
+// heading invisible to it, so the doubled section passes both gates.
+// ---------------------------------------------------------------------------
+
+const RU_DOUBLED_SECTIONS = [
+  ['Coverage note', RC.note],
+  ['Market snapshot', RC.market],
+  ['Top stories', RC.top],
+  ['Watchlist', RC.watch],
+  ['Sources', RC.sources],
+];
+
+for (const [prefixLabel, prefix] of RU_WS_PREFIXES) {
+  test('U2: a second mapped section heading behind ' + prefixLabel + ' is refused as a duplicate', (t) => {
+    const observed = [];
+    for (const [label, heading] of RU_DOUBLED_SECTIONS) {
+      const md = fixtureMd().replace(heading, heading + '\n' + prefix + heading);
+      assert.ok(md.includes(prefix + heading),
+        'the fixture must carry the prefixed second "' + label + '" heading');
+      const r = ruRun(t, md, 'ru2.md');
+      observed.push({
+        label, prov: r.g.provenance.status, div: r.g.diversity.status, said: ruBoth(r.g),
+      });
+    }
+    const dump = observed.map((o) => o.label + ' -> prov ' + o.prov + ', div ' + o.div
+      + ' | ' + o.said).join('\n');
+    for (const o of observed) {
+      assert.notEqual(o.prov, 0, 'check-provenance must refuse the doubled "' + o.label
+        + '" section heading written behind ' + prefixLabel + '; observed:\n' + dump);
+      assert.notEqual(o.div, 0, 'check-diversity must refuse the doubled "' + o.label
+        + '" section heading written behind ' + prefixLabel + '; observed:\n' + dump);
+      assert.match(o.said, /appears\s+2\s+times|duplicat/i,
+        'the refusal for the doubled "' + o.label + '" heading behind ' + prefixLabel
+        + ' must come from the duplicate-section rule, not from a shape rule the prefix happens to break; observed:\n' + dump);
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// U3 [MEDIUM] - an unmapped heading behind any of those prefixes is refused by
+// name, never silently skipped. The contract makes an unmapped "## " heading a
+// hard error; the reader that finds it asks trim(), so today it is invisible and
+// reaches the reader as a paragraph.
+// ---------------------------------------------------------------------------
+
+const RU_UNMAPPED_HEADING = '## Appendices / 附录';
+
+for (const [prefixLabel, prefix] of RU_WS_PREFIXES) {
+  test('U3: an unmapped heading behind ' + prefixLabel + ' is refused, not silently skipped', (t) => {
+    const md = fixtureMd({
+      inject: (line) => (line === RC.watch ? prefix + RU_UNMAPPED_HEADING + '\n' + line : null),
+    });
+    assert.ok(md.includes(prefix + RU_UNMAPPED_HEADING),
+      'the fixture must carry the prefixed unmapped heading');
+    const expected = lastLineOf(md, RU_UNMAPPED_HEADING);
+    const r = ruRun(t, md, 'ru3.md');
+    const dump = 'the unmapped heading sits on line ' + expected + ' | ' + ruBoth(r.g);
+    for (const [name, res] of [['check-provenance', r.g.provenance], ['check-diversity', r.g.diversity]]) {
+      assert.notEqual(res.status, 0, name + ' must refuse an unmapped "## " heading behind '
+        + prefixLabel + ' rather than skipping it; observed: ' + dump);
+      assert.match(rcSaid(res), /unrecognis|unmapped/i,
+        name + ' must name the unmapped heading as a structural refusal; observed: ' + dump);
+      const named = /line\s+(\d+)/i.exec(rcSaid(res));
+      assert.ok(named && Number(named[1]) === expected,
+        name + ' must name line ' + expected + ', the unmapped heading; observed: ' + dump);
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// U4 [MEDIUM] - the renderer and the gates agree about every one of those
+// heading forms. If both gates accept the document, the delivered HTML must
+// carry the section as a real heading; a document the gates call acceptable must
+// never lose a mandatory section from its artifact. Where a gate refuses, the
+// refusal is pinned and no artifact claim is made.
+// ---------------------------------------------------------------------------
+
+for (const [prefixLabel, prefix] of RU_WS_PREFIXES) {
+  test('U4: the renderer and the gates agree on a Coverage-note heading behind ' + prefixLabel, (t) => {
+    const r = rcRun(t, fixtureMd({ inject: rcHeadingUnder(prefix) }), 'ru4.md');
+    const accepted = r.g.provenance.status === 0 && r.g.diversity.status === 0;
+    const evidence = 'prov exit ' + r.g.provenance.status + ' | div exit ' + r.g.diversity.status
+      + ' | render exit ' + r.g.render.status + ' | rendered <h2>: ' + JSON.stringify(r.h2)
+      + ' | ' + rcSaid(r.g.provenance) + ' | ' + rcSaid(r.g.diversity);
+    if (!accepted) {
+      // Pinned refusal: one of the gates refused, and the artifact is not held to
+      // the heading property while the document is not acceptable.
+      assert.ok(r.g.provenance.status !== 0 || r.g.diversity.status !== 0,
+        'a gate that refuses the document must say so: ' + evidence);
+      return;
+    }
+    assert.equal(r.g.render.status, 0,
+      'the renderer must accept a document both gates accept: ' + evidence);
+    const noteH2 = (r.h2 ?? []).filter(rcIsNote).length;
+    assert.equal(noteH2, 1, 'while both gates accepted the document, the renderer must publish the '
+      + 'Coverage-note section as a real heading, not as a paragraph; it published ' + noteH2
+      + '; observed: ' + evidence);
+    const html = readText(join(r.dir, 'out.html'));
+    assert.ok(!/##\s*Coverage note/.test(html),
+      'the Coverage-note heading line must never be published as literal paragraph text: ' + evidence);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// U5 [LOW] - the inertSubNote early return in coverageNoteProblems() sits BEFORE
+// the marker rule, so an indented bold bullet whose payload is not a real
+// [src:](url) reference never reaches it: a sub-note can quote the marker syntax
+// a naive "[src:" grep reads - exactly the over-count the rule exists to
+// prevent. Refuse the two quoting forms; the genuine no-marker sub-note stays
+// accepted.
+// ---------------------------------------------------------------------------
+
+test('U5: an indented sub-note that quotes marker syntax is refused, not exempted as inert (LOW)', (t) => {
+  const quoting = [
+    '  - **Ref** - see [src: BBC 2026-09-29 12:10] above',
+    '  - **Ref** - see [prov:full] above',
+  ];
+  const control = '  - Sub-note: the rule is explained above.';
+  const observed = [];
+  for (const line of [...quoting, control]) {
+    const md = fixtureMd({ note: notePlus(line) });
+    const expected = lastLineOf(md, line.trim());
+    assert.ok(expected > 0, 'the fixture must place the sub-note line');
+    const r = ruRun(t, md, 'ru5.md');
+    observed.push({
+      line, expected,
+      prov: r.g.provenance.status, div: r.g.diversity.status, said: ruBoth(r.g),
+    });
+  }
+  const dump = observed.map((o) => JSON.stringify(o.line) + ' -> prov ' + o.prov + ', div '
+    + o.div + ' | ' + o.said).join('\n');
+  for (const o of observed.slice(0, quoting.length)) {
+    assert.notEqual(o.prov, 0, 'check-provenance must refuse the indented sub-note quoting marker syntax '
+      + JSON.stringify(o.line) + ': the early inert-sub-note return exempts the sentence the marker rule exists'
+      + ' to catch, and a naive "[src:" grep reads it; observed:\n' + dump);
+    assert.notEqual(o.div, 0, 'check-diversity must refuse the indented sub-note quoting marker syntax '
+      + JSON.stringify(o.line) + '; observed:\n' + dump);
+    const named = /line\s+(\d+)/i.exec(o.said);
+    assert.ok(named && Number(named[1]) === o.expected,
+      'the refusal must name line ' + o.expected + ', the sub-note it refuses; observed:\n' + dump);
+  }
+  const c = observed[observed.length - 1];
+  assert.equal(c.prov, 0, 'the genuine no-marker sub-note must stay accepted: ' + dump);
+  assert.equal(c.div, 0, 'the genuine no-marker sub-note must stay accepted: ' + dump);
+});
+

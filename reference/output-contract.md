@@ -506,10 +506,12 @@ depth**: a document the run moved into a subdirectory - renamed or not - is stil
 inside the run's own directories, and the shape test below is what tells it from
 delivered history. The one document outside the run's own directories that is
 still read is the F11-3 "moved one directory over" shape: when nothing inside
-carries the run's own date, a document named for that date in the parent of an
-own directory, or in a sibling of that parent, is added to this fallback's set -
-an addition only, so it can neither decide a run whose own document is present
-nor suppress a refused document inside the run's own directories. A dated document
+carries the run's own date, a document named for that date, read BY NAME, is
+added to this fallback's set - the one of that name in the parent of an own
+directory, and the one of that name in each child of that parent, which is a
+sibling of the OWN directory. It is an addition only, so it can neither decide a
+run whose own document is present nor suppress a refused document inside the
+run's own directories. A dated document
 is read when it carries this run's own date,
 the date the state records as already delivered - its own `lastBriefingDate`,
 the document belonging to the immediately preceding run - **or any date on or
@@ -580,16 +582,30 @@ briefing-shaped document at all - none under the run's own name, no undated
 briefing, and no refused dated document at or after the state's
 `lastBriefingDate` - is recorded as it always was. A run whose directories carry
 only delivered history older than that date also records, which is the same
-statement. A directory the guard cannot LIST is not ruled on: the walk steps
-over it and the documents inside it are not found, so a refused briefing
-behind a chmod-000 or otherwise unlistable directory is not caught - that is
-the boundary this guard states, not a defect of the run. An unlistable
-directory does not, by itself, stop a run: a run is refused for what the
-guard READS, never for a region it could not reach, or a chmod-000 scratch
-directory would hard-stop the documented Step-6 chain. An unreadable FILE is
-the other case and keeps the opposite answer: a document the guard resolved
-by name and could not read is refused, never skipped, because unreadable is
-not "not a briefing" (D-6). The renderer's refusal is scoped to the deliverable
+statement. What a directory the guard cannot LIST costs is narrower than
+that, and the difference matters to a reader trying to tell which documents this
+run is ruled on. The walk cannot ENUMERATE the children of such a directory, so
+the sibling-of-the-own-directory candidates it would add by name are never
+candidates at all, and a refused briefing inside one of them is not caught -
+that is the boundary this guard states, not a defect of the run. What is NOT
+lost with the listing is the document that sits in that directory under THIS
+run's own name: the by-name read of briefing-<run date>.md in the parent of an
+own directory does not list anything, so a run refused by a document there is
+refused whether or not the guard could list it. An unlistable directory does
+not, by itself, stop a run: a run is refused for what the guard READS, never for
+a region it could not reach, or a chmod-000 scratch directory would hard-stop
+the documented Step-6 chain. An unreadable FILE is the other case and keeps the
+opposite answer: a document the guard resolved by name and could not read is
+refused, never skipped, because unreadable is not "not a briefing" (D-6) - and
+"resolved by name" includes the one shape a listing can still report: a
+directory entry whose name IS this run's own name (briefing-<run date>.md) that
+the guard cannot STAT or search because the directory holding it is unsearchable
+(read without execute). Nothing was readable there, so "unreadable is not 'not a
+briefing'" decides it: the run is refused with a diagnostic instead of the entry
+being skipped. That refusal is scoped to the run's own name and to that shape
+alone - a directory or file of any other name that cannot be read or entered is
+still stepped over, exactly as above, so a healthy run is never refused for a
+region outside it. The renderer's refusal is scoped to the deliverable
 the output contract names, "briefing-YYYY-MM-DD.html", wherever that file is
 written and whatever the source document is called: a render to any other path
 is a preview of a draft and is written as asked. The documented Step-6 block

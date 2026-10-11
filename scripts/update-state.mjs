@@ -18,7 +18,7 @@
 // holds the coverage baseline and a seven-day index of recent stories only: it
 // derives nothing about newness.
 
-import { readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants as fsConstants, fstatSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { describeRefusals, gateVerdict, readHeading, titleHeading } from './lib/sections.mjs';
 
@@ -349,6 +349,22 @@ function readsAsBriefing(path) {
  * beside the items file" shape (F11-3) gives no date to scope it by, and the
  * shape test below is what keeps the guard off a README or a note.
  */
+/**
+ * F-3 (fix round 4): the run's OWN NAME existed as a directory entry and could
+ * not be resolved. Raised by the own-name pass and turned into the D-6 refusal
+ * at the guard's call site. It carries the path and the underlying cause so the
+ * diagnostic can name both.
+ */
+class UnsearchableRunDocumentError extends Error {
+  constructor(path, cause) {
+    super('the run document ' + path + ' exists as a directory entry but cannot be resolved ('
+      + String((cause && cause.message) || cause) + ')');
+    this.name = 'UnsearchableRunDocumentError';
+    this.path = path;
+    this.cause = cause;
+  }
+}
+
 function briefingsAt(dir, runDate, deliveredDate, options = {}) {
   let entries;
   try {
@@ -480,7 +496,7 @@ function briefingsAt(dir, runDate, deliveredDate, options = {}) {
       // is entered and restores exactly the escape this check exists to close
       // (C-2D, C-3D). Every DIRECT $OUT link still passes with that bug, so a
       // green suite alone does not catch it.
-      for (const below of briefingsAt(full, runDate, deliveredDate, { maxDepth: maxDepth - 1, dateFloor, visited, ownRoots })) {
+      for (const below of briefingsAt(full, runDate, deliveredDate, { maxDepth: maxDepth - 1, dateFloor, visited, ownRoots, ownName: options.ownName })) {
         found.push(below);
       }
       continue;
@@ -490,6 +506,36 @@ function briefingsAt(dir, runDate, deliveredDate, options = {}) {
     // reads the same target, so one target has one answer however it is named
     // (F14-5). A broken link resolves to no file and is still skipped.
     if (!BRIEFING_DOC.test(entry.name) || entry.name === '.run-report.md') continue;
+    // F-3 (fix round 4): THE RUN'S OWN NAME, one step earlier than the D-6 catch
+    // in readsAsBriefing(). A directory that is LISTABLE but not SEARCHABLE
+    // (read without execute, mode 0400) reports its child names while a stat of
+    // any child fails EACCES - so this entry was skipped here, before the D-6
+    // fail-closed catch inside readsAsBriefing() could see it, and the run
+    // RECORDED a run-name document the guard could not read. The contract's D-6
+    // sentence says a document resolved by name that could not be read is
+    // refused, never skipped, and this is that document: the listing RESOLVED it
+    // by name.
+    //
+    // THE SCOPE IS THE RUN'S OWN NAME AND NOTHING ELSE. This fires only in the
+    // pass whose whole job is the run's own name (options.ownName, passed by
+    // briefingCandidates()'s first pass), only for the exact basename
+    // "briefing-<runDate>.md", and only when the entry cannot be resolved for a
+    // permission reason. It is deliberately NOT generalised to every candidate:
+    // the previous round REVERSED a fail-close over a directory the walk cannot
+    // read precisely because it hard-stopped healthy runs, and that reversal
+    // stands - a run must not be refused because some OTHER directory or file is
+    // unreadable. A general candidate that cannot be read is still stepped over.
+    if (options.ownName && entry.name === 'briefing-' + runDate + '.md') {
+      let unreadableCause = null;
+      try {
+        statSync(full);
+      } catch (err) {
+        // A broken link resolves to nothing and is not evidence about a
+        // document; ENOENT is not a permission failure.
+        if (err && (err.code === 'EACCES' || err.code === 'EPERM')) unreadableCause = err;
+      }
+      if (unreadableCause) throw new UnsearchableRunDocumentError(full, unreadableCause);
+    }
     if (!isReadableFile(full)) continue;
     // THE scope is a DATE, never a fixed pair of names: F14-2 and ADJ-V1 are
     // exactly the documents neither of the two old names admitted. dateFloor is
@@ -693,7 +739,7 @@ function briefingCandidates(itemsPath, statePath, runStartPath, dateArg, deliver
   const present = [];
   for (const dir of ownDirs) {
     const maxDepth = TEMP_ROOT.test(dir) ? 0 : ANY_DEPTH;
-    for (const found of briefingsAt(dir, runDate, null, { maxDepth, ownRoots })) {
+    for (const found of briefingsAt(dir, runDate, null, { maxDepth, ownRoots, ownName: true })) {
       if (dateInName(basename(found)) === runDate && !present.includes(found)) present.push(found);
     }
   }
@@ -828,21 +874,53 @@ function requireRegularFile(path, what) {
  * cannot be resolved to one - is refused, with exit 2 and a diagnostic naming
  * it.
  */
-function requireWritableFile(path, what) {
-  let st;
+function requireWritableFile(path, what, options = {}) {
+  // F-6 (fix round 4): the write destination is OPENED NON-BLOCKING, and that
+  // open is the classification - no stat-then-open window for a FIFO to be
+  // swapped into, and no blocking open() for it to wedge. ENXIO is the
+  // non-blocking "this target would block" answer. The descriptor is returned so
+  // the caller writes through the very file this call resolved.
+  //
+  // options.nonDestructive is for the DESTINATION of the atomic rename: the
+  // state is written to "<path>.tmp" and renamed over the destination, so the
+  // destination only has to be a name a rename can replace, and truncating it
+  // early would destroy the previous state if the write below failed. It is
+  // therefore opened WITHOUT O_TRUNC and WITHOUT O_CREAT (a missing destination
+  // keeps the ordinary create route), which classifies it without touching it.
+  const flags = fsConstants.O_WRONLY | fsConstants.O_NONBLOCK
+    | (options.nonDestructive ? 0 : (fsConstants.O_CREAT | fsConstants.O_TRUNC));
+  let fd;
   try {
-    st = statSync(path);
+    fd = openSync(path, flags, options.nonDestructive ? undefined : 0o600);
   } catch (err) {
-    if (err && err.code === 'ENOENT') return; // No such file (yet): the create route, unchanged.
-    process.stderr.write('update-state: cannot write ' + path + ' as ' + what + ': it cannot be resolved to a file ('
-      + String((err && err.message) || err) + '); refusing to write it, nothing was written.\n');
+    if (err && err.code === 'ENOENT') return undefined; // no such file (yet): the ordinary create route
+    if (err && err.code === 'ENXIO') {
+      process.stderr.write('update-state: ' + path + ' cannot be written as ' + what + ': it is a pipe (FIFO),'
+        + ' which opens non-blocking as ENXIO - this tool\'s "this target would block" answer; refusing to write it,'
+        + ' nothing was written.\n');
+      process.exit(2);
+    }
+    if (err && err.code === 'EISDIR') {
+      process.stderr.write('update-state: ' + path + ' cannot be written as ' + what + ': it is a directory; a'
+        + ' directory fails the write with EISDIR; refusing to write it, nothing was written.\n');
+      process.exit(2);
+    }
+    process.stderr.write('update-state: ' + path + ' cannot be written as ' + what + ': it cannot be resolved to a'
+      + ' file (' + String((err && err.message) || err) + '); refusing to write it, nothing was written.\n');
     process.exit(2);
   }
-  if (!st.isFile()) {
-    process.stderr.write('update-state: ' + path + ' is not a regular file, so it cannot be written as ' + what
+  let st = null;
+  try {
+    st = fstatSync(fd);
+  } catch { /* a descriptor this process holds and cannot fstat is not a wedge */ }
+  if (st && !st.isFile() && !st.isCharacterDevice()) {
+    const shape = st.isFIFO() ? 'a pipe (FIFO)' : st.isSocket() ? 'a socket' : st.isDirectory() ? 'a directory' : 'not a regular file';
+    try { closeSync(fd); } catch { /* nothing to close */ }
+    process.stderr.write('update-state: ' + path + ' is ' + shape + ', so it cannot be written as ' + what
       + ' (a pipe, socket or directory would block or misreport the write); refusing to write it, nothing was written.\n');
     process.exit(2);
   }
+  return fd;
 }
 
 function readState(path) {
@@ -888,12 +966,25 @@ function writeStateAtomic(path, data) {
   // write must refuse a path it cannot resolve to a file. A path that does not
   // exist yet keeps the ordinary create route, and its failure keeps the
   // existing message and exit code at the call site.
-  requireWritableFile(path, 'the state file');
-  requireWritableFile(tmp, 'the state temp file');
+  // F-6 (fix round 4): the temp file is opened non-blocking and the state is
+  // written THROUGH that descriptor, so a FIFO swapped over the temp name during
+  // the (much longer) work above cannot be reached by the write. The destination
+  // is classified without being truncated: the rename replaces it atomically.
+  const destFd = requireWritableFile(path, 'the state file', { nonDestructive: true });
+  if (destFd !== undefined) { try { closeSync(destFd); } catch { /* nothing to close */ } }
+  const tmpFd = requireWritableFile(tmp, 'the state temp file');
   try {
     // The state is local state, not a deliverable: explicit 0600 rather than the
     // process umask, which made it group-writable under a 0002 umask.
-    writeFileSync(tmp, data, { mode: 0o600 });
+    if (tmpFd !== undefined) {
+      try {
+        writeSync(tmpFd, data);
+      } finally {
+        closeSync(tmpFd);
+      }
+    } else {
+      writeFileSync(tmp, data, { mode: 0o600 });
+    }
     renameSync(tmp, path);
   } catch (err) {
     try {
@@ -1380,9 +1471,28 @@ function main() {
     ? raw.lastBriefingDate
     : null;
   const namedDoc = arg('--doc', null);
-  const candidates = namedDoc
-    ? [namedDoc]
-    : briefingCandidates(itemsPath, statePath, arg('--run-start', null), dateArg, deliveredDate);
+  let candidates;
+  if (namedDoc) {
+    candidates = [namedDoc];
+  } else {
+    try {
+      candidates = briefingCandidates(itemsPath, statePath, arg('--run-start', null), dateArg, deliveredDate);
+    } catch (err) {
+      // F-3 (fix round 4): the run's own name was RESOLVED by a listing and
+      // could not be read into - the D-6 case one step earlier. Fail closed, on
+      // the run's own name only, exactly as an unreadable file at that name
+      // does; see the check in briefingsAt().
+      if (err instanceof UnsearchableRunDocumentError) {
+        process.stderr.write('update-state: cannot read the briefing ' + err.path + ' at this run\'s own name: '
+          + String((err.cause && err.cause.message) || err.message) + '\n'
+          + 'A document the guard resolved by name and could not read is refused, never skipped, because'
+          + ' unreadable is not "not a briefing" (D-6). Nothing was written to '
+          + arg('--out', statePath) + '.\n');
+        process.exit(2);
+      }
+      throw err;
+    }
+  }
   for (const docPath of candidates) {
     // R3: a FIFO at a candidate path would block this read in open() for ever
     // (N4), and a directory is not a briefing. The test is inert for the regular

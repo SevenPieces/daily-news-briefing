@@ -10,7 +10,7 @@
 // watch/watch flagged watch. Sections outside those four (Market snapshot,
 // Coverage note, Sources) hold no stories, so their bullets are ignored.
 
-import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, constants as fsConstants, fstatSync, openSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describeRefusals, fenceProblems, fenceScan, isStoryLine, looksLikeStory, readHeading, sectionOf, structureProblems, unknownHeadings } from './lib/sections.mjs';
 
@@ -87,35 +87,77 @@ function parseStory(line) {
 }
 
 /**
- * F-1 (audit of every write site): a caller-supplied --out destination that is
- * NOT a regular file once a symbolic link is followed must never be written.
+ * F-1 (audit of every write site) and F-6 (fix round 4): a caller-supplied --out
+ * destination that is NOT a regular file once a symbolic link is followed must
+ * never be written - and the refusal must come from a NON-BLOCKING OPEN of the
+ * destination itself. A stat followed later by the write is the TOCTOU a FIFO is
+ * swapped into, and the blocked open() that follows it is the F-1 wedge.
  *
- * The mirror of the R3 read guard above: the read half is already guarded for
- * every input, and this is the write half for the one destination this tool
- * owns. It runs BEFORE the removal below, so a caller-supplied pipe is refused
- * rather than silently replaced by a regular file. The test is statSync(), which
- * FOLLOWS a symbolic link, so a link to a regular file is still a regular file
- * here and still works exactly as before, and a link to a FIFO is refused
- * exactly like the FIFO itself. A destination that does not exist yet keeps the
- * ordinary create route, and its failure keeps its existing message and exit
- * code below.
+ * THE OPEN CLASSIFIES AND CLOSES (O_WRONLY|O_NONBLOCK, no O_CREAT unless the
+ * caller asks to create): truncating or creating here would leave an empty file
+ * behind on the paths that fail before the write, and creating and then removing
+ * it would unlink the very inode the descriptor points at. ENXIO is the
+ * non-blocking open's "this target would block" answer.
+ *
+ * options.create is the WRITE path, used by the caller AFTER the removal:
+ * O_CREAT|O_EXCL|O_NONBLOCK opens a file the caller has just ensured does not
+ * exist, and O_EXCL means a FIFO that raced back into the name is refused with
+ * EEXIST instead of being opened. The returned descriptor is the file the index
+ * is written through, so nothing between this call and the write can change it.
+ *
+ * A destination that does not exist yet answers ENOENT on the classification
+ * open and keeps the ordinary create route, exactly as before.
  */
-function requireWritableOut(path) {
-  let st;
+function requireWritableOut(path, options = {}) {
+  const create = options.create === true;
+  const flags = create
+    ? fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NONBLOCK
+    : fsConstants.O_WRONLY | fsConstants.O_NONBLOCK;
+  let fd;
   try {
-    st = statSync(path);
+    fd = openSync(path, flags, 0o600);
   } catch (err) {
-    if (err && err.code === 'ENOENT') return; // No such file (yet): the create route, unchanged.
+    // A name that exists where the write expected to create one is either a
+    // racing writer or a shape swapped in after the classification; the write
+    // below owns the message for it and no FIFO is opened.
+    if (err && err.code === 'ENOENT') return undefined; // no such file (yet): the create route, unchanged
+    if (err && err.code === 'EEXIST') {
+      process.stderr.write('md-to-items: cannot write ' + path + ': it exists at the moment this tool would create'
+        + ' it, and this tool writes a regular file it creates itself; refusing to write it.\n');
+      process.exit(2);
+    }
+    if (err && err.code === 'ENXIO') {
+      process.stderr.write('md-to-items: cannot write ' + path + ': it is a pipe (FIFO), which opens non-blocking as'
+        + ' ENXIO - this tool\'s "this target would block" answer; refusing to write it.\n');
+      process.exit(2);
+    }
+    if (err && err.code === 'EISDIR') {
+      process.stderr.write('md-to-items: cannot write ' + path + ': it is a directory; a directory fails the write'
+        + ' with EISDIR; refusing to write it.\n');
+      process.exit(2);
+    }
     process.stderr.write('md-to-items: cannot write ' + path + ': it cannot be resolved to a file ('
       + String((err && err.message) || err) + ')\n');
     process.exit(2);
   }
-  if (!st.isFile()) {
-    process.stderr.write('md-to-items: cannot write ' + path + ': it is not a regular file once a symbolic link '
-      + 'is followed (a pipe, socket or directory would block or misreport the write); refusing to write it.\n');
+  let st = null;
+  try {
+    st = fstatSync(fd);
+  } catch { /* a descriptor this process holds and cannot fstat is not a wedge */ }
+  if (st && !st.isFile() && !st.isCharacterDevice()) {
+    const what = st.isFIFO() ? 'a pipe (FIFO)' : st.isSocket() ? 'a socket' : st.isDirectory() ? 'a directory' : 'not a regular file';
+    try { closeSync(fd); } catch { /* nothing to close */ }
+    process.stderr.write('md-to-items: cannot write ' + path + ': it is ' + what + ' once a symbolic link is'
+      + ' followed (a pipe, socket or directory would block or misreport the write); refusing to write it.\n');
     process.exit(2);
   }
+  if (!create) {
+    try { closeSync(fd); } catch { /* nothing to close */ }
+    return undefined;
+  }
+  return fd;
 }
+
 
 function main() {
   const mdPath = process.argv[2];
@@ -165,6 +207,14 @@ function main() {
   // --out before it writes; but a caller's pipe was still destroyed rather than
   // refused (measured: exit 0, the pipe gone, a regular index in its place), so
   // the rule is applied where the damage starts.
+  //
+  // F-6 (fix round 4): the non-blocking open classifies the destination without
+  // touching it - no O_CREAT, no O_TRUNC - so this call keeps the two guarantees
+  // the removal below and the write later depend on: a caller's pipe is refused
+  // before anything is removed, and a run that fails before the write leaves
+  // nothing at --out. The window between this open and the write below is where
+  // a swapped-in FIFO would have to appear, and the open there is what would
+  // block it.
   requireWritableOut(outPath);
 
   // The index is derived fresh from this run's Markdown, so any previous run's
@@ -283,11 +333,22 @@ function main() {
     process.exit(1);
   }
 
+  // F-6 (fix round 4): the index is written through a descriptor this tool
+  // opened O_NONBLOCK|O_CREAT|O_EXCL, so it is the file the tool just created -
+  // a FIFO that raced back into the name after the removal above is refused
+  // (EEXIST), never blocked on. The mode is the explicit 0600 this write always
+  // used: the index is local state, not a deliverable.
+  const outFd = requireWritableOut(outPath, { create: true });
   try {
-    // The index is local state that drives #new/#followup classification, not a
-    // deliverable: an explicit mode keeps it out of every other local user's
-    // reach whatever the process umask happens to be.
-    writeFileSync(outPath, JSON.stringify(items, null, 2) + '\n', { mode: 0o600 });
+    if (outFd === undefined) {
+      writeFileSync(outPath, JSON.stringify(items, null, 2) + '\n', { mode: 0o600 });
+    } else {
+      try {
+        writeSync(outFd, JSON.stringify(items, null, 2) + '\n');
+      } finally {
+        closeSync(outFd);
+      }
+    }
   } catch (err) {
     process.stderr.write('md-to-items: cannot write ' + outPath + ': ' + String((err && err.message) || err) + '\n');
     process.exit(2);

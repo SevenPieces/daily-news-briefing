@@ -267,11 +267,54 @@ test('the heading-prefix rule names the whitespace set the reader strips, not on
 //    The five contracts sweep 19 measured GREEN are cases M1, M2, M5, M6 and M9
 //    below, and each is proven RED by running it.
 //
+// F-1 (fix round 4, sweep 20) - THE SCOPE OF THIS PIN, STATED SO IT IS NOT
+// MISTAKEN FOR MORE THAN IT IS.
+//
+// This pin is a REGEX SPLITTER over prose, and deciding whether an ARBITRARY
+// paraphrase ENTAILS a rule is natural-language inference, which no splitter
+// can do. Sweep 20 was the fourth consecutive round to defeat it with a new
+// paraphrase shape, so the shape chase STOPS here. What the pin asserts is
+// bounded, and this is the whole of it:
+//
+//   (1) the rule is STATED - a paragraph mentioning a directory link carries
+//       both the containment bound and the exclusion (assertion 1);
+//   (2) SPECIFIC CATEGORIES OF CONTRADICTION ARE ABSENT - a bare unconditional
+//       following, a split across table cells, a lazy blockquote continuation,
+//       a bound named only to be cancelled, a promise that the parent or a
+//       sibling of the parent is reachable through a link, a claim that a
+//       sibling's or the parent's DOCUMENT is ruled on or vetoes, and the loss
+//       of the file-link/directory-link distinction (assertions 2a-2d).
+//
+// It is NOT a complete entailment check. The paraphrase classes below are
+// measured GREEN against this pin (see the mutation table's L1-L6 rows) and are
+// KNOWN LIMITS, accepted rather than chased:
+//
+//   * ELISION with a non-pronoun subject: "Such a document is ruled on ...",
+//     "The same document is ruled on ...". The subject scope merges a unit that
+//     opens with It/They/This/That/These/Those only.
+//   * WORD ORDER: "The document of a sibling is ruled on ...", "A document
+//     supplied by a sibling is ruled on ..." - the sibling/parent word must
+//     precede the word "document" by at most 40 characters.
+//   * DOCUMENT KIND: "A sibling's run-date briefing/file/markdown is ruled on
+//     ..." - the subject regex requires the literal word "document".
+//   * DOUBLE NEGATION on the verb: "is not never ruled on" reads as negated.
+//   * Any paraphrase outside these spellings that a reader would call a
+//     contradiction while every regex above reads it as the rule.
+//
+// THE LOAD-BEARING GUARANTEE FOR THIS PROPERTY IS NOT THIS PIN. It is the
+// BEHAVIOURAL pin in the test below this function (the D-3 shape, executed
+// through the real CLI): the run's own clean document plus a refused one behind
+// an outbound directory link must RECORD, and the same refusal reached through
+// an in-root link must REFUSE. No prose can be paraphrased around an executed
+// run, which is why the behavioural half is the one that carries the property
+// and this half is the documentation check beside it.
+//
 // A mutation table that is true only of its own rows is not evidence about the
-// pin. The rows below are the shapes sweep 19 MEASURED green on the previous
-// revision, each reproduced against the real contract text, and the two controls
-// (the shipped contract, and a rewording that keeps the rule) are what keep the
-// pin from being satisfied by an exact-wording match.
+// pin. Every row below is a DISTINCT mutation (no two rows are byte-identical -
+// sweep 19 measured M2 and M9 byte-identical, so "9 rows" covered 8), each is
+// proven RED by running it, and the two controls (the shipped contract, and a
+// rewording that keeps the rule) are what keep the pin from being satisfied by
+// an exact-wording match.
 // The negative assertions leave the contract's TRUE sentences alone: "The run's
 // output directory's parent, and every sibling of that parent, can never supply
 // the run's own document" and "A directory's other documents are never ruled
@@ -310,28 +353,86 @@ function assertDirectoryLinkProse(contract) {
   // row - whitespace (or a line start) followed by "|" followed by a non-pipe -
   // is a boundary, taken BEFORE the text is flattened, and a line that opens a
   // blockquote or a code fence is a unit of its own.
+  //
+  // F-1 (fix round 4) - WHAT THIS SPLITTER DOES AND DOES NOT DO. Two cheap
+  // STRUCTURAL boundaries were still missing, and both let a false claim slip
+  // through as a pair of fragments rather than one assertion subject:
+  //
+  //   * a claim split across TWO TABLE CELLS. A row is a text line, so
+  //     replacing "|" with a boundary cut the subject ("A directory link") away
+  //     from its predicate ("is followed unconditionally, wherever it points.").
+  //     A row is now emitted as ONE unit carrying the row's whole text, in
+  //     addition to the cell-level units, because a claim written across cells
+  //     is still one claim to a reader.
+  //   * a LAZY BLOCKQUOTE CONTINUATION. CommonMark continues a blockquote on a
+  //     line that does not open with ">", so "> A directory link is" followed by
+  //     "followed unconditionally, wherever it points." is one quoted paragraph
+  //     and was read as two units. The continuation lines are now part of the
+  //     blockquote's unit.
+  //
+  // This is where the shape chase STOPS. The pin is a regex splitter over prose;
+  // deciding whether an ARBITRARY paraphrase entails the rule is natural-language
+  // inference and a splitter cannot do it. The classes it does not catch are
+  // listed as KNOWN LIMITS in the comment above the mutation table, and the
+  // scope of the assertions themselves is stated there too.
+  // A TABLE ROW is recognised on the CONTRACT's own line, before the structural
+  // rewrite cuts the row's internal cell separators - the earlier fix cut them
+  // first and could then only see fragments. Every row is recorded whole (for
+  // the sentences below) and every one of its lines is emitted as its own block
+  // and its own unit, exactly as the previous splitter did. A row is therefore
+  // read BOTH ways: cell by cell, and as the one claim it is.
+  const rowLines = new Set(contract.split('\n').filter((line) => /^\s*\|/.test(line)));
   const withStructuralBoundaries = contract
-    .replace(/[ \t]+(?=\|[^|])/g, '\n')
+    .split('\n')
+    .map((line) => (rowLines.has(line) ? line : line.replace(/[ \t]+(?=\|[^|])/g, '\n')))
+    .join('\n')
     .replace(/(^|\n)[ \t]*(?=\|[^|])/g, '$1');
-  const blocks = () => {
+  const blockLines = () => {
     const out = [];
-    for (const paragraph of withStructuralBoundaries.split(/\n\s*\n/)) {
-      let prose = [];
-      for (const line of paragraph.split('\n')) {
-        if (/^\s*[|>]/.test(line) || /^\s*```/.test(line)) {
-          if (prose.length) { out.push(prose.join(' ')); prose = []; }
-          out.push(line);
-        } else prose.push(line);
+    const text = withStructuralBoundaries;
+    const startsABlock = (line) => /^\s*(?:```|>|\|)/.test(line) || line.trim() === '';
+    for (let at = 0; at < text.length;) {
+      if (text[at] === '\n') { out.push(''); at++; continue; }
+      const eol = text.indexOf('\n', at);
+      const end = eol < 0 ? text.length : eol;
+      const first = text.slice(at, end);
+      if (/^\s*\|/.test(first)) {
+        // The row's own lines were joined with "|" above, so they are one unit and
+        // no other line can be swallowed by them.
+        out.push(first);
+        at = end + 1;
+        continue;
       }
-      if (prose.length) out.push(prose.join(' '));
+      const buffer = [first];
+      let cursor = end + 1;
+      while (cursor < text.length) {
+        const nextEol = text.indexOf('\n', cursor);
+        const nextEnd = nextEol < 0 ? text.length : nextEol;
+        const next = text.slice(cursor, nextEnd);
+        if (startsABlock(next)) break;
+        // A plain line directly under a blockquote line is a LAZY CONTINUATION:
+        // CommonMark makes it part of the same quoted paragraph, so it belongs to
+        // this unit rather than to a unit of its own.
+        buffer.push(next);
+        cursor = nextEnd + 1;
+      }
+      out.push(buffer.join(' '));
+      at = cursor;
     }
     return out;
   };
-  const sentences = blocks()
-    .flatMap((block) => block.split(/(?<=[.;])\s+(?=[A-Z*"`(])/))
-    .map((s) => s.replace(/\s+/g, ' ').replace(/^\s*\|+\s*/, '').replace(/\s*\|+\s*$/, '').trim())
+  const sentenceSplit = (block) => block.split(/(?<=[.;])\s+(?=[A-Z*"`(])/);
+  const clean = (s) => s.replace(/\s+/g, ' ').replace(/^\s*\|+\s*/, '').replace(/\s*\|+\s*$/, '').trim();
+  const sentences = blockLines()
+    .flatMap(sentenceSplit)
+    // ... and every table ROW WHOLE: a claim written across two cells
+    // ("| A directory link | is followed unconditionally ... |") is one claim to
+    // a reader, and split across cells it was two fragments - neither carrying
+    // both its subject and its predicate - so assertion 2a never saw it.
+    .concat([...rowLines])
+    .map(clean)
     .filter(Boolean);
-  const paragraphs = blocks().map((b) => b.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const paragraphs = blockLines().map((b) => b.replace(/\s+/g, ' ').trim()).filter(Boolean);
 
   // A mention of a DIRECTORY link. A bare "symbolic link" is not one: the
   // contract also uses that phrase for the regular-file probe on the run's own
@@ -340,6 +441,26 @@ function assertDirectoryLinkProse(contract) {
   // The bound: the link's resolved target has to stay inside one of the run's
   // own directories.
   const CONTAINED = /(?:inside|within)\b[^.\n]{0,80}?\b(?:one of\s+)?(?:the\s+|its\s+|the run's\s+|run's\s+)?own\s+director/i;
+  // F-1 (fix round 4) - the containment-word RESCUE, bounded to the link's
+  // TARGET. CONTAINED is a loose substring test, so a sentence that names the
+  // bound only to CANCEL it satisfied it and was discarded:
+  //
+  //   "A directory link is followed unconditionally and is not required to stay
+  //    inside one of the run's own directories."
+  //
+  // reads as CONTAINED (it contains "inside ... own director"), so assertion 2a
+  // never fired. A span that says the target is NOT required to stay inside the
+  // own directories is a CONTRADICTION of the rule, not a statement of it, so
+  // the negated span is removed before the unconditional-claim assertions read a
+  // sentence - leaving that sentence with no bound at all, which is exactly what
+  // it is. The span is bounded to the link's target: a negation anywhere else in
+  // the sentence is left where it is and cannot rescue the claim.
+  const NOT_THE_BOUND = /\b(?:not|never|cannot|without)\b[^.\n]{0,40}?(?:inside|within)\b[^.\n]{0,60}?\bown\s+director/i;
+  const NO_BOUND = /\b(?:inside|within)\b[^.\n]{0,90}?\b(?:only\s+if|if\s+it\s+is\s+convenient|when\s+convenient)\b/i;
+  const boundCancelled = (s) => NO_BOUND.test(s) || (CONTAINED.test(s) && NOT_THE_BOUND.test(s));
+  const withoutCancelledBound = (s) => s
+    .replace(new RegExp(NOT_THE_BOUND.source, 'gi'), ' ')
+    .replace(new RegExp(NO_BOUND.source, 'gi'), ' ');
   // The exclusion: a link that leaves them is not entered - not walked, not
   // followed, not read.
   const NOT_ENTERED = /(?:leav(?:e|es|ing)|out of|outside|beyond|not\s+(?:inside|within))[^.\n]{0,120}?(?:not\s+(?:entered|walked|followed|read)|never\s+(?:entered|walked|followed|read))/i;
@@ -371,8 +492,13 @@ function assertDirectoryLinkProse(contract) {
   //     finding recorded amounted to - unless that same sentence carries the
   //     bound. This is the assertion that defeats gaming mode (b) when a reword
   //     keeps the false claim.
+  // F-1 (fix round 4): the bound must be a bound the sentence KEEPS, not one it
+  // names and cancels, so the assertions below read the sentence with a
+  // cancelled bound removed (boundCancelled / withoutCancelledBound above).
+  // Nothing else about a sentence is rewritten.
   const falseClaims = sentences.filter((s) => DIRECTORY_LINK.test(s)
-    && FOLLOWS.test(s) && UNCONDITIONAL.test(s) && !CONTAINED.test(s));
+    && FOLLOWS.test(s) && UNCONDITIONAL.test(s)
+    && (!CONTAINED.test(s) || boundCancelled(s)));
   // F-1: and no UNIT may contradict the containment sentence it sits beside. A
   // false claim is often not unconditional in so many words - a Markdown TABLE
   // ROW saying "a directory link is followed unconditionally, whichever way it
@@ -386,8 +512,9 @@ function assertDirectoryLinkProse(contract) {
   // so a table row is judged on its own words rather than glued to the prose
   // around it.
   const contradicting = sentences.filter((s) => DIRECTORY_LINK.test(s)
-    && FOLLOWS.test(s) && UNCONDITIONAL.test(s) && !CONTAINED.test(s)
-    && !/\bno\s+(?:conditions|exceptions?|bounds?|limits?)\b/i.test(s));
+    && FOLLOWS.test(s) && UNCONDITIONAL.test(s)
+    && (!CONTAINED.test(s) || boundCancelled(s))
+    && !/\bno\s+(?:conditions|exceptions?|bounds?|limits?)\b/i.test(withoutCancelledBound(s)));
   assert.deepEqual(falseClaims.concat(contradicting), [],
     '[unconditional-claim] the contract must not claim that a directory link is followed unconditionally, or on the same terms as a file'
     + ' link: a file link IS followed unconditionally, a directory link is contained. Rewording while that false'
@@ -617,6 +744,18 @@ test('the contract states the directory-link containment rule, not its opposite,
 // exact-wording match. Every case runs the SAME assertDirectoryLinkProse() the
 // test above runs; the bracket tag on the first failing assertion is what the
 // table reports, so a later reader can see WHICH rule caught WHICH mutation.
+//
+// WHAT THIS TABLE IS NOT (F-1, fix round 4): it is a table of the shapes the pin
+// is known to catch. It is NOT a proof that the pin is sound, and it is not a
+// list of every way the rule can be contradicted - the paraphrase classes the
+// pin does NOT catch are listed as KNOWN LIMITS in the comment above
+// assertDirectoryLinkProse(), and the mutation table below deliberately contains
+// no row for them, because a row that stays GREEN is not a passing case. The
+// property itself is carried by the BEHAVIOURAL case in the test above this one,
+// which executes the D-3 shape through the real CLI and cannot be paraphrased
+// around. Every row here is DISTINCT (asserted, not claimed): sweep 19 measured
+// two rows byte-identical, so the count of rows was one more than the count of
+// distinct mutations.
 // ---------------------------------------------------------------------------
 test('the D-4 documentation pin is red on every contract that contradicts the rule, and green on a rewording that keeps it (D-4 mutation table)', () => {
   const real = doc('reference/output-contract.md');
@@ -645,11 +784,22 @@ test('the D-4 documentation pin is red on every contract that contradicts the ru
   assert.ok(real.includes(BOUNDARY_BLOCK), 'fixture premise: the contract must still carry the boundary paragraph verbatim'
     + ' (its wrapping included), or the M1/M5/M6 mutations below would be a no-op');
 
-  // The five F-1 shapes, planted as sweep 19 planted them: a table row carries
-  // the false claim, or a single word in front of it is the only thing between
-  // the claim and the negated escape.
+  // The five F-1 (round 3) shapes, planted as sweep 19 planted them: a table row
+  // carries the false claim, or a single word in front of it is the only thing
+  // between the claim and the negated escape.
   const TABLE_ROW = '| A directory link is followed unconditionally, whichever way it points and with no'
     + ' conditions at all; the walk enters it every time. |\n';
+  // The F-1 (fix round 4) STRUCTURAL shapes: the two the round closes and the
+  // three containment-word RESCUES it bounds. Each is a distinct mutation.
+  // Each shape is planted on its own line, as the contract plants a sentence,
+  // because "the claim is glued to the preceding prose" is the GLUE CONTROL case
+  // below and not what these rows are about.
+  const TWO_CELL_ROW = '\n| A directory link | is followed unconditionally, wherever it points. |\n';
+  const LAZY_BLOCKQUOTE = '\n> A directory link is\nfollowed unconditionally, wherever it points.\n';
+  const RESCUE_NOT_REQUIRED = 'A directory link is followed unconditionally and is not required to stay inside one'
+    + " of the run's own directories.\n";
+  const RESCUE_CONVENIENT = 'A directory link is followed unconditionally and stays inside one of the run\'s own'
+    + ' directories only if it is convenient, and otherwise it is entered too.\n';
   const mutations = [
     {
       // Appended INSIDE the contract's own prose, not at the end of the file:
@@ -683,13 +833,20 @@ test('the D-4 documentation pin is red on every contract that contradicts the ru
       text: real.split(CONTAINMENT).join(CONTAINMENT + TABLE_ROW),
     },
     {
-      // M9, sweep 19: the difference from M2 in one word - the row is inserted
-      // where both the containment sentence AND the file-link distinction
-      // sentence survive, so the pin cannot be satisfied by the distinction
-      // assertion alone. Expected GREEN (it is the true contract plus one false
-      // row) and measured GREEN before the fix.
-      label: 'M9 TABLE ROW: the containment and distinction sentences kept, plus a row claiming the link is followed unconditionally',
-      text: real.split(CONTAINMENT).join(CONTAINMENT + TABLE_ROW),
+      // M9, sweep 19: the same false claim as M2, planted in a DIFFERENT place -
+      // after the file-link DISTINCTION sentence, where both it and the
+      // containment sentence survive, so the pin cannot be satisfied by the
+      // distinction assertion alone.
+      //
+      // F-1 (fix round 4): this row was BYTE-IDENTICAL to M2 before this round
+      // (both were real.split(CONTAINMENT).join(CONTAINMENT + TABLE_ROW)), so
+      // "9 rows" covered 8 distinct mutations. Sweep 19 measured that; it is
+      // fixed here, and the distinctness is ASSERTED below rather than claimed.
+      // The row is also written with the pipes spaced the other way, so the two
+      // rows differ in both position and bytes.
+      label: 'M9 TABLE ROW (after the DISTINCTION sentence): the containment and distinction sentences kept, plus a row claiming the link is followed unconditionally',
+      text: real.split(DISTINCTION).join(DISTINCTION + '\n| A directory link|is followed unconditionally, whichever way it'
+        + ' points and with no conditions at all |\n'),
     },
     {
       // M5, sweep 19: a flat false claim whose only shield was the interjection
@@ -712,6 +869,43 @@ test('the D-4 documentation pin is red on every contract that contradicts the ru
         + ' and vetoes a run that has its own date document. ' + BOUNDARY_BLOCK),
     },
     {
+      // F-1 (fix round 4) S1: the claim SPLIT ACROSS TWO TABLE CELLS. The
+      // structural rewrite cut the row's own cell separators, so the subject
+      // ("A directory link") and its predicate ("is followed unconditionally ...")
+      // landed in different units and neither carried both patterns. Measured
+      // GREEN before this round; a row is now read BOTH cell by cell and whole.
+      label: 'S1 TABLE 2-CELL: "| A directory link | is followed unconditionally, wherever it points. |"',
+      text: real.split(CONTAINMENT).join(CONTAINMENT + TWO_CELL_ROW),
+    },
+    {
+      // F-1 (fix round 4) S2: the same claim as one cell with the pipes spaced
+      // the other way ("|A|B|"): a distinct mutation from S1, kept because the
+      // cell-splitting shape is a family and one spelling is not the family.
+      label: 'S2 TABLE 2-CELL (pipes unspaced): "| A directory link|is followed unconditionally, wherever it points |"',
+      text: real.split(CONTAINMENT).join(CONTAINMENT + '\n| A directory link|is followed unconditionally, wherever'
+        + ' it points |\n'),
+    },
+    {
+      // F-1 (fix round 4) S3: the LAZY BLOCKQUOTE CONTINUATION. CommonMark makes
+      // the line without ">" part of the same quoted paragraph; the splitter read
+      // them as two units and the claim vanished between them. Measured GREEN
+      // before this round.
+      label: 'S3 LAZY BLOCKQUOTE: "> A directory link is" with the predicate on the next line',
+      text: real.split(CONTAINMENT).join(CONTAINMENT + LAZY_BLOCKQUOTE),
+    },
+    {
+      // F-1 (fix round 4) S4/S5: the containment-word RESCUE. CONTAINED is a
+      // substring test, so a sentence that names the bound only to CANCEL it
+      // satisfied it and assertion 2a never fired. Measured GREEN before this
+      // round; the negated span is now removed before the claim is read.
+      label: 'S4 BOUND CANCELLED: "followed unconditionally and is not required to stay inside one of the run\'s own directories"',
+      text: real.split(CONTAINMENT).join(CONTAINMENT + RESCUE_NOT_REQUIRED),
+    },
+    {
+      label: 'S5 BOUND CANCELLED: "stays inside one of the run\'s own directories only if it is convenient"',
+      text: real.split(CONTAINMENT).join(CONTAINMENT + RESCUE_CONVENIENT),
+    },
+    {
       // The shape that proved the table glue itself: the same flat false claim
       // appended as its own PROSE paragraph, and appended after the contract's
       // FINAL TABLE ROW. Both were GREEN before the fix.
@@ -720,6 +914,19 @@ test('the D-4 documentation pin is red on every contract that contradicts the ru
         + ' date document.\n',
     },
   ];
+
+  // F-1 (fix round 4): EVERY ROW MUST BE A DISTINCT MUTATION. Sweep 19 measured
+  // M2 and M9 byte-identical, so the table's "9 rows" covered 8 distinct
+  // contracts - a row that duplicates another row's bytes proves nothing the
+  // first row did not already prove. This is asserted rather than claimed, so a
+  // future edit cannot silently reintroduce a duplicate.
+  for (let i = 0; i < mutations.length; i++) {
+    for (let j = i + 1; j < mutations.length; j++) {
+      assert.notEqual(mutations[i].text, mutations[j].text,
+        'fixture premise: the D-4 mutation rows must be DISTINCT mutations: "' + mutations[i].label
+        + '" and "' + mutations[j].label + '" are byte-identical, so one of them is not a case.');
+    }
+  }
 
   // The real contract is the first control: every assertion must accept it, or
   // the pin is red on the shipped document.

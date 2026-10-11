@@ -12,7 +12,7 @@
 // contract deliverable (briefing-YYYY-MM-DD.html); a render to any other path is
 // a preview of a draft and is written as asked.
 
-import { readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants as fsConstants, fstatSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { STORY_SECTIONS, closesFence, describeRefusals, fenceAt, gateVerdict, isStoryLine, readHeading, sectionOf, titleHeading } from './lib/sections.mjs';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -527,20 +527,41 @@ const js = [
  * caller.
  */
 function requireWritableOut(path) {
-  let st;
+  // F-6 (fix round 4): the destination is OPENED NON-BLOCKING and that open is
+  // the classification, so a FIFO swapped in between a stat and the write can no
+  // longer wedge the tool and ENXIO is the "this target would block" answer. The
+  // descriptor returned is the one the caller writes through.
+  let fd;
   try {
-    st = statSync(path);
+    fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | fsConstants.O_NONBLOCK, 0o644);
   } catch (err) {
-    if (err && err.code === 'ENOENT') return; // No such file (yet): the create route, unchanged.
+    if (err && err.code === 'ENOENT') return undefined; // no parent directory: the write owns it
+    if (err && err.code === 'ENXIO') {
+      process.stderr.write('render-html: cannot write ' + path + ': it is a pipe (FIFO), which opens non-blocking'
+        + ' as ENXIO - this tool\'s "this target would block" answer; refusing to write it.\n');
+      process.exit(2);
+    }
+    if (err && err.code === 'EISDIR') {
+      process.stderr.write('render-html: cannot write ' + path + ': it is a directory; a directory fails the write'
+        + ' with EISDIR; refusing to write it.\n');
+      process.exit(2);
+    }
     process.stderr.write('render-html: cannot write ' + path + ': it cannot be resolved to a file ('
       + String((err && err.message) || err) + ')\n');
     process.exit(2);
   }
-  if (!st.isFile()) {
-    process.stderr.write('render-html: cannot write ' + path + ': it is not a regular file once a symbolic link '
+  let st = null;
+  try {
+    st = fstatSync(fd);
+  } catch { /* a descriptor this process holds and cannot fstat is not a wedge */ }
+  if (st && !st.isFile() && !st.isCharacterDevice()) {
+    const what = st.isFIFO() ? 'a pipe (FIFO)' : st.isSocket() ? 'a socket' : st.isDirectory() ? 'a directory' : 'not a regular file';
+    try { closeSync(fd); } catch { /* nothing to close */ }
+    process.stderr.write('render-html: cannot write ' + path + ': it is ' + what + ' once a symbolic link '
       + 'is followed (a pipe, socket or directory would block or misreport the write); refusing to write it.\n');
     process.exit(2);
   }
+  return fd;
 }
 
 const doc = '<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<title>' + esc(title) + '</title>\n<style>\n' + css + '\n</style>\n</head>\n<body id="top">\n<header class="top"><div class="wrap"><h1>' + esc(title) + '</h1><p class="meta">' + esc(meta) + '</p><div class="controls"><input id="q" type="search" placeholder="Search / 搜索"><label class="tog"><input type="checkbox" id="collapse"> collapse all / 折叠全部</label></div><nav class="topics">' + topicsHtml + '</nav></div></header>\n\n<main>\n' + body + '\n</main>\n<script>\n' + js + '\n</script>\n<a id="toTop" href="#top" aria-label="Back to top" title="Back to top / 回到顶部">&#8593;</a>\n</body>\n</html>\n';
@@ -565,10 +586,25 @@ try {
   // two: the rename over it would silently replace the caller's pipe with a
   // regular file. The test is statSync(), which FOLLOWS a symbolic link, so a
   // link to a regular file still works exactly as before.
-  requireWritableOut(outPath);
-  requireWritableOut(tmp);
+  //
+  // F-6 (fix round 4): both paths are opened NON-BLOCKING by the guard, and the
+  // deliverable is written through the temp file's own descriptor - there is no
+  // second open() for a FIFO to be swapped into. The guard's open of the
+  // deliverable path is a classification only (the rename replaces that name
+  // atomically), and the descriptor is closed immediately so nothing leak.
+  const tmpFd = requireWritableOut(tmp);
+  const outFd = requireWritableOut(outPath);
+  if (outFd !== undefined) { try { closeSync(outFd); } catch { /* nothing to close */ } }
   try {
-    writeFileSync(tmp, doc, { mode: 0o644 });
+    if (tmpFd !== undefined) {
+      try {
+        writeSync(tmpFd, doc);
+      } finally {
+        closeSync(tmpFd);
+      }
+    } else {
+      writeFileSync(tmp, doc, { mode: 0o644 });
+    }
     renameSync(tmp, outPath);
   } catch (err) {
     try { unlinkSync(tmp); } catch { /* nothing to remove */ }

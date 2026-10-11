@@ -8,7 +8,7 @@
 // Bing links are redirects; they never resolve to the publisher, so every item
 // from those is discovery only and must be confirmed by a primary fetch.
 
-import { statSync, writeFileSync } from 'node:fs';
+import { closeSync, constants as fsConstants, fstatSync, openSync, writeFileSync, writeSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 const DIRECT_FEEDS = [
@@ -323,101 +323,135 @@ function refuseUnknownFlags(argv) {
 }
 
 /**
- * F-1, NARROWED BY F-3: a caller-supplied --out destination this tool cannot
- * write - a pipe, a socket or a directory - must never be written, while a
- * character device such as /dev/null is a legitimate destination.
+ * F-4/F-5 (fix round 4): a path that NAMES a descriptor rather than a file -
+ * /dev/stdout and /dev/stderr, and the /dev/fd/N and /proc/self/fd/N spellings
+ * the kernel uses for the same thing. The list decides ONE thing only: when such
+ * a path cannot be opened for writing at all (ENXIO on a socketpair), the
+ * caller's own transport owns the failure and this guard does not refuse it.
+ * Every other verdict is taken from what the descriptor RESOLVES to, so the
+ * spellings cannot disagree.
+ */
+const descriptorPath = (p) => /^\/dev\/(?:stdout|stderr|stdin)$/.test(p) || /^\/dev\/fd\/\d+$/.test(p) || /^\/proc\/self\/fd\/\d+$/.test(p);
+
+/**
+ * F-1 (audit of every write site), narrowed by F-3 and hardened by F-6 (fix
+ * round 4): a caller-supplied --out destination this tool cannot write - a pipe,
+ * a socket or a directory - must never be written, while a character device such
+ * as /dev/null is a legitimate destination.
  *
- * writeFileSync() opens the path with O_WRONLY|O_CREAT|O_TRUNC, and open() on a
- * FIFO BLOCKS until a reader appears - for ever, for a leftover pipe at a
- * documented --out path. Measured before this fix: `--out FIFO` exited 124
- * under an external timeout with ZERO stderr, while the same invocation with a
- * regular --out exited 0 and wrote its payload. SKILL.md's Step 3 names --out
- * on this collector, so the documented route never returned and printed
- * nothing - the same availability class as N4, which closed the READ side. A
- * socket blocks in open() the same way, and a directory makes the write fail
- * with a message that does not say why.
+ * THE CLASSIFICATION IS THE OPEN. This guard opens the destination itself with
+ * O_WRONLY|O_CREAT|O_TRUNC|O_NONBLOCK and classifies the DESCRIPTOR it gets back,
+ * so there is no stat-then-open window for a FIFO to be swapped into and no
+ * blocking open() for it to wedge. The caller writes through that same
+ * descriptor. ENXIO is the non-blocking open's "this target would block" answer
+ * (a POSIX FIFO with no reader), refused with the FIFO diagnostic.
  *
- * The test is statSync(), which FOLLOWS a symbolic link, so a link to a regular
- * file is still a regular file here and still works exactly as before, and a
- * link to a FIFO is refused exactly like the FIFO itself.
+ * WHY THIS EXISTS: writeFileSync() opens the path with O_WRONLY|O_CREAT|O_TRUNC,
+ * and open() on a FIFO BLOCKS until a reader appears - for ever, for a leftover
+ * pipe at a documented --out path. Measured before the F-1 fix: `--out FIFO`
+ * exited 124 under an external timeout with ZERO stderr, while the same
+ * invocation with a regular --out exited 0 and wrote its payload. SKILL.md's
+ * Step 3 names --out on this collector, so the documented route never returned
+ * and printed nothing. A socket blocks the same way, and a directory fails with
+ * EISDIR, a message that does not name the destination's real defect.
  *
- * A destination that does not exist yet is left alone: that is the ordinary
- * "create the target" route and writeFileSync owns its outcome.
+ * A character device is NOT one of those: measured, fs.writeFileSync('/dev/null',
+ * 'x') succeeds and returns immediately, and /dev/zero and /dev/stdout behave the
+ * same way, so refusing them would be a diagnostic that lies about what it
+ * refused. The refusal names the shape it refuses.
  *
- * F-3 [the narrowing]. The previous revision refused everything that was not a
- * regular file, and that was wrong about character devices: measured,
- * fs.writeFileSync('/dev/null', 'x') succeeds and returns immediately, and
- * /dev/zero and /dev/stdout behave the same way - so the diagnostic's claim
- * that they "would block or misreport the write" was FALSE for them, and
- * pointing --out at /dev/null (the ordinary way to discard a payload) stopped
- * working. What is refused now is what can actually wedge or misreport: a pipe
- * and a socket block open() until a peer appears, and a directory fails with
- * EISDIR, which does not name the destination's real defect.
+ * A descriptor path (/dev/stdout, /dev/fd/N, /proc/self/fd/N) is classified by
+ * what it RESOLVES TO, exactly like any other path (F-4/F-5, fix round 4): one
+ * that resolves to a directory is refused as a directory and one that resolves to
+ * a FIFO is refused as a FIFO, whichever spelling reached it. The only thing the
+ * spelling buys is narrow: when such a path cannot be OPENED for writing at all
+ * (ENXIO on a socketpair, which is what a captured stdout is on this host), the
+ * caller's own transport owns the failure and the write reports it, rather than
+ * this guard telling a pipeline run it cannot write to its own stdout.
  *
- * The same narrowing keeps /dev/stdout and the other descriptor paths writable:
- * statSync() resolves them through /proc/self/fd to whatever the caller's stdout
- * IS (a character device on a terminal, a PIPE under a redirect), and a write
- * there goes to an already-open descriptor rather than to a fresh open of a
- * named FIFO. Refusing on the resolved shape told every pipeline run it could
- * not write to its own stdout.
- *
- * F-4 [the trailing separator]. statSync('.../nope/') raises ENOENT even when
- * nothing exists there, so the old guard returned and the raw write below
- * failed with EISDIR "illegal operation on a directory", exit 1. A path ending
- * in a separator never names a regular file, so it is refused here.
+ * F-4 [the trailing separator]. POSIX resolves ".../nope/" as "the directory
+ * nope", so the open answers EISDIR - a message that does not name what the
+ * caller got wrong. A path ending in a separator never names a file, so it is
+ * refused here with its own diagnostic.
  */
 function requireWritableOut(path) {
-  let st;
+  // F-6 (fix round 4): THE DESTINATION IS OPENED NON-BLOCKING, and that open IS
+  // the classification. The previous revision stat'ed the path, decided, and let
+  // writeFileSync open it again - a stat-then-open TOCTOU, and a FIFO swapped over
+  // the target between the two wedges open() exactly as the original F-1 did
+  // (measured with a hardlink swapper: exit 124). O_NONBLOCK closes that by
+  // construction - the check and the open are the same syscall, so there is no
+  // window between them - and open() on a FIFO or a socket returns at once instead
+  // of blocking for ever. ENXIO is the "this target would block" answer (a POSIX
+  // FIFO with no reader is exactly that), refused with a diagnostic rather than
+  // left to a later open(). The descriptor this returns is the one the caller
+  // WRITES through, so the destination cannot change under the write either.
+  //
+  // The classification is on what the path RESOLVES TO, not on how it is spelled
+  // (F-4/F-5, fix round 4): /dev/fd/N, /proc/self/fd/N and /dev/stdout are the
+  // same descriptor under different names and now get the same verdict - a
+  // directory is refused as a directory, a pipe as a pipe. A caller who wants to
+  // funnel this output into a pipe should use a shell redirect (or write a file)
+  // rather than name a descriptor: a fresh open of a descriptor that resolves to a
+  // pipe is the same wedge as a fresh open of the FIFO itself.
+  let fd;
   try {
-    st = statSync(path);
+    // O_CREAT|O_TRUNC is what writeFileSync() uses, so the file written through is
+    // the file it would have opened - the payload bytes are untouched.
+    fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | fsConstants.O_NONBLOCK, 0o600);
   } catch (err) {
-    // F-4: a trailing separator is not a file candidate. POSIX resolves
-    // ".../nope/" to "the directory nope", statSync raises ENOENT for it even
-    // when nothing exists there, and the raw writeFileSync that followed failed
-    // with EISDIR "illegal operation on a directory" - exit 1 on collect-markets
-    // and fetch-feeds at 45366de and 407052a, and no diagnostic naming the
-    // destination. The rule this tool documents is "a regular file, or absent":
-    // a path ending in a separator is never a regular file, so it is refused
-    // here rather than left to the raw write. Any other ENOENT keeps the create
-    // route unchanged.
-    if (err && err.code === 'ENOENT' && !/[\\/]$/.test(path)) return;
-    if (err && err.code === 'ENOENT') {
+    // F-4: a trailing separator first, because POSIX resolves ".../nope/" as "the
+    // directory nope" and the open answers EISDIR - a message that does not name
+    // what the caller got wrong. The path never names a file.
+    if (/[\\/]$/.test(path)) {
       process.stderr.write('fetch-feeds: cannot write ' + path + ': it ends in a path separator, so it names a directory'
         + ' rather than a file, and this tool writes a regular file (or stdout). Refusing to write it, nothing was'
         + ' written.\n');
       process.exit(2);
     }
+    if (err && err.code === 'ENXIO' && descriptorPath(path)) return undefined;
+    if (err && err.code === 'ENXIO') {
+      process.stderr.write('fetch-feeds: cannot write ' + path + ': it is a pipe (FIFO): a FIFO opens'
+        + ' non-blocking as ENXIO, which is this tool\'s "this target would block" answer, and a FIFO with no reader'
+        + ' would block the write for ever; refusing to write it, nothing was written.\n');
+      process.exit(2);
+    }
+    if (err && err.code === 'EISDIR') {
+      process.stderr.write('fetch-feeds: cannot write ' + path + ': it is a directory; a directory fails the'
+        + ' write with EISDIR - writeFileSync cannot put a regular file there; refusing to write it, nothing was'
+        + ' written.\n');
+      process.exit(2);
+    }
+    if (err && err.code === 'ENOENT') return undefined;
     process.stderr.write('fetch-feeds: cannot write ' + path + ': it cannot be resolved to a file ('
       + String((err && err.message) || err) + '); refusing to write it, nothing was written.\n');
     process.exit(2);
   }
-  // F-3: refuse the shapes that can wedge open() (a pipe, a socket) or fail with
-  // EISDIR (a directory), and accept a character device such as /dev/null or
-  // /dev/zero, which neither blocks nor misreports.
-  //
-  // /dev/stdout was the exception that proved the rule. It is a descriptor path,
-  // not a fresh open of a caller-named file: statSync() resolves "/dev/stdout"
-  // through /proc/self/fd to whatever the child's stdout IS - a character device
-  // on a terminal (the measurement the mandate records: the payload printed),
-  // and a PIPE when the caller redirected stdout, which is exactly how a test
-  // harness and every pipeline run it. writeFileSync() on such a path writes to
-  // the already-open descriptor and blocks only if the reader goes away - the
-  // ordinary broken-pipe behaviour every writer has - so refusing it told a
-  // pipeline run it could not write to its own stdout, and the diagnostic named
-  // a SHAPE (a pipe/socket at that moment) that is not what the caller named.
-  const isDescriptorPath = (p) => /^\/dev\/(?:stdout|stderr|stdin)$/.test(p) || /^\/dev\/fd\/\d+$/.test(p);
-  const blocked = isDescriptorPath(path) ? null
-    : st.isFIFO() ? 'a pipe (FIFO)'
+  // The open SUCCEEDED, so the destination is classified on the DESCRIPTOR itself
+  // and not on the spelling that reached it. A FIFO and a socket are refused here
+  // because open() returned rather than blocked; a directory never reaches this
+  // point (EISDIR above). A regular file and a character device are writable and
+  // are left to the caller.
+  let blocked = null;
+  try {
+    const st = fstatSync(fd);
+    blocked = st.isFIFO() ? 'a pipe (FIFO)'
       : st.isSocket() ? 'a socket'
         : st.isDirectory() ? 'a directory'
           : null;
+  } catch {
+    blocked = null; // a descriptor this process holds and cannot fstat is not a wedge
+  }
   if (blocked) {
+    try { closeSync(fd); } catch { /* nothing to close */ }
     process.stderr.write('fetch-feeds: cannot write ' + path + ': it is ' + blocked + '; a FIFO and a socket block'
       + ' open() until a peer appears, and a directory fails the write with EISDIR - writeFileSync cannot put a'
       + ' regular file there; refusing to write it, nothing was written.\n');
     process.exit(2);
   }
+  return fd;
 }
+
 
 async function main() {
   refuseUnknownFlags(process.argv.slice(2));
@@ -524,8 +558,20 @@ async function main() {
   // F-1: the file-type test comes first, so a FIFO at --out is refused with a
   // diagnostic instead of blocking open() for ever with no output at all.
   if (out) {
-    requireWritableOut(out);
-    writeFileSync(out, text + '\n', { mode: 0o600 });
+    // F-6 (fix round 4): the guard opened the destination non-blocking and
+    // returns that descriptor; the payload goes through the SAME descriptor, so
+    // no second open() can be swapped for a FIFO between the check and the
+    // write. The bytes and the explicit 0600 mode are unchanged.
+    const fd = requireWritableOut(out);
+    if (fd !== undefined) {
+      try {
+        writeSync(fd, text + '\n');
+      } finally {
+        closeSync(fd);
+      }
+    } else {
+      writeFileSync(out, text + '\n', { mode: 0o600 });
+    }
   }
   else process.stdout.write(text + '\n');
 

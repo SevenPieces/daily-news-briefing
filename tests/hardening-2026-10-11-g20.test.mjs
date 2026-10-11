@@ -1,10 +1,24 @@
 // Hardening 2026-10-11 - fix round 2, G20 batch. Revision under test: the
 // working tree on top of 45366de (branch harden/2026-10-11, suite 514/514/0 at
-// that revision). FOUR of this file's cases FAIL at 45366de: the FIFO-at---out
-// case on all three tools, the symlink-to-FIFO half of the preserve case (the
-// same hang, measured - the count was wrong at three before this round), the
-// audit case, and the unreadable-directory case below. The rest are controls
-// that keep them honest. (F-6: the header said "three" until this round.)
+// that revision).
+//
+// F-7 (fix round 4): FIVE of this file's cases FAIL at 45366de, measured by
+// running THIS file in a 45366de worktree, and they are:
+//   1. "F-1: a FIFO at --out is refused by every documented writer instead of
+//      blocking for ever" (all three tools hang);
+//   2. "F-1: creating a new target and following a symlink to a regular file
+//      still work" (the symlink-to-FIFO half hangs);
+//   3. "F-3: a character device destination is accepted, and the refusal names
+//      the shape it refused";
+//   4. "F-4: a --out with a trailing separator is refused with exit 2 and a
+//      diagnostic on all three tools";
+//   5. "F-1 audit: md-to-items, render-html and update-state refuse a
+//      non-regular destination too".
+// The other two PASS at 45366de: the byte-count control and - the correction
+// the previous header owed - "F-2: an unreadable directory does not stop a run,
+// and an unreadable FILE at the run's name still does". The previous header
+// said FOUR and named the F-2 case as failing, which is wrong in both
+// directions. The exact run: 7 tests, 2 pass, 5 fail.
 //
 // WHAT IS PINNED HERE
 //
@@ -606,4 +620,80 @@ test("F-2: an unreadable directory does not stop a run, and an unreadable FILE a
   assert.equal(ctrl2.status, 0, "control: a readable subdirectory holding no briefing-shaped document must record"
     + " exactly as it did before. " + ctrl2.dump);
   assert.ok(ctrl2.recorded, "control: the run must write the state. " + ctrl2.dump);
+});
+// ===========================================================================
+// F-3 [Medium] (fix round 4): a LISTABLE but not SEARCHABLE directory - read
+// without execute, mode 0400 - hides a refused document sitting under the RUN'S
+// OWN NAME. Measured at 7297425: readdirSync SUCCEEDS on a 0400 directory and
+// returns the child, but statSync on the child raises EACCES, and the walk's
+// "if (!isReadableFile(full)) continue;" skipped it BEFORE readsAsBriefing()'s
+// D-6 catch could see it - so the run RECORDED. The contract's D-6 sentence
+// says a document the guard resolved by name and could not read is refused,
+// never skipped; the fix fails closed for the run's OWN NAME only. The
+// previous round's reversal STANDS for everything else: a directory the walk
+// cannot LIST, or any other unreadable name, must still not stop a run.
+// ===========================================================================
+
+test("F-3: a listable-but-unsearchable directory refuses a run-name document, and nothing else", () => {
+  const refused = refusedBriefing();
+  assert.ok(gateVerdict(refused).length > 0,
+    "fixture premise: the refused fixture must be genuinely refused by gateVerdict(), so a refusal below is about"
+    + " the unsearchable directory and not about a clean document");
+
+  // (a) THE FINDING. $OUT/hidden is mode 0400 (listable, not searchable) and holds
+  //     a refused briefing-<run date>.md. The listing resolves the document BY
+  //     NAME; the stat that cannot read it is what the D-6 sentence covers.
+  const hidden = makeRun("g20-f3-listable");
+  mkdirSync(join(hidden.out, "hidden"), { recursive: true });
+  writeFileSync(join(hidden.out, "hidden", "briefing-" + RUN_DATE + ".md"), refused);
+  chmodSync(join(hidden.out, "hidden"), 0o400);
+  const upd = runUpdate(hidden);
+  chmodSync(join(hidden.out, "hidden"), 0o755); // leave the scratch removable
+  assert.equal(upd.status, 2, "a document at the RUN'S OWN NAME that a listing resolved and the guard could not"
+    + " read must REFUSE, never record: measured at 7297425 this exited 0 and recorded the run. " + upd.dump);
+  assert.ok(!upd.recorded, "nothing may be written when the run's own name could not be read. " + upd.dump);
+  assert.match(upd.stderr, /cannot read the briefing/,
+    "the refusal must be the D-6 read refusal, with a diagnostic naming the path. stderr: "
+    + JSON.stringify(upd.stderr.slice(0, 300)));
+
+  // (b) THE SCOPE. The SAME unsearchable directory holding refused documents
+  //     under OTHER names must NOT stop the run: the fix is scoped to the run's
+  //     own name, not to the directory or to readability in general.
+  const other = makeRun("g20-f3-scope");
+  mkdirSync(join(other.out, "hidden"), { recursive: true });
+  writeFileSync(join(other.out, "hidden", "notes.md"), refused);
+  writeFileSync(join(other.out, "hidden", "briefing-2026-10-05.md"), refused);
+  chmodSync(join(other.out, "hidden"), 0o400);
+  const updOther = runUpdate(other);
+  chmodSync(join(other.out, "hidden"), 0o755);
+  assert.equal(updOther.status, 0, "only the RUN'S OWN NAME fails closed: an unreadable region that holds no"
+    + " document of that name must still record, or a healthy run is refused for a directory outside it. "
+    + updOther.dump);
+  assert.ok(updOther.recorded, "the run must write the state. " + updOther.dump);
+
+  // (c) THE CONTROL that makes (a) about readability rather than about the
+  //     directory existing: the same layout with a 0755 directory is refused by
+  //     the DOCUMENT (the gate verdict), not by the read.
+  const readable = makeRun("g20-f3-readable");
+  mkdirSync(join(readable.out, "hidden"), { recursive: true });
+  writeFileSync(join(readable.out, "hidden", "briefing-" + RUN_DATE + ".md"), refused);
+  const ctrl = runUpdate(readable);
+  assert.equal(ctrl.status, 2, "control: the same layout with a READABLE directory must still refuse, by the"
+    + " document the gates refuse. " + ctrl.dump);
+  assert.match(ctrl.stderr, /does not match the output contract/,
+    "control: the readable case is refused on the DOCUMENT, which is what makes case (a) about the read. stderr: "
+    + JSON.stringify(ctrl.stderr.slice(0, 200)));
+
+  // (d) THE REVERSAL, still standing: a directory the walk cannot LIST at all
+  //     (mode 000) does not stop a run, even when it holds a refused document
+  //     under the run's own name.
+  const blind = makeRun("g20-f3-unlistable");
+  mkdirSync(join(blind.out, "hidden"), { recursive: true });
+  writeFileSync(join(blind.out, "hidden", "briefing-" + RUN_DATE + ".md"), refused);
+  chmodSync(join(blind.out, "hidden"), 0o000);
+  const updBlind = runUpdate(blind);
+  chmodSync(join(blind.out, "hidden"), 0o755);
+  assert.equal(updBlind.status, 0, "the previous round's reversal STANDS: a directory the walk cannot list is not"
+    + " ruled on and does not by itself stop the run. " + updBlind.dump);
+  assert.ok(updBlind.recorded, "the run must write the state. " + updBlind.dump);
 });

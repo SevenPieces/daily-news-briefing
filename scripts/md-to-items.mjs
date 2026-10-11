@@ -86,6 +86,37 @@ function parseStory(line) {
   return { title, outlet, primaryUrl: primary.url, flags };
 }
 
+/**
+ * F-1 (audit of every write site): a caller-supplied --out destination that is
+ * NOT a regular file once a symbolic link is followed must never be written.
+ *
+ * The mirror of the R3 read guard above: the read half is already guarded for
+ * every input, and this is the write half for the one destination this tool
+ * owns. It runs BEFORE the removal below, so a caller-supplied pipe is refused
+ * rather than silently replaced by a regular file. The test is statSync(), which
+ * FOLLOWS a symbolic link, so a link to a regular file is still a regular file
+ * here and still works exactly as before, and a link to a FIFO is refused
+ * exactly like the FIFO itself. A destination that does not exist yet keeps the
+ * ordinary create route, and its failure keeps its existing message and exit
+ * code below.
+ */
+function requireWritableOut(path) {
+  let st;
+  try {
+    st = statSync(path);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return; // No such file (yet): the create route, unchanged.
+    process.stderr.write('md-to-items: cannot write ' + path + ': it cannot be resolved to a file ('
+      + String((err && err.message) || err) + ')\n');
+    process.exit(2);
+  }
+  if (!st.isFile()) {
+    process.stderr.write('md-to-items: cannot write ' + path + ': it is not a regular file once a symbolic link '
+      + 'is followed (a pipe, socket or directory would block or misreport the write); refusing to write it.\n');
+    process.exit(2);
+  }
+}
+
 function main() {
   const mdPath = process.argv[2];
   if (!mdPath || mdPath.startsWith('--')) {
@@ -124,6 +155,17 @@ function main() {
     process.stderr.write('md-to-items: cannot read ' + mdPath + ': ' + String((err && err.message) || err) + '\n');
     process.exit(2);
   }
+
+  // F-1 (audit of every write site): the file-type test comes FIRST, ahead of
+  // the removal below, because that removal is what a non-regular destination
+  // would otherwise be replaced by a regular file THROUGH. writeFileSync()
+  // opens with O_WRONLY|O_CREAT|O_TRUNC, and open() on a FIFO BLOCKS until a
+  // reader appears - for ever, with no output at all - which is the failure N4
+  // closed on the read side. This tool is immune to the HANG, because it unlinks
+  // --out before it writes; but a caller's pipe was still destroyed rather than
+  // refused (measured: exit 0, the pipe gone, a regular index in its place), so
+  // the rule is applied where the damage starts.
+  requireWritableOut(outPath);
 
   // The index is derived fresh from this run's Markdown, so any previous run's
   // file goes before parsing: a failure below must leave nothing for update to

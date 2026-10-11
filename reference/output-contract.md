@@ -567,7 +567,13 @@ the contract refuses. A subdirectory of a run's own directory is the one that
 **is** walked, at any depth, because that is where the run may have moved its own
 document - whether it is named directly or reached through a link that stays
 inside the run's own directories; a link that leaves them is walked only through
-the F11-3 arm above, by name. A briefing
+the F11-3 arm above, by name. That by-name probe is not bounded by the
+containment rule: it follows a **directory link**, so a document named for the
+run's own date is read when it is reached through one. The bound that makes this
+arm safe is the NAME, not the path - it reads exactly one fixed name, this run's
+own date, and never a delivered briefing dated earlier - so it can only ever
+rule on the document this run itself would have written, and a refused one stops
+the record and the artifact, loudly, instead of recording the run. A briefing
 the guard cannot find at all is not this guard's business: a missing input is
 `md-to-items.mjs`'s refusal, and a run whose directories carry no
 briefing-shaped document at all - none under the run's own name, no undated

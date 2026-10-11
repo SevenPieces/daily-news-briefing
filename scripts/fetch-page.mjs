@@ -924,6 +924,48 @@ async function fetchOne(url, rounds, ms, wantText) {
   return { url, ok: false, status: lastStatus, attempts, via: lastVia, error: 'exhausted ' + attempts + ' attempt(s) [' + shown + ']' };
 }
 
+/**
+ * F-1: a caller-supplied --out destination that is NOT a regular file once a
+ * symbolic link is followed must never be written.
+ *
+ * writeFileSync() opens the path with O_WRONLY|O_CREAT|O_TRUNC, and open() on a
+ * FIFO BLOCKS until a reader appears - for ever, for a leftover pipe at a
+ * documented --out path. Measured before this fix: `--out FIFO` exited 124
+ * under an external timeout with ZERO stderr, while the same invocation with a
+ * regular --out exited 0 and wrote its payload. SKILL.md's Step 3 names --out
+ * on this reader, so the documented route never returned and printed nothing -
+ * the same availability class as N4, which closed the READ side. A socket
+ * blocks in open() the same way, and a directory makes the write fail with a
+ * message that does not say why. The existing try/catch below cannot help: the
+ * catch only runs once open() RETURNS, and on a pipe it never does.
+ *
+ * The test is statSync(), which FOLLOWS a symbolic link, so a link to a regular
+ * file is still a regular file here and still works exactly as before, and a
+ * link to a FIFO is refused exactly like the FIFO itself.
+ *
+ * A destination that does not exist yet is left alone: that is the ordinary
+ * "create the target" route, and its failure - ENOENT for a missing parent
+ * directory, say - keeps its existing message and exit 2 below. Only the
+ * not-a-regular-file case changes - it exits 2 with a one-line diagnostic
+ * naming the path and why, instead of blocking for ever.
+ */
+function requireWritableOut(path) {
+  let st;
+  try {
+    st = statSync(path);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return; // No such file (yet): the create route, unchanged.
+    process.stderr.write('fetch-page: cannot write ' + path + ': it cannot be resolved to a file ('
+      + String((err && err.message) || err) + '); refusing to write it.\n');
+    process.exit(2);
+  }
+  if (!st.isFile()) {
+    process.stderr.write('fetch-page: cannot write ' + path + ': it is not a regular file once a symbolic link '
+      + 'is followed (a pipe, socket or directory would block or misreport the write); refusing to write it.\n');
+    process.exit(2);
+  }
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const results = [];
@@ -941,6 +983,9 @@ async function main() {
     // catch below used to report it as 1, the same code as "a URL failed".
     if (opts.out) {
       try {
+        // F-1: the file-type test comes first, so a FIFO at --out is refused
+        // with a diagnostic instead of blocking open() for ever with no output.
+        requireWritableOut(opts.out);
         writeFileSync(opts.out, text + '\n', { mode: 0o600 });
       } catch (err) {
         process.stderr.write('fetch-page: cannot write ' + opts.out + ': ' + String((err && err.message) || err) + '\n');

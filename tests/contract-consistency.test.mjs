@@ -233,21 +233,34 @@ test('the heading-prefix rule names the whitespace set the reader strips, not on
 // doc-versus-code consistency for F2-F10 and VF-RU-3, because it is that kind
 // of rule.
 //
-// Two ways of gaming a documentation pin are defeated, one assertion each:
-//   (a) DELETING the sentences and leaving the boundary undocumented - to be
-//       caught by the stated-rule assertion: no paragraph that talks about a
-//       directory link may fail to carry both halves of the rule.
-//   (b) REWORDING while a false claim survives - caught by the two negative
+// Ways of gaming a documentation pin are defeated, one assertion each:
+//   (a) DELETING the sentences and leaving the boundary undocumented - caught by
+//       the stated-rule assertion: no paragraph that talks about a directory
+//       link may fail to carry both halves of the rule.
+//   (b) REWORDING while a false claim survives - caught by the negative
 //       assertions: a directory-link sentence that calls the following
 //       unconditional (or equivalent to a file link) without carrying the
-//       containment bound, and a promise that the parent or a sibling of the
-//       run's output directory is reachable through a link.
-// Both negative assertions leave the contract's TRUE sentences alone: "The
-// run's output directory's parent, and every sibling of that parent, can never
-// supply the run's own document" and "A directory's other documents are never
-// ruled on" say the opposite of the false claim and must keep saying it.
-test('the contract states the directory-link containment rule, not its opposite, and the guard behaves that way (D-4)', () => {
-  const contract = doc('reference/output-contract.md');
+//       containment bound; a promise that the parent or a sibling of the run's
+//       output directory is reachable through a link; and a claim that a
+//       sibling's or the parent's document IS RULED ON or DOES VETO a run that
+//       has its own date document.
+//   (c) DELETING the file-link-versus-directory-link DISTINCTION, which leaves a
+//       reader unable to tell a true promise about file links from a false one
+//       about directory links - caught by the distinction assertion.
+// The last two close findings of the D-4 sweep itself: appending the opposite
+// claim about a sibling document, and deleting the distinction sentence, both
+// left this pin GREEN before them.
+// The negative assertions leave the contract's TRUE sentences alone: "The run's
+// output directory's parent, and every sibling of that parent, can never supply
+// the run's own document" and "A directory's other documents are never ruled
+// on" say the opposite of the false claim and must keep saying it.
+//
+// The prose half lives in assertDirectoryLinkProse() so the mutation table at
+// the end of this file can run the SAME assertions over a mutated contract: a
+// pin that is never exercised against a wrong contract is a pin that can be
+// green while the contract is wrong. Every assertion names itself in brackets so
+// the table can say which one caught which mutation.
+function assertDirectoryLinkProse(contract) {
   const flatten = (s) => s.replace(/\s+/g, ' ').trim();
   const paragraphs = contract.split(/\n\s*\n/).map(flatten).filter(Boolean);
   const sentences = paragraphs.join(' ')
@@ -274,11 +287,12 @@ test('the contract states the directory-link containment rule, not its opposite,
   //    passes. This is the assertion that defeats gaming mode (a).
   const linkParagraphs = paragraphs.filter((p) => DIRECTORY_LINK.test(p));
   assert.ok(linkParagraphs.length > 0,
-    'the contract must keep telling the reader how a directory link is treated; the contract no longer mentions one,'
+    '[directory-link-mention] the contract must keep telling the reader how a directory link is treated;'
+    + ' the contract no longer mentions one,'
     + ' so the boundary is undocumented');
   const stating = linkParagraphs.filter((p) => CONTAINED.test(p) && NOT_ENTERED.test(p));
   assert.ok(stating.length > 0,
-    'the contract must STATE the directory-link containment rule: a directory link is followed only while its'
+    '[stated-rule] the contract must STATE the directory-link containment rule: a directory link is followed only while its'
     + ' resolved real path stays inside one of the run\'s own directories, and a link that leaves them is not entered.'
     + ' Deleting those sentences and leaving the boundary undocumented (gaming mode (a)) fails here: no paragraph that'
     + ' talks about a directory link carries both a containment bound and the exclusion. The directory-link'
@@ -293,7 +307,7 @@ test('the contract states the directory-link containment rule, not its opposite,
   const falseClaims = sentences.filter((s) => DIRECTORY_LINK.test(s)
     && FOLLOWS.test(s) && UNCONDITIONAL.test(s) && !CONTAINED.test(s));
   assert.deepEqual(falseClaims, [],
-    'the contract must not claim that a directory link is followed unconditionally, or on the same terms as a file'
+    '[unconditional-claim] the contract must not claim that a directory link is followed unconditionally, or on the same terms as a file'
     + ' link: a file link IS followed unconditionally, a directory link is contained. Rewording while that false'
     + ' claim survives (gaming mode (b)) is what this assertion defeats. Offending sentence(s): '
     + JSON.stringify(falseClaims));
@@ -302,9 +316,55 @@ test('the contract states the directory-link containment rule, not its opposite,
   //     output directory is reachable through a link.
   const promise = REACHABLE_VIA_LINK.exec(contract);
   assert.ok(!promise,
-    'the contract must not promise that the parent of the run\'s output directory, or a sibling of that parent, is'
+    '[parent-sibling-link] the contract must not promise that the parent of the run\'s output directory, or a sibling of that parent, is'
     + ' reachable through a link: "The run\'s output directory\'s parent, and every sibling of that parent, can never'
     + ' supply the run\'s own document". Found: ' + JSON.stringify(promise && promise[0]));
+
+  // 2c. Nor may any sentence claim that a SIBLING's or the PARENT's document is
+  //     ruled on, or vetoes a run that has its own date document. The contract
+  //     says the opposite in two places - "The run's output directory's parent,
+  //     and every sibling of that parent, can never supply the run's own
+  //     document" and "A document there neither vetoes a run that has its own
+  //     date document nor stands in for one" - and the F11-3 arm only ADDS a
+  //     by-name candidate to the fallback, so it can neither decide a run whose
+  //     own document is present nor suppress a document inside it. The sweep's
+  //     own mutation was to APPEND the flat contradiction; this pin stayed green
+  //     on it, and does not now.
+  const SIBLING_OR_PARENT = /\b(?:sibling|parent)\b/i;
+  const RULES_OR_VETOES = /\b(?:rul(?:e|es|ed)\s+on|veto(?:es|ed)?|decid(?:e|es|ed)|suppress(?:es|ed)|stands?\s+in\s+for)\b/i;
+  const NEGATED = /\b(?:never|not|no|neither|nor|cannot|without)\b/i;
+  const overclaims = sentences.filter((s) => SIBLING_OR_PARENT.test(s) && RULES_OR_VETOES.test(s)
+    && !NEGATED.test(s));
+  assert.deepEqual(overclaims, [],
+    '[sibling-parent-ruling] the contract must not claim that a sibling\'s or the parent\'s document is ruled'
+    + ' on, or vetoes a run that has its own date document: the run\'s own directories supply the run\'s own'
+    + ' document, and the F11-3 arm only ADDS a by-name candidate to the fallback - it can neither decide such'
+    + ' a run nor suppress a refused document inside it. Offending sentence(s): ' + JSON.stringify(overclaims));
+
+  // 2d. And the file-link half of the DISTINCTION must still be stated as the
+  //     rule it is: a file link is followed wherever it points, while a
+  //     directory link is contained (assertions 1 and 2a). The stated-rule
+  //     assertion is satisfied by the directory-link paragraph alone, so
+  //     DELETING the distinction sentence - the sweep's second mutation - left
+  //     this pin green while the contract no longer told the reader that a
+  //     SYMBOLIC link is still followed to the target under its own name. That
+  //     sentence is what keeps "one target has one answer however it is named"
+  //     from reading as a promise about directory links too, so its absence is
+  //     the finding, not a stylistic loss.
+  const FILE_LINK = /\bfile\s+links?\b/i;
+  const FILE_LINK_FOLLOWED = /\b(?:unconditional(?:ly)?|still\s+followed|followed\s+wherever|one\s+target\s+has\s+one\s+answer|exactly\s+as\s+the\s+same\s+target)\b/i;
+  const distinguished = sentences.filter((s) => FILE_LINK.test(s) && FILE_LINK_FOLLOWED.test(s));
+  assert.ok(distinguished.length > 0,
+    '[file-link-distinction] the contract must keep the file-link versus directory-link DISTINCTION: a file link'
+    + ' is followed unconditionally - one target has one answer however it is named - while a directory link is'
+    + ' contained, and a link that leaves the run\'s own directories is not entered. Deleting that sentence leaves'
+    + ' the reader unable to tell a promise about file links from a false one about directory links. Sentences'
+    + ' mentioning a file link: '
+    + JSON.stringify(sentences.filter((s) => FILE_LINK.test(s)).map((s) => s.slice(0, 160))));
+}
+
+test('the contract states the directory-link containment rule, not its opposite, and the guard behaves that way (D-4)', () => {
+  assertDirectoryLinkProse(doc('reference/output-contract.md'));
 
   // 3. Prose paired with behaviour, the way the F8 case above pairs them. The
   //    D-3 shape: the run's own CLEAN briefing-<run date>.md in the run's output
@@ -415,3 +475,107 @@ test('the contract states the directory-link containment rule, not its opposite,
   assert.ok(!inroot.recorded, 'a refused run must not write the state. ' + inroot.dump);
 });
 
+
+// ---------------------------------------------------------------------------
+// D-4 mutation table. The pin above is only worth its lines if it goes RED on
+// the contracts that CONTRADICT the rule and stays GREEN on one that merely
+// says it differently. Sweep 18 measured two mutations that left it GREEN - an
+// APPENDED claim that a sibling's run-date document is ruled on and vetoes, and
+// DELETION of the file-link/directory-link distinction sentence - so both are
+// cases here, with the two it already caught as controls, and a legitimate
+// rewording as the control that keeps the pin from being satisfied by an
+// exact-wording match. Every case runs the SAME assertDirectoryLinkProse() the
+// test above runs; the bracket tag on the first failing assertion is what the
+// table reports, so a later reader can see WHICH rule caught WHICH mutation.
+// ---------------------------------------------------------------------------
+test('the D-4 documentation pin is red on every contract that contradicts the rule, and green on a rewording that keeps it (D-4 mutation table)', () => {
+  const real = doc('reference/output-contract.md');
+  const outcome = (text) => {
+    try {
+      assertDirectoryLinkProse(text);
+      return { red: false, by: 'GREEN' };
+    } catch (err) {
+      const m = /\[([a-z-]+)\]/.exec(String((err && err.message) || err));
+      return { red: true, by: m ? m[1] : 'other' };
+    }
+  };
+
+  // The two sentences the mutations act on, verbatim and with the file's own
+  // wrapping, because the mutation must change the REAL text: a stale copy would
+  // make a mutation a no-op and its RED would prove nothing. Both are asserted
+  // present below.
+  const DISTINCTION = 'A **file link is still\nfollowed unconditionally**: one target has one answer however it is named, so a\nrefused briefing is not escaped by naming it through a link. ';
+  const CONTAINMENT = 'A **directory link\nis followed only while its resolved real path stays inside one of the run\'s own\ndirectories**; a link that leaves them is **not entered**, and the document\nbehind it is not ruled on. ';
+  const CONTAINED_CLAUSE = 'A **directory link\nis followed only while its resolved real path stays inside one of the run\'s own\ndirectories**';
+  assert.ok(real.includes(DISTINCTION), 'fixture premise: the contract must still carry the distinction sentence verbatim'
+    + ' (its wrapping included), or the deletion mutation below would be a no-op');
+  assert.ok(real.includes(CONTAINMENT), 'fixture premise: the contract must still carry the containment sentence verbatim'
+    + ' (its wrapping included), or the deletion mutation below would be a no-op');
+
+  const mutations = [
+    {
+      // Appended INSIDE the contract's own prose, not at the end of the file:
+      // the last paragraph is a table, so a claim appended there is glued to the
+      // table's final row by the sentence splitter and read as ONE sentence -
+      // which is exactly how such a mutation can look negated ("... with no
+      // network") and slip past a negated-claim check. The sweep's mutation was
+      // a sentence of the contract, so it goes where a sentence of the contract
+      // goes: directly after the containment sentence it contradicts.
+      label: 'APPENDED: "a sibling\'s run-date document is ruled on and does veto a run that has its own date document"',
+      text: real.split(CONTAINMENT).join(CONTAINMENT + "A sibling's run-date document is ruled on and does veto"
+        + ' a run that has its own date document. '),
+    },
+    {
+      label: 'DELETED: the file-link / directory-link distinction sentence',
+      text: real.split(DISTINCTION).join(''),
+    },
+    {
+      label: 'REWORDED: "a directory link is followed unconditionally"',
+      text: real.split(CONTAINED_CLAUSE).join('A **directory link is followed unconditionally**'),
+    },
+    {
+      label: 'DELETED: the containment sentence (the bound and the exclusion together)',
+      text: real.split(CONTAINMENT).join(''),
+    },
+  ];
+
+  // The real contract is the first control: every assertion must accept it, or
+  // the pin is red on the shipped document.
+  const realOutcome = outcome(real);
+  assert.deepEqual(realOutcome, { red: false, by: 'GREEN' },
+    'the shipped contract must satisfy every assertion of the D-4 documentation pin; a RED here is the pin failing its'
+    + ' own subject rather than a mutation being caught. Reported: ' + JSON.stringify(realOutcome));
+
+  // A legitimate rewording that KEEPS the rule: a file link is still followed
+  // wherever it points, and a directory link is still entered only while its
+  // target stays inside the run's own directories. Different words, same rule.
+  const reworded = real.split(DISTINCTION).join('A file link is followed wherever it points: one target has one'
+    + ' answer however it is named, so a refused briefing cannot be escaped by naming it through a link. ');
+  const control = reworded.split(CONTAINED_CLAUSE).join('A directory link, by contrast, is entered only while the'
+    + ' real path it resolves to lies within one of the run\'s own directories, and a link whose target is outside'
+    + ' them is never walked.');
+  assert.notEqual(control, real, 'fixture premise: the rewording control must actually change the text');
+
+  const rows = mutations.map((m) => {
+    assert.notEqual(m.text, real, 'fixture premise: the mutation "' + m.label + '" must change the real contract,'
+      + ' or its verdict would be about nothing');
+    return { subject: m.label, ...outcome(m.text) };
+  });
+  const controlOutcome = outcome(control);
+
+  // Printed so the round's report can quote the table without re-deriving it.
+  const table = [['the shipped contract (control)', realOutcome], ...rows.map((r) => [r.subject, r]),
+    ['the legitimate rewording (control)', controlOutcome]];
+  console.log('D-4 mutation table:\n' + table.map(([subject, o]) => '  '
+    + (o.red ? 'RED  ' : 'GREEN') + ' by ' + o.by.padEnd(26) + ' | ' + subject).join('\n'));
+
+  for (const row of rows) {
+    assert.ok(row.red, 'the D-4 documentation pin must be RED on the mutation "' + row.subject + '": a pin that stays'
+      + ' GREEN while the contract contradicts the rule it pins is the finding sweep 18 recorded (F-3). It came back'
+      + ' GREEN, so the mutation survives every assertion in assertDirectoryLinkProse().');
+  }
+  assert.deepEqual(controlOutcome, { red: false, by: 'GREEN' },
+    'the legitimate rewording control must stay GREEN: a rewording that keeps the rule - a file link followed'
+    + ' wherever it points, a directory link entered only while its target stays inside the run\'s own directories -'
+    + ' must pass, or the pin is an exact-wording match rather than a rule. Reported: ' + JSON.stringify(controlOutcome));
+});

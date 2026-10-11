@@ -353,8 +353,25 @@ function briefingsAt(dir, runDate, deliveredDate, options = {}) {
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return [];
+  } catch (err) {
+    // D-6's DIRECTORY half (the residual sweep 18 left open). A chmod-000
+    // directory inside the run's own directories cannot be listed, so the guard
+    // cannot see the documents it holds - and skipping it let a REFUSED briefing
+    // sit behind an unreadable subdirectory while the run was RECORDED (the same
+    // fail-OPEN the unreadable FILE case opened before D-6, one level up). The
+    // guard cannot tell whether such a directory holds the run's own refused
+    // document, so it must RULE on it rather than pass it: refuse, with a
+    // diagnostic naming the path, symmetrically with the unreadable-file arm in
+    // readsAsBriefing(). ENOENT still returns nothing: a directory that vanished
+    // between the type test and the listing - or an own directory that was never
+    // created - is not a document this walk found, and a missing path is
+    // md-to-items' refusal to report, not this guard's.
+    if (err && err.code === 'ENOENT') return [];
+    process.stderr.write('update-state: cannot read the directory ' + dir + ': '
+      + String((err && err.message) || err) + '. A directory inside the run\'s own directories that cannot be '
+      + 'listed may hold the run\'s own refused briefing, and the guard cannot tell whether it does, so nothing '
+      + 'was written.\n');
+    process.exit(2);
   }
   const maxDepth = options.maxDepth === undefined ? 0 : options.maxDepth;
   const dateFloor = options.dateFloor === undefined ? null : options.dateFloor;
@@ -787,6 +804,38 @@ function requireRegularFile(path, what) {
   }
 }
 
+/**
+ * F-1 (audit of every write site): the WRITE mirror of requireRegularFile. A
+ * caller-supplied destination that is not a regular file once a symbolic link
+ * is followed must never be written: open() on a FIFO blocks until a reader
+ * appears - for ever, for a leftover pipe at a documented contract name - and a
+ * socket blocks the same way, while a directory misreports the failure. The
+ * test is statSync(), which FOLLOWS a symbolic link, so a link to a regular
+ * file is still a regular file here and still works exactly as before.
+ *
+ * A MISSING path is left alone on purpose, exactly as requireRegularFile leaves
+ * it: that is the ordinary "create the target" route and writeFileSync owns its
+ * outcome. Only a path that exists as something other than a file - or that
+ * cannot be resolved to one - is refused, with exit 2 and a diagnostic naming
+ * it.
+ */
+function requireWritableFile(path, what) {
+  let st;
+  try {
+    st = statSync(path);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return; // No such file (yet): the create route, unchanged.
+    process.stderr.write('update-state: cannot write ' + path + ' as ' + what + ': it cannot be resolved to a file ('
+      + String((err && err.message) || err) + '); refusing to write it, nothing was written.\n');
+    process.exit(2);
+  }
+  if (!st.isFile()) {
+    process.stderr.write('update-state: ' + path + ' is not a regular file, so it cannot be written as ' + what
+      + ' (a pipe, socket or directory would block or misreport the write); refusing to write it, nothing was written.\n');
+    process.exit(2);
+  }
+}
+
 function readState(path) {
   // R3: the state file is a caller-supplied path and is read with readFileSync.
   requireRegularFile(path, 'the state file');
@@ -819,6 +868,19 @@ function writeStateAtomic(path, data) {
   // beside the state forever, and this pass is already serialised against a
   // concurrent writer by the read-modify-write check.
   const tmp = path + '.tmp';
+  // F-1 (audit of every write site): the file-type test comes first on EVERY
+  // path this write reaches - the destination and its temp. writeFileSync()
+  // opens with O_WRONLY|O_CREAT|O_TRUNC, and open() on a FIFO BLOCKS until a
+  // reader appears; the try/catch below only runs once open() RETURNS, so a
+  // leftover pipe at either name wedged the command for ever with no output at
+  // all (the same availability class as the R3 read guard above, on the write
+  // side). requireRegularFile is the read half and is deliberately NOT reused
+  // here: it returns on ANY stat error because the read owns that case, while a
+  // write must refuse a path it cannot resolve to a file. A path that does not
+  // exist yet keeps the ordinary create route, and its failure keeps the
+  // existing message and exit code at the call site.
+  requireWritableFile(path, 'the state file');
+  requireWritableFile(tmp, 'the state temp file');
   try {
     // The state is local state, not a deliverable: explicit 0600 rather than the
     // process umask, which made it group-writable under a 0002 umask.

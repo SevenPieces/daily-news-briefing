@@ -516,6 +516,33 @@ const js = [
   '})();',
 ].join('\n');
 
+/**
+ * F-1 (audit of every write site): a caller-supplied output destination that is
+ * NOT a regular file once a symbolic link is followed must never be written.
+ * The mirror of the R3 read guard above, for the deliverable this tool writes.
+ * A destination that does not exist yet keeps the ordinary create route, and a
+ * path that cannot be resolved for any other reason is refused rather than
+ * reaching open(). The diagnostic keeps the "cannot write" wording this tool
+ * already uses, so an unreadable or unwritable --out is still one shape to a
+ * caller.
+ */
+function requireWritableOut(path) {
+  let st;
+  try {
+    st = statSync(path);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return; // No such file (yet): the create route, unchanged.
+    process.stderr.write('render-html: cannot write ' + path + ': it cannot be resolved to a file ('
+      + String((err && err.message) || err) + ')\n');
+    process.exit(2);
+  }
+  if (!st.isFile()) {
+    process.stderr.write('render-html: cannot write ' + path + ': it is not a regular file once a symbolic link '
+      + 'is followed (a pipe, socket or directory would block or misreport the write); refusing to write it.\n');
+    process.exit(2);
+  }
+}
+
 const doc = '<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<title>' + esc(title) + '</title>\n<style>\n' + css + '\n</style>\n</head>\n<body id="top">\n<header class="top"><div class="wrap"><h1>' + esc(title) + '</h1><p class="meta">' + esc(meta) + '</p><div class="controls"><input id="q" type="search" placeholder="Search / 搜索"><label class="tog"><input type="checkbox" id="collapse"> collapse all / 折叠全部</label></div><nav class="topics">' + topicsHtml + '</nav></div></header>\n\n<main>\n' + body + '\n</main>\n<script>\n' + js + '\n</script>\n<a id="toTop" href="#top" aria-label="Back to top" title="Back to top / 回到顶部">&#8593;</a>\n</body>\n</html>\n';
 
 // The HTML is the deliverable, so it is explicitly world-readable rather than
@@ -530,6 +557,16 @@ try {
   // directory and renamed over the target, so an interrupted or short write can
   // never leave a truncated HTML at the delivered path.
   const tmp = outPath + '.' + process.pid + '.tmp';
+  // F-1 (audit): the file-type test comes first on BOTH paths this write touches.
+  // writeFileSync() opens with O_WRONLY|O_CREAT|O_TRUNC, and open() on a FIFO
+  // BLOCKS until a reader appears - for ever, with zero output - while a socket
+  // blocks the same way; the catch below cannot help, because it only runs once
+  // open() RETURNS. A FIFO at the DELIVERABLE path is the worse shape of the
+  // two: the rename over it would silently replace the caller's pipe with a
+  // regular file. The test is statSync(), which FOLLOWS a symbolic link, so a
+  // link to a regular file still works exactly as before.
+  requireWritableOut(outPath);
+  requireWritableOut(tmp);
   try {
     writeFileSync(tmp, doc, { mode: 0o644 });
     renameSync(tmp, outPath);

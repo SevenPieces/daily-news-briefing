@@ -98,42 +98,32 @@ the trailing run to tell a terminator from content must not turn the line into a
 paragraph the section above it absorbs.
 
 The seven section headings also appear in the order the Markdown-structure block
-fixes. A briefing whose sections are reordered - two adjacent sections swapped,
-or the whole list reversed - is refused by both gates, naming the out-of-order
-section; the rule is the aspect-order rule one level up. A section the document
-legitimately does not carry is not an order problem: the declared section
-headings, in the order they first appear, must be the contract order restricted
-to the sections the document declares.
+fixes. A briefing that carries all seven and reorders them - two adjacent
+sections swapped, or the whole list reversed - is refused by both gates, naming
+the out-of-order section; the rule is the aspect-order rule one level up. Order
+is a property of a document that declares the whole contract: a document that
+declares only part of it is refused for the sections it is missing, never for the
+order of the subset it happens to keep.
 
 Both gates hold a **briefing** to the whole contract: all seven of its sections -
 `## Top stories`, `## Market snapshot`, `## Global`, `## China`,
 `## Watchlist`, `## Coverage note` and `## Sources` - every declared aspect
-heading under each story section, and the mandatory Coverage-note heading. Each
-of the seven is required in its own right: a briefing missing any one of them is
-refused by both gates, naming the missing section. The rules are armed on the
-document's own content, never on the set of section headings it happens to keep.
-A document carries a briefing's content when it declares a section outside the
-two story sections, when one of the two story sections is absent - or when it
-carries lines a declared section does not claim. Those are lines no section
-heading claims at all (a story line, a note bullet, a Sources entry or a market
-row before any section heading - the state a deleted heading leaves behind), and
-lines whose shape belongs to a section the document does not declare: a market
-row outside `## Market snapshot` or a Sources entry outside `## Sources`, the
-two shapes the contract gives to exactly one section each and that no story
-section may hold. Claiming is read from the content, never from position, so
-pasting the market table and the Sources list under `## Global` does not make
-them claimed. The four sections no other rule requires - Top stories, Market
-snapshot, Watchlist and Sources - are required together: naming any one of them
-commits the document to all four, and so does carrying content a declared
-section does not claim - the state left behind by deleting all four heading
-LINES while every byte of their content stays, wherever it was moved to - so
-deleting any one of them, or all four, is refused and each missing section is
-named. A document that names none of the four and carries nothing unclaimed -
-only `## Global`, `## China` and possibly the Coverage note, with every line one
-of them claims - is read for the sections it declares; that is the story-half
-fragment the note and aspect rules already exempt, with or without a note.
-Deleting the Coverage-note heading, or the other structural headings, therefore
-refuses a briefing rather than shrinking it to a shorter one.
+heading under each story section, and the mandatory Coverage-note heading. A
+document that declares only part of the contract is **INVALID**: every one of the
+seven sections is required in its own right, and a document missing any one of
+them is refused by both gates, naming the missing sections.
+
+The rules are armed on the document itself, never on the content shapes it
+happens to carry. There is no "fragment" reading. A document declaring only
+`## Global`, `## China` and possibly the Coverage note is a document missing the
+other four sections, and it is refused whichever way it was produced: the four
+sections deleted outright; their heading LINES deleted with every byte of their
+content kept; or that content relocated under a mapped section, reshaped to prose
+or bullets, or moved inside a fence where no line is structure. Nothing a writer
+deletes or rewrites can switch the rule off, because a declaration is a heading a
+writer can delete and a shape is a shape a writer can rewrite. Deleting the
+Coverage-note heading, or any other structural heading, therefore refuses a
+briefing rather than shrinking it to a shorter one.
 
 ## Fenced blocks
 

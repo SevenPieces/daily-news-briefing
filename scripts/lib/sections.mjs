@@ -240,19 +240,6 @@ export function readHeading(line) {
   return marksOnly ? { level: marksOnly[1].length, text: '' } : null;
 }
 
-/**
- * The document's title/header line - a level-1 "# " heading with content - read
- * through the same BOM/indent prefix as readHeading(), or null. It is the
- * document's header rather than its body, so carriesUnclaimedContent() below
- * does not read the title as content no section claims.
- */
-function titleLine(line) {
-  const bare = contentLine(line);
-  if (bare === null) return null;
-  const m = /^#\s+(\S.*)$/.exec(bare);
-  return m ? m[1].trim() : null;
-}
-
 /** 'top' | 'global' | 'china' | 'watch' | 'market' | 'coverage' | 'sources' | null. */
 export function sectionOf(heading) {
   const text = String(heading).trim();
@@ -393,6 +380,15 @@ export function sectionOrderProblems(md) {
     if (key === null || found.includes(key)) return;   // a repeat is the duplicate rule's business
     found.push(key);
   });
+  // Option A: order is a property of a document that declares the whole
+  // contract. A document missing a section is refused for what it lacks, never
+  // for the order of the subset it happens to keep - the reading this rule
+  // already gave a briefing legitimately missing one section (2026-10-04 and
+  // 2026-10-06 carry no Watchlist). With the fragment carve-out gone there is no
+  // shape for which the two readings differ: a Global+China-only document is
+  // refused for its four missing sections whatever order the two it declares are
+  // written in (F12-V-1/D2).
+  if (!SECTION_ORDER.every((key) => found.includes(key))) return [];
   const expected = SECTION_ORDER.filter((key) => found.includes(key));
   if (found.join('\u0000') === expected.join('\u0000')) return [];
   return [{
@@ -523,119 +519,46 @@ function declaredSections(scan) {
 }
 
 /**
- * The two content shapes the contract gives a NON-story section: a Market
- * snapshot row, and a Sources-list entry ('- Label - URL'). Both are
- * unmistakable - no story line is either, and the contract gives each shape to
- * exactly one section - so a line of that shape sitting under a different
- * heading is content that heading cannot account for (F1b).
+ * Option A: every document these rules read is held to the whole contract on
+ * the document itself, so there is no arming heuristic left.
+ *
+ * The completeness rule and the mandatory-Coverage-note rule used to be armed
+ * by isBriefingDocument(), which inferred "this is a briefing" from content
+ * shapes: a declared section outside the two story sections, a missing story
+ * section, or a line no declared section claimed. Every one of those signals is
+ * something a writer chooses, and each could be arranged so that the document
+ * declared only Global, China and the note - the four other sections deleted
+ * outright, their content reshaped to prose or bullets, or moved behind a fence
+ * where every line is inert - and both gates exited 0 on a three-section
+ * artifact (SR-A1 HIGH, A2 MED). A declaration is a heading a writer can delete;
+ * a shape is a shape a writer can rewrite.
+ *
+ * A document that declares only part of the contract is therefore INVALID,
+ * whatever its content shapes are: the sections it never declares are named and
+ * it is refused, and the only document both gates accept is one that declares
+ * all seven. The one rule that still reads the declared set is the section-order
+ * rule, and it applies only when the whole set is declared (see
+ * sectionOrderProblems()).
  */
-function isMarketRow(line) {
-  return /^\s*\|.*\|\s*$/.test(line);
-}
-
-function isSourcesEntry(line) {
-  return /^-\s+\S.*\s+-\s+https?:\/\/\S+\s*$/.test(line);
-}
-
-/**
- * Whether any non-blank line of the document's BODY is content no declared
- * section accounts for: a story line, a note bullet, a Sources entry or a
- * Market snapshot row that no declared section claims. The title line and the
- * italic metadata line are the document's header, not body content, so they do
- * not count.
- *
- * This is the fingerprint a removed heading leaves behind. Deleting
- * "## Top stories" does not delete the Top stories; the bullets stay, and now
- * nothing claims them. A document whose own content is larger than the sections
- * it declares is carrying a briefing's content, whoever wrote its headings.
- *
- * "Claims" is read from the CONTENT, not from position (F1b). A line under some
- * mapped heading used to count as claimed whatever it was - so deleting the
- * four "own" heading LINES and pasting every byte of their content under
- * "## Global" (or across Global, China and the note) left a document that
- * declares three sections and carries a market table and a Sources list, and
- * the rule that requires all four stayed disarmed. A Market snapshot row under
- * another heading, or a Sources entry under another heading, is claimed by no
- * declared section: the shapes belong to those sections and to no others.
- */
-function carriesUnclaimedContent(scan) {
-  let sectionKey = null;
-  for (let i = 0; i < scan.lines.length; i++) {
-    if (scan.inert[i]) continue;
-    const line = scan.lines[i];
-    const heading = readHeading(line);
-    if (heading) {
-      if (heading.level === 2) sectionKey = sectionOf(heading.text);
-      continue;                        // a heading is not body content
-    }
-    if (!line.trim()) continue;
-    if (titleLine(line) !== null) continue;        // the document's own title line
-    if (/^_.*_$/.test(line.trim())) continue;      // the italic metadata line
-    if (sectionKey === null) return true;          // body content no section claims
-    // The section this line sits under cannot hold it: the shape belongs to
-    // Market snapshot / Sources, which this document does not declare.
-    if (sectionKey !== 'market' && isMarketRow(line)) return true;
-    if (sectionKey !== 'sources' && isSourcesEntry(line)) return true;
-  }
-  return false;
-}
-
-/**
- * Whether the document is a briefing rather than a fragment under construction.
- *
- * Armed on the document's own content, never on the set of section headings it
- * happens to declare. The declared set is a set of headings, and every heading
- * is one a writer can delete: sweep 3's route was exactly that. It deleted Top
- * stories, Market snapshot, Watchlist, the Coverage note and Sources, and the
- * document then declared Global and China and nothing else - the shape the
- * "fragment" carve-out called "not a briefing" - so the completeness rule and
- * the mandatory-note rule both switched off, on a document that still carried
- * its title, its story lines, its market rows, its Watchlist entry, its note
- * bullets and its Sources entries. Every one of those is content the sections it
- * declares do not account for, and content no declared section accounts for is a
- * briefing's content. A writer who removes the sign must remove the content,
- * which is the briefing itself.
- *
- * A shape is therefore a fragment only when every line it carries belongs to one
- * of the two story sections it declares: the story half of a draft, nothing
- * claimed by nothing. That shape is read for the sections it declares.
- */
-function isBriefingDocument(scan) {
-  const keys = declaredSections(scan);
-  // A declared section outside the two story sections - Top stories, Market
-  // snapshot, Watchlist, Coverage note, Sources - has committed to the briefing's
-  // full shape, and a single story section has the other one missing.
-  const other = [...keys].some((key) => key !== 'global' && key !== 'china');
-  const bothStorySections = keys.has('global') && keys.has('china');
-  if (other || !bothStorySections) return true;
-  // Only the two story sections are declared. If something the document carries
-  // is claimed by neither, it is a briefing, not a fragment.
-  return carriesUnclaimedContent(scan);
-}
 
 /**
  * The Coverage note's heading is mandatory in a briefing (A1). The note's fixed
  * part is a deliverable the contract requires, and no rule required the heading
  * that opened it: fencing or deleting "## Coverage note / 覆盖说明" left the
- * note's line grammar unenforced, and - before missingAspectProblems() stopped
- * keying on it - the section-completeness rule disarmed at once. Whether the
- * note is deleted, fenced, or fenced away with the end of the document, a
- * briefing that lacks it is refused here.
+ * note's line grammar unenforced. Whether the note is deleted, fenced, or fenced
+ * away with the end of the document, a document that declares the rest of the
+ * contract without it is refused here.
  *
- * The rule reaches every document that is a briefing by isBriefingDocument()'s
- * reading. It used to key on the declared section set, which is a set of
- * headings a writer can delete: sweep 3's route - delete Top stories, Market
- * snapshot, Watchlist, Sources and the Coverage note, keep Global and China -
- * left a document whose only declared sections were the two story sections, so
- * it read as a "fragment" and this rule switched off in silence on a briefing
- * that still carried its title line and its story lines.
+ * Under Option A this rule is armed on the document itself, exactly as the
+ * completeness rule is: no declared-set condition and no content shape is left
+ * to switch it off. A document that never declares the note declares only part
+ * of the contract, and is refused.
  *
  * @returns {{line: number, kind: string, text: string, section: string}[]}
  */
 export function coverageNoteHeadingProblems(md) {
   const scan = fenceScan(md);
   if (declaredSections(scan).has('coverage')) return [];
-  if (!isBriefingDocument(scan)) return [];
   return [{
     line: 0,
     kind: 'coverage-note-missing',
@@ -649,15 +572,13 @@ export function coverageNoteHeadingProblems(md) {
  * (F1b). A heading the run never wrote is named with its section, so a silent
  * omission cannot pass as a shorter briefing.
  *
- * The rule applies to every briefing the gates are asked to read. It used to
+ * The rule applies to every document the gates are asked to read. It used to
  * return early unless some non-inert line mapped to the Coverage-note section,
  * so deleting or fencing that ONE heading disarmed it completely: with "##
  * Global" also gone both gates exited 0 on a section-less briefing, and with
- * Global intact the mandatory note left the document in silence (A1). The rule
- * was armed by a line no rule required; it is now armed by isBriefingDocument() -
- * the document's own content, never the set of headings it happens to keep - and
- * the note's heading is required in its own right (coverageNoteHeadingProblems),
- * so completeness no longer depends on the note.
+ * Global intact the mandatory note left the document in silence (A1). The
+ * declared-set and content-shape arming is gone (Option A), so no heading a
+ * writer removes and no content shape a writer rewrites can disarm it.
  *
  * A section that never appears at all is named once as a missing section rather
  * than as fourteen separate missing headings.
@@ -666,12 +587,6 @@ export function coverageNoteHeadingProblems(md) {
  */
 export function missingAspectProblems(md) {
   const scan = fenceScan(md);
-  // A story-half fragment whose every line belongs to Global or China is read for
-  // the sections it declares; a briefing - armed by the content those sections do
-  // not account for, or by a declared section outside them - is held to all of
-  // them. The boundary is never a heading: keying on the Coverage-note heading
-  // was A1, and keying on the declared section set was the sweep-3 route.
-  if (!isBriefingDocument(scan)) return [];
   const seen = { global: [], china: [] };
   const opened = { global: false, china: false };
   let sectionKey = null;
@@ -720,35 +635,25 @@ export function missingAspectProblems(md) {
  * deleted Market snapshot or Sources list reads as a shorter briefing rather
  * than as the missing section it is.
  *
- * Armed by isBriefingDocument() AND by a declared section outside the story half
- * and the note, or by content no section claims: naming any ONE of the four is
- * the commitment, and so is carrying content the document's own headings do not
- * account for - the state left behind by deleting all four heading LINES while
- * every byte of their content stays. Both arming routes are required together:
- * the declared-headings route alone was the route, and deleting exactly those
- * four lines disarmed this rule while carriesUnclaimedContent() was true and
- * read by nothing here, so both gates accepted 0/0 on a document that still
- * carried its Top stories, market rows, Watchlist entry and Sources list, the
- * renderer published three sections, and the index lost the stories. isBriefingDocument()
- * alone is not enough, because a document that declares only Global, China and a
- * Coverage note is also the shape a story-half fragment under test has
- * (tests/check-provenance.test.mjs builds exactly it to test the marker rules),
- * and holding that shape to all four would refuse documents no rule ever called
- * a briefing. The section is named once, by its contract label, whichever half a
+ * Under Option A the four are required unconditionally, on the document itself:
+ * a document that declares only part of the contract is INVALID, so there is no
+ * declared-heading commitment and no content shape left to arm the rule with.
+ * The old arming was exactly the hole (SR-A1 HIGH, A2 MED): naming one of the
+ * four, or carrying a market row or a Sources entry the declared sections did
+ * not claim, was needed before the rule looked - so deleting the four heading
+ * LINES and then deleting, reshaping or fencing their content left a document
+ * that declares three sections, carries a briefing's whole content, and passed
+ * both gates 0/0. Every one of those routes now names the same four missing
+ * sections, and a section is named once, by its contract label, whichever half a
  * writer writes.
  *
  * @returns {{line: number, kind: string, text: string, section: string}[]}
  */
 export function missingSectionProblems(md) {
   const scan = fenceScan(md);
-  if (!isBriefingDocument(scan)) return [];
   const keys = declaredSections(scan);
   const own = [['top', 'Top stories / 今日要闻'], ['market', 'Market snapshot / 市场快照'],
     ['watch', 'Watchlist / 持续关注'], ['sources', 'Sources / 来源']];
-  // The arming rule the doc comment above states: one declared section from
-  // this list commits the document to all four - and so does content no section
-  // heading claims, which is what deleting all four heading LINES leaves behind.
-  if (!own.some(([key]) => keys.has(key)) && !carriesUnclaimedContent(scan)) return [];
   const problems = [];
   for (const [key, label] of own) {
     if (!keys.has(key)) problems.push({ line: 0, kind: 'missing-section', text: label, section: label });

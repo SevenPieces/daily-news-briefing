@@ -3450,11 +3450,14 @@ test('D3 control: a section whose body is emptied but whose heading is kept is s
 // the parent revision gave them, and the stray line is silently absorbed into
 // the previous section. Fail closed again.
 //
-// D12-V-2 [LOW] pin. A clean Global+China+Coverage-note fragment carrying one
-// unclaimed line is refused 2/2 where the parent accepted it; that matches the
-// contract's "carries nothing unclaimed" wording and is intended, so it is
-// pinned here rather than left to drift, together with the clean-fragment
-// control that keeps the fix from over-refusing the story half.
+// D12-V-2 [LOW] pin, reshaped for Option A. The pin used to be that a clean
+// Global+China+Coverage-note "fragment" stayed accepted 0/0 while the same
+// document plus one unclaimed line was refused 2/2. Option A removes the
+// fragment carve-out - a document that declares only part of the contract is
+// INVALID - so the clean shape is now refused too, for the four missing
+// sections, and the pin records that instead. The Option A acceptance tests at
+// the end of this file carry the same property with the note present and
+// absent and for the whole-document routes.
 //
 // Every test below FAILS at 7663710 for the reason its name gives, except the
 // tests named "control" or "pin", which pass at 7663710 and exist so the fix
@@ -3905,30 +3908,349 @@ function f12Fragment(extra) {
   return md;
 }
 
-test('F12 D12-V-2 pin: the clean Global+China+note fragment stays accepted, and the same fragment with one unclaimed line stays refused', (t) => {
+test('F12 D12-V-2 pin (Option A): a Global+China+note document is refused for the four missing sections, with or without an unclaimed line', (t) => {
+  // OPTION A: a document that declares only part of the contract is INVALID, so
+  // the "fragment" carve-out this pin used to lean on is gone. The clean shape
+  // - title, ## Global, ## China, ## Coverage note, every line one of them
+  // claims - is now a briefing missing four sections and is refused. The
+  // pre-Option-A pin was the inverse (clean accepted 0/0, only the UNCLAIMED
+  // variant refused 2/2 naming all four).
   const clean = f12Fragment(null);
   assert.deepEqual(f12Split(clean).blocks.map((b) => b.heading), [RC.global, RC.china, RC.note],
-    'the fragment must declare only Global, China and the Coverage note');
+    'the fixture must declare only Global, China and the Coverage note');
   const c = f12Gates(t, clean, 'f12-fragment-clean.md');
   const cleanDump = f12Exits(c.g) + '\n  refusals: ' + c.both;
-  assert.equal(c.g.provenance.status, 0, 'a fragment every one of whose lines a declared section claims'
-    + ' must stay accepted: the contract keeps the story-half carve-out, so the F1 fix must not buy its'
-    + ' property by refusing this shape; observed:\n' + cleanDump);
-  assert.equal(c.g.diversity.status, 0, 'check-diversity must keep accepting the clean fragment;'
-    + ' observed:\n' + cleanDump);
+  for (const [name, res] of [['check-provenance', c.g.provenance], ['check-diversity', c.g.diversity]]) {
+    assert.notEqual(res.status, 0, name + ' must refuse a document that declares only Global, China and the'
+      + ' Coverage note: under Option A a document that declares only part of the contract is invalid, and'
+      + ' these four sections are missing; observed:\n' + cleanDump);
+  }
+  for (const [name, , named] of F12_OWN) {
+    assert.match(c.both, named, 'the refusal must name the missing "' + name + '" section;'
+      + ' observed:\n' + cleanDump);
+  }
 
   const dirty = f12Fragment('A stray prose line no section claims.');
   assert.ok(dirty.split('\n').includes('A stray prose line no section claims.'),
-    'the fragment must carry the unclaimed line');
+    'the fixture must carry the unclaimed line');
   const d = f12Gates(t, dirty, 'f12-fragment-unclaimed.md');
   const dirtyDump = f12Exits(d.g) + '\n  refusals: ' + d.both;
   for (const [name, res] of [['check-provenance', d.g.provenance], ['check-diversity', d.g.diversity]]) {
-    assert.notEqual(res.status, 0, name + ' must KEEP refusing a fragment that carries a line no section'
-      + ' claims: D12-V-2 is intended and matches the contract\'s "carries nothing unclaimed" wording, so'
-      + ' it is pinned rather than left to drift; observed:\n' + dirtyDump);
+    assert.notEqual(res.status, 0, name + ' must refuse the same document carrying a line no section'
+      + ' claims; observed:\n' + dirtyDump);
   }
   for (const [name, , named] of F12_OWN) {
-    assert.match(d.both, named, 'the fragment refusal must name the missing "' + name + '" section;'
+    assert.match(d.both, named, 'the refusal must name the missing "' + name + '" section;'
       + ' observed:\n' + dirtyDump);
   }
 });
+
+
+// ===========================================================================
+// Option A acceptance batch ("a document that declares only part of the
+// contract is INVALID").
+//
+// SR-A1 [HIGH] and A2 [MED] close here: the completeness rule and the
+// mandatory-Coverage-note rule are armed on the DOCUMENT, and the "fragment"
+// carve-out is removed. A document whose declared sections are only Global,
+// China and possibly the Coverage note is INVALID however it was produced -
+// four sections deleted outright, four heading LINES deleted with their content
+// kept, or the content relocated under a mapped section in its own shapes, in
+// reshaped shapes, or behind a fence. Both gates must refuse it and name the
+// missing sections.
+//
+// F12-V-1/D2 [LOW]: the section-order rule's fragment problem disappears with
+// the carve-out, because there are no fragments left. A Global+China-only
+// document is refused for its missing sections, not for the order of the two it
+// declares; a full document that writes ## China before ## Global is refused
+// for the order.
+//
+// The controls below must STAY accepted: the contract-shaped fixture, the
+// delivered examples/sample-briefing.md, and every section whose body is
+// emptied while its heading is kept (the deliberately accepted quiet shape).
+//
+// Every test in this block FAILS at d1d8d20 (the fragment carve-out disarms
+// both rules, so the Global+China-only shapes exit 0/0), except the controls,
+// which pass at d1d8d20 and exist so the fix cannot buy its property by
+// over-refusing.
+// ===========================================================================
+
+/** Write a document and run both gates; never asserts (plain gate result). */
+function oaGates(t, md, name) {
+  const f = writeFixture(t, md, name);
+  const g = runGates(f.path, f.dir);
+  return { g, both: d12Both(g) };
+}
+
+/** The four section headings Option A requires and a Global+China-only document lacks. */
+const OA_REQUIRED = F12_OWN;
+
+/**
+ * A minimal VALID briefing whose declared sections are only Global, China and
+ * (optionally) the Coverage note: title, metadata, the two story sections with
+ * their inherited aspect headings and quiet markers, the note when asked for.
+ * Contract-shaped under Option A's reading: the heading LINES the document
+ * carries are a contract subset, so nothing here is a stray heading, and no
+ * line any of them claims is unclaimed.
+ */
+function oaMinimal(o = {}) {
+  const lines = [
+    '# Daily Briefing / 每日简报 - 2026-10-11',
+    '_Asia/Shanghai - generated 2026-10-11 08:30 - covering latest 24h (2026-10-10 08:00 -> 2026-10-11 08:00 Asia/Shanghai)_',
+    '',
+    RC.global,
+    '### Economy',
+    G_ECON_A,
+    '### Politics',
+    QUIET_EN,
+    '### Business',
+    QUIET_EN,
+    '### Tech',
+    QUIET_EN,
+    '### Foreign affairs',
+    QUIET_EN,
+    '### Military',
+    QUIET_EN,
+    '### Social',
+    QUIET_EN,
+    '',
+    RC.china,
+    '### 经济',
+    CH_ECON,
+    '### 时政',
+    QUIET_ZH,
+    '### 商业',
+    QUIET_ZH,
+    '### 科技',
+    QUIET_ZH,
+    '### 外交',
+    QUIET_ZH,
+    '### 军事',
+    QUIET_ZH,
+    '### 社会',
+    QUIET_ZH,
+    '',
+  ];
+  if (o.note !== false) lines.push(RC.note, noteText(7), '');
+  return lines.join('\n');
+}
+
+test('Option A: a briefing that declares only Global, China and optionally the Coverage note is refused for the missing sections', (t) => {
+  const cases = [
+    ['a full briefing with the four sections deleted whole, the Coverage note kept', oaMinimal()],
+    ['the same, with every Coverage-note line deleted too', oaMinimal({ note: false })],
+  ];
+  const observed = [];
+  for (const [label, md] of cases) {
+    const r = oaGates(t, md, 'optA-minimal.md');
+    observed.push({ label, prov: r.g.provenance.status, div: r.g.diversity.status, both: r.both });
+  }
+  const dump = observed.map((o) => o.prov + '/' + o.div + ' | ' + o.label + '\n  refusals: ' + o.both).join('\n');
+
+  for (const [i, [label]] of cases.entries()) {
+    const o = observed[i];
+    assert.notEqual(o.prov, 0, 'check-provenance must refuse "' + label + '": under Option A a document'
+      + ' that declares only part of the contract is INVALID, so a document that never declares Top'
+      + ' stories, Market snapshot, Watchlist and Sources is missing them; observed:\n' + dump);
+    assert.notEqual(o.div, 0, 'check-diversity must refuse "' + label + '" too; observed:\n' + dump);
+  }
+  for (const [name, , named] of OA_REQUIRED) {
+    assert.ok(observed.every((o) => named.test(o.both)),
+      'every refusal must name the missing "' + name + '" section - the whole property is that a writer'
+      + ' sees WHICH part of the contract is gone; observed:\n' + dump);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The sweep-8 A2 routes: the four headings deleted with their content moved
+// under a mapped section. All three constructions are one document - the
+// sections gone, only their content relocated - and all three must be refused.
+// ---------------------------------------------------------------------------
+
+/** The four "own" sections' content in the shapes the fixture writes it. */
+const OA_OWN_SHAPES = [
+  '| S&P 500 | 7670.84 | -0.167% | 2026-10-11 04:38 |',
+  '- BBC - https://www.bbc.co.uk/news/alpha',
+];
+
+/** Relocate the four "own" sections' content under ## Global, headings deleted. */
+function oaLocateUnderGlobal(md, transform = (lines) => lines) {
+  const split = f12Split(md);
+  const bodies = [];
+  for (const [, heading] of F12_OWN) {
+    const i = f12BlockAt(split, heading);
+    bodies.push(...split.blocks[i].lines.slice(1).filter((line) => line !== '' && line !== undefined));
+    split.blocks.splice(i, 1);
+  }
+  assert.equal(split.blocks.some((b) => b.heading === RC.global), true,
+    'the fixture must keep ## Global to relocate the content under');
+  for (const line of transform(bodies)) {
+    split.blocks[f12BlockAt(split, RC.global)].lines.splice(1, 0, line);
+  }
+  return f12Join(split);
+}
+
+test('Option A: a briefing whose four "own" sections are deleted and whose content is relocated under a mapped section is refused, reshaped or fenced included', (t) => {
+  const base = fixtureMd();
+  for (const shape of OA_OWN_SHAPES) {
+    assert.ok(base.includes(shape), 'the fixture must carry the four sections\' content shape: ' + shape);
+  }
+  const variants = [
+    // (a) the sweep-8 D1 route: every byte of the content kept, in its own shapes.
+    ['relocated under ## Global in the contract shapes', oaLocateUnderGlobal(base)],
+    // (b) the sweep-8 A2 route: the same content, reshaped so neither the market
+    //     row nor the Sources entry is recognised by shape.
+    ['relocated under ## Global, the market row re-emitted as a bullet and the Sources entry re-spelled',
+      oaLocateUnderGlobal(base, (lines) => lines.map((line) => {
+        if (/^\s*\|.*\|\s*$/.test(line)) return '- ' + line.trim();
+        if (/^-\s+\S.*\s+-\s+https?:\/\/\S+\s*$/.test(line)) return line.replace(/^(\s*-\s+\S.*?)\s+-\s+(https?:\/\/)/, '$1 : $2');
+        return line;
+      }))],
+    // (c) the sweep-8 route that rewrites nothing at all: the content is moved
+    //     inside a backtick fence, where every line is inert and no shape rule
+    //     and no content rule can see it.
+    ['relocated under ## Global inside a fence', oaLocateUnderGlobal(base).replace(
+      RC.global,
+      RC.global + '\n' + BACKTICK_FENCE + '\n' + OA_OWN_SHAPES.join('\n') + '\n' + BACKTICK_FENCE,
+    )],
+  ];
+
+  const observed = [];
+  for (const [label, md] of variants) {
+    const r = oaGates(t, md, 'optA-relocated.md');
+    observed.push({ label, prov: r.g.provenance.status, div: r.g.diversity.status, both: r.both });
+  }
+  const dump = observed.map((o) => o.prov + '/' + o.div + ' | ' + o.label + '\n  refusals: ' + o.both).join('\n');
+
+  for (const o of observed) {
+    assert.notEqual(o.prov, 0, 'check-provenance must refuse "' + o.label + '": the document declares only'
+      + ' Global, China and the Coverage note, so it is missing four sections, and no shape the relocated'
+      + ' content happens to have may disarm that; observed:\n' + dump);
+    assert.notEqual(o.div, 0, 'check-diversity must refuse "' + o.label + '" too; observed:\n' + dump);
+  }
+  for (const [name, , named] of OA_REQUIRED) {
+    assert.ok(observed.some((o) => named.test(o.both)),
+      'the refusal must name the missing "' + name + '" section; observed:\n' + dump);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// F12-V-1 / D2: with the carve-out gone there are no fragments, so the order
+// rule can no longer be the odd one out. A Global+China-only document is
+// refused for what it is missing, whatever order the two sections it declares
+// are in; the order rule still refuses a FULL document written China-first.
+// ---------------------------------------------------------------------------
+
+test('Option A: a Global+China-only document is refused for its missing sections whatever the order, and a full document written China-first is refused for its order', (t) => {
+  const fragment = oaMinimal({ note: false });
+  const chinaFirst = f12SwapSections(fragment, RC.global, RC.china);
+  assert.deepEqual(f12Split(fragment).blocks.map((b) => b.heading), [RC.global, RC.china],
+    'the fragment must declare Global and China only');
+  assert.deepEqual(f12Split(chinaFirst).blocks.map((b) => b.heading), [RC.china, RC.global],
+    'the reordered fragment must write China before Global with the same bytes otherwise');
+
+  const observed = [];
+  for (const [label, md] of [['canonical order', fragment], ['China first', chinaFirst]]) {
+    const r = oaGates(t, md, 'optA-order-fragment.md');
+    observed.push({ label, prov: r.g.provenance.status, div: r.g.diversity.status, both: r.both });
+  }
+  for (const [label, md] of [['a full briefing written China-first', f12SwapSections(fixtureMd(), RC.global, RC.china)]]) {
+    const r = oaGates(t, md, 'optA-order-full.md');
+    observed.push({ label, prov: r.g.provenance.status, div: r.g.diversity.status, both: r.both });
+  }
+  const dump = observed.map((o) => o.prov + '/' + o.div + ' | ' + o.label + '\n  refusals: ' + o.both).join('\n');
+
+  for (const o of observed) {
+    assert.notEqual(o.prov, 0, 'check-provenance must refuse "' + o.label + '"; observed:\n' + dump);
+    assert.notEqual(o.div, 0, 'check-diversity must refuse "' + o.label + '"; observed:\n' + dump);
+  }
+  for (const i of [0, 1]) {
+    for (const [name, , named] of OA_REQUIRED) {
+      assert.match(observed[i].both, named, 'the refusal for "' + observed[i].label + '" must name the'
+        + ' missing "' + name + '" section: with the carve-out gone this document is refused for what it'
+        + ' does not declare, never for the order of the two sections it does; observed:\n' + dump);
+    }
+    assert.doesNotMatch(observed[i].both, /out of order|not in the contract order|order problem/i,
+      'the Global+China-only document must NOT be refused for its section order (' + observed[i].label
+      + '): the brief fixes that it is refused for its missing sections regardless of order, and the'
+      + ' section-order rule must stop being the one rule that reaches a fragment; observed:\n' + dump);
+  }
+  assert.match(observed[2].both, /order/i, 'a FULL briefing written China-first must be refused for its'
+    + ' section order; observed:\n' + dump);
+  assert.match(observed[2].both, /Global|China|中国/i, 'the order refusal must name the offending section;'
+    + ' observed:\n' + dump);
+});
+
+// ---------------------------------------------------------------------------
+// Controls: the shapes that must STAY accepted. They pass at d1d8d20 and must
+// keep passing, so the fix cannot buy its property by over-refusing.
+// ---------------------------------------------------------------------------
+
+test('Option A control: the contract-shaped fixture and the delivered example are still accepted', (t) => {
+  const example = doc('examples/sample-briefing.md');
+  assert.equal(f12Split(example).blocks.length, 7,
+    'the delivered example must be contract-shaped today: all seven sections');
+  assert.deepEqual(f12Split(example).blocks.map((b) => b.heading), F12_SECTION_ORDER,
+    'the delivered example must write the seven sections in the contract order');
+
+  const observed = [];
+  for (const [label, md, name] of [['the contract-shaped fixture', fixtureMd(), 'optA-control-fixture.md'],
+    ['the delivered examples/sample-briefing.md', example, 'optA-control-example.md']]) {
+    const r = oaGates(t, md, name);
+    observed.push({ label, prov: r.g.provenance.status, div: r.g.diversity.status, both: r.both });
+  }
+  const dump = observed.map((o) => o.prov + '/' + o.div + ' | ' + o.label + '\n  refusals: ' + o.both).join('\n');
+  for (const o of observed) {
+    assert.equal(o.prov, 0, 'check-provenance must keep accepting "' + o.label + '"; observed:\n' + dump);
+    assert.equal(o.div, 0, 'check-diversity must keep accepting "' + o.label + '"; observed:\n' + dump);
+  }
+});
+
+test('Option A control: a section whose body is emptied while its heading is kept is still accepted (no over-refusal)', (t) => {
+  // The three of the seven whose body the contract leaves free to be empty:
+  // "## Global" and "## China" also open their seven mandatory aspect headings
+  // (emptying the body deletes those too, so the aspect rule refuses - a
+  // different, pre-existing rule the Option A change must not weaken), the
+  // Coverage note's fixed part is mandatory (coverage-note-empty), and
+  // "## Sources" carries one line per cited outlet label (removing them is what
+  // the F56/outlet rule is for). The Option A property under test is that
+  // head-only emptiness - the deliberately accepted quiet shape - still passes.
+  const observed = [];
+  for (const [, heading] of D12_SECTIONS.filter(([, h]) => h === RC.top || h === RC.market || h === RC.watch)) {
+    const md = d12EmptyBody(fixtureMd(), heading);
+    assert.ok(md.split('\n').includes(heading), 'the fixture must keep the "' + heading + '" heading');
+    const r = oaGates(t, md, 'optA-empty-body.md');
+    observed.push({ heading, prov: r.g.provenance.status, div: r.g.diversity.status, both: r.both });
+  }
+  const dump = observed.map((o) => o.prov + '/' + o.div + ' | emptied ' + o.heading
+    + '\n  refusals: ' + o.both).join('\n');
+  for (const o of observed) {
+    assert.equal(o.prov, 0, 'check-provenance must keep accepting a briefing whose "' + o.heading
+      + '" body is emptied while the heading is kept - a quiet day is not a contract violation - so'
+      + ' Option A must not become a body-content rule; observed:\n' + dump);
+    assert.equal(o.div, 0, 'check-diversity must keep accepting it; observed:\n' + dump);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Contract drift. Option A changes the contract, not only the code: the
+// completeness paragraph still carries the "story-half fragment ... is read for
+// the sections it declares" carve-out (reference/output-contract.md line ~131),
+// and under Option A there are no fragments. The paragraph must say so. This is
+// a documentation pin next to the behavioural ones, and it FAILS at d1d8d20.
+// ---------------------------------------------------------------------------
+
+test('Option A drift: reference/output-contract.md states that a document declaring only part of the contract is invalid', (t) => {
+  const contract = doc('reference/output-contract.md');
+  const paragraph = contract.slice(contract.indexOf('Both gates hold a **briefing** to the whole contract:'));
+  assert.ok(paragraph.length > 0, 'the completeness paragraph must still be in the contract');
+  assert.match(paragraph, /declares only part of the contract|every one of the seven sections is required|is\s+INVALID/i,
+    'the completeness paragraph must state Option A directly: a document that declares only part of the'
+    + ' contract is INVALID, so the four sections are required on the document itself. Current text:\n'
+    + paragraph.slice(0, 600));
+  assert.doesNotMatch(paragraph, /is read for the sections it declares/,
+    'the "story-half fragment ... is read for the sections it declares" carve-out must be removed by the'
+    + ' same change: Option A leaves no fragment, and a contract that still grants it contradicts the'
+    + ' rule the gates now arm on the document. Current text:\n' + paragraph.slice(0, 600));
+});
+

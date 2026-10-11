@@ -20,6 +20,19 @@ function doc(storyLines) {
     '# Daily Briefing / 每日简报 - 2026-09-30',
     '_Asia/Shanghai - generated 2026-09-30 08:30_',
     '',
+    // Option A: a document that declares only part of the contract is INVALID.
+    // This builder used to emit a title plus a Global/China story half, which
+    // the "fragment" carve-out read for the sections it declared. The four
+    // sections below plus the mandatory Coverage note make it a briefing, and
+    // none of them is a story line, so every count the tests assert is
+    // unchanged.
+    '## Top stories / 今日要闻',
+    '',
+    '## Market snapshot / 市场快照',
+    '| Market | Level | Chg | As of |',
+    '|---|---|---|---|',
+    '| S&P 500 | 7670.84 | -0.167% | 2026-09-30 04:38 |',
+    '',
     '## Global',
     '### Economy',
     ...storyLines,
@@ -32,8 +45,13 @@ function doc(storyLines) {
   for (const aspect of ['经济', '时政', '商业', '科技', '外交', '军事', '社会']) {
     lines.push('### ' + aspect, '(无重大新闻)');
   }
+  // The four sections are declared but carry no story line: nothing here adds
+  // to the counts the tests assert, and the Watchlist is never empty of
+  // reference in a way the Sources rule would notice.
+  lines.push('', '## Watchlist / 持续关注');
   lines.push('', '## Coverage note / 覆盖说明', '- Window: 2026-09-30 08:30 Asia/Shanghai.',
-    '- story lines: ' + storyLines.length + ' | full: 0 | feed: 0 | link: 0.', '');
+    '- story lines: ' + storyLines.length + ' | full: 0 | feed: 0 | link: 0.',
+    '', '## Sources / 来源', '- BBC - https://example.com/a', '');
   return lines.join('\n');
 }
 

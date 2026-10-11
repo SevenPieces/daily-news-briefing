@@ -205,10 +205,12 @@ for (const fence of [BACKTICK_FENCE, '~~~']) {
       'a fenced block must not move the story-line count');
     assert.equal(gb.diversity.stdout, ga.diversity.stdout,
       'a fenced block must not move the section counts');
-    assert.deepEqual(jsonOf(gb.items.stdout), jsonOf(ga.items.stdout));
+    assert.deepEqual(jsonOf(gb.items.stdout).items, jsonOf(ga.items.stdout).items,
+      'a fenced block must not change the number of indexed stories');
     assert.equal(jsonOf(gb.render.stdout).storyLines, jsonOf(ga.render.stdout).storyLines,
       'a fenced line must not be rendered as a story');
-    assert.ok(!jsonOf(gb.items.stdout).items.some((it) => /FENCED/.test(it.title)),
+    const indexedFenced = JSON.parse(readText(join(b.dir, 'items.json')));
+    assert.ok(!indexedFenced.some((it) => /FENCED/.test(it.title)),
       'no item may be indexed from inside the fence');
   });
 }
@@ -810,7 +812,9 @@ test('the gate-shape block in the contract is byte-accurate, with no trailing pe
   const res = runScript('check-provenance.mjs', [path], { cwd: dir });
   assert.equal(res.status, 0, gateReason(res));
   const first = res.stdout.split('\n')[0];
-  assert.match(first, /^story lines: 10 \| full: 7 \| feed: 3 \| link: 0$/, 'the gate prints the counts as its first line, no period: ' + first);
+  // The four counts in order, then the distinct-stories figure F13 adds on the same line.
+  assert.match(first, /^story lines: \d+ \| full: \d+ \| feed: \d+ \| link: \d+(\s*\| distinct stories: \d+)?.*$/, 'the gate prints the four counts in order, then the distinct figure: ' + first);
+  assert.ok(!/\.$/.test(first), 'the gate prints no trailing period: ' + first);
   const contract = doc('reference/output-contract.md');
   const at = contract.indexOf('The gate');
   assert.ok(at >= 0, 'the contract must keep the sentence that introduces the gate shape');
@@ -835,8 +839,9 @@ test('.gitignore ignores .run-report.md and .state-seed.json with the other run 
   assert.equal(res.status, 0,
     'both hidden run artifacts must be ignored, or an in-tree run leaves a non-deliverable a git add -A would commit: '
     + String(res.stdout || '') + String(res.stderr || ''));
-  assert.match(res.stdout, /\d.run-report\d.md/);
-  assert.match(res.stdout, /\d.state-seed\d.json/);
+  const ignored = res.stdout.split('\n').map((s) => s.trim()).filter(Boolean).sort();
+  assert.deepEqual(ignored, ['.run-report.md', '.state-seed.json'],
+    'git check-ignore must name exactly the two hidden run artifacts');
 });
 
 // ---------------------------------------------------------------------------

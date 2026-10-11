@@ -136,9 +136,16 @@ test('the gate-shape block matches the gate output byte for byte (F8, F51)', () 
   // exactly: lower case and with no trailing period.
   assert.ok(!/Story lines: \d/.test(contract),
     'the example must not capitalise a figure the gate prints in lower case');
-  assert.match(contract, /^ {4}story lines: \d+ \| full: \d+ \| feed: \d+ \| link: \d+$/m,
-    'the gate-shape block must show the gate own first line verbatim, with no trailing period');
+  // The gate first line carries the four counts and then the distinct-stories figure
+  // (F13): the block must show the counts in order, may carry that suffix, and must
+  // not close the shape with a period the gate never prints.
+  assert.match(contract, /^ {4}story lines: \d+ \| full: \d+ \| feed: \d+ \| link: \d+(\s*\| distinct stories: \d+)?$/m,
+    'the gate-shape block must show the gate own counts in order, optionally with the distinct figure');
+  const shape = contract.split('\n').find((l) => l.trim().startsWith('story lines:'));
+  assert.ok(shape && !/\.$/.test(shape.trim()),
+    'the gate prints no trailing period on its first line');
 });
+
 test('the coverage note really is printed in the example\'s shape by the gate (F8)', (t) => {
   const dir = tempDir(t);
   const md = readText(join(SKILL_ROOT, 'examples', 'sample-briefing.md'));
@@ -149,7 +156,7 @@ test('the coverage note really is printed in the example\'s shape by the gate (F
   const contract = doc('reference/output-contract.md');
   // The gate's figures are that run's; the shape is what the example must
   // teach, and it is the lower-case one the gate really prints.
-  assert.match(first, /^story lines: \d+ \| full: \d+ \| feed: \d+ \| link: \d+$/,
+  assert.match(first, /^story lines: \d+ \| full: \d+ \| feed: \d+ \| link: \d+(\s*\| distinct stories: \d+)?$/,
     'the gate must print the lower-case shape the example copies');
   assert.ok(contract.includes(first.split(' | ')[0].replace(/\d+$/, '')),
     'the contract example must share the gate\'s label, gate said: ' + first);

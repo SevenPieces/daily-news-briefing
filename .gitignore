@@ -31,3 +31,7 @@ briefing-*.html
 
 # briefings/ is the output directory; ignore it.
 briefings/
+
+# The scheduled-run findings directory: kept beside the skill but out of the
+# repository, so the findings and their judgement stay outside the product.
+daily-news-briefing-skill-findings/

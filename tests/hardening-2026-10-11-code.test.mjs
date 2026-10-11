@@ -85,7 +85,9 @@ function fixtureMd(o = {}) {
     '',
   ];
   if (!o.missingSectionHeading) lines.push('## Global');
-  for (const line of globalLines) lines.push(line);
+  // dropAllAspects: the section heading survives but every aspect heading (and
+  // its story) is gone - the D2 case, and with missingSectionHeading the D1 case.
+  if (!o.dropAllAspects) { for (const line of globalLines) lines.push(line); }
   lines.push('', '## China / 中国');
   for (const line of chinaLines) lines.push(line);
   lines.push('',
@@ -1046,7 +1048,7 @@ test('update collapses a stored (date,title) duplicate on write, keeping the new
     'update must maintain one entry per (date,title) on write, and it stored ' + dup.length);
   assert.equal(Date.parse(dup[0].lastSeen), Date.parse(newer),
     'the surviving entry must carry the newest lastSeen of the pair (' + newer + '), not ' + dup[0].lastSeen);
-  const keys = after.items.map((it) => String(it.date || '') + '\u0000' + String(it.title || ''));
+  const keys = after.items.map((it) => String(it.date || '') + String.fromCharCode(0) + String(it.title || ''));
   assert.equal(new Set(keys).size, keys.length, 'no (date,title) may appear twice after update writes the index');
   assert.ok(after.items.some((it) => it.title === 'Unrelated stored'), 'unrelated stored entries must survive');
   assert.ok(after.items.some((it) => it.title === 'Fresh story'), 'the batch must still be appended');
@@ -1231,4 +1233,698 @@ test('research-input.md keeps the ledger failures[] kind requirement and names i
   assert.ok(writer.test(bullet) || passive.test(bullet) || unenforced.test(bullet),
     'the Fetch ledger section must say who writes the ledger - the run - so the kind sentence '
     + 'does not read as a script-enforced schema');
+});
+
+// ===========================================================================
+// Adversarial-sweep round - D1-D13, SR-S2/SR-S3, D7, VF-1.
+//
+// Every test in this section FAILS on 48b1546 for the reason its comment names.
+// The sweep's process finding was that the suite passed while the product was
+// broken: each test below asserts the required behaviour, not the shipped one,
+// and the positive controls beside them are what a fix must not break.
+//
+// Fixtures are built in the same shape as fixtureMd() above; no test in this
+// section writes outside its own temp dir.
+// ===========================================================================
+
+/** The inline-code backtick, spelled without a literal one so the file stays diffable. */
+const ONE_INLINE_CODE = String.fromCharCode(96);
+
+/** The declared aspect headings of a section, in markdown order. */
+function aspectHeadings(md, sectionHeading) {
+  const out = [];
+  let inSection = false;
+  for (const line of md.split('\n')) {
+    if (/^##\s/.test(line)) { inSection = line.trim() === sectionHeading; continue; }
+    if (!inSection) continue;
+    const m = /^###\s+(.*)$/.exec(line.trim());
+    if (m) out.push(m[1].trim());
+  }
+  return out;
+}
+
+/** The contract fixture with the whole Global section - heading, aspects and stories - removed. */
+function withoutGlobalSection() {
+  return fixtureMd({ missingSectionHeading: true, dropAllAspects: true });
+}
+
+/** The standing note plus one added line. */
+const notePlus = (line) => noteText(7) + '\n' + line;
+
+/** The last 1-based line number whose text contains needle. */
+function lastLineOf(md, needle) {
+  const lines = md.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) if (lines[i].includes(needle)) return i + 1;
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// D1 [HIGH] - a wholly absent story section must be refused, and named.
+//
+// missingAspectProblems() bails out with "if (seen[key].length === 0) continue",
+// which is the only completeness check either gate runs, so deleting the whole
+// "## Global" section leaves both gates printing OK with "Global: 0 items".
+// The fixture's own missingSectionHeading knob (line 87 above) is turned by the
+// test below: it exists for this case and until now no test used it.
+// ---------------------------------------------------------------------------
+
+test('a briefing with no Global section is refused by both gates, naming the section (D1)', (t) => {
+  const md = withoutGlobalSection();
+  assert.ok(!md.includes('## Global'), 'the fixture must really drop the section');
+  assert.deepEqual(aspectHeadings(md, '## Global'), [], 'the fixture must drop its aspects too');
+  // Control: the fixture the section was removed from is green, so a refusal
+  // below can only be the absent section.
+  const ok = writeFixture(t, fixtureMd(), 'ok.md');
+  const gok = runGates(ok.path, ok.dir);
+  assert.equal(gok.provenance.status, 0, gateReason(gok.provenance));
+  assert.equal(gok.diversity.status, 0, gateReason(gok.diversity));
+
+  const f = writeFixture(t, md, 'no-global.md');
+  const g = runGates(f.path, f.dir);
+  for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+    assert.notEqual(res.status, 0,
+      name + ' must refuse a briefing with the whole Global section missing; it said: ' + gateReason(res));
+    assert.match(gateReason(res), /Global/,
+      name + ' must name the missing section: ' + gateReason(res));
+    assert.match(gateReason(res), /missing|absent|never appears|does not appear|not present|no .{0,24}Global/i,
+      name + ' must say the section is missing rather than reporting a shorter briefing: ' + gateReason(res));
+  }
+});
+
+// ---------------------------------------------------------------------------
+// D2 [HIGH] - the completeness rule is inert when a section loses ALL its
+// aspect headings: drop one and both gates exit 2, drop all seven and both exit
+// 0 with "Global: 0 items". The rule's own premise is that a heading dropped
+// inside a section that was opened is named by name, which is exactly the case
+// that must hold when the drop is total.
+// ---------------------------------------------------------------------------
+
+test('a Global section that keeps its heading but loses every aspect heading is refused, naming the aspects (D2)', (t) => {
+  const md = fixtureMd({ dropAllAspects: true });
+  assert.ok(md.includes('## Global'), 'the section heading must survive: the defect is the aspect drop');
+  assert.deepEqual(aspectHeadings(md, '## Global'), [], 'every aspect heading must be gone');
+  const f = writeFixture(t, md, 'no-aspects.md');
+  const g = runGates(f.path, f.dir);
+  for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+    assert.notEqual(res.status, 0,
+      name + ' must refuse a Global section with no aspect heading at all; it said: ' + gateReason(res));
+    assert.match(gateReason(res), /Global/,
+      name + ' must name the section that lost its headings: ' + gateReason(res));
+    const named = GLOBAL_ASPECTS.filter((a) => gateReason(res).includes(a));
+    assert.ok(named.length > 0,
+      name + ' must name at least one of the missing aspect headings (' + GLOBAL_ASPECTS.join(', ') + '): ' + gateReason(res));
+  }
+});
+
+test('a fenced aspect set does not satisfy the completeness rule (D2)', (t) => {
+  // The real Global section has no aspect headings; a fenced block inside the
+  // Coverage note quotes all seven. Fenced lines are inert, so the section is
+  // still missing every aspect and the briefing must be refused by name.
+  const quoted = ['~~~', '### Economy', '### Politics', '### Business', '### Tech',
+    '### Foreign affairs', '### Military', '### Social', '~~~'].join('\n');
+  const md = fixtureMd({ dropAllAspects: true, note: quoted + '\n' + noteText(7) });
+  assert.deepEqual(aspectHeadings(md, '## Global'), [],
+    'no aspect heading may sit in the real Global section: the fixture would prove nothing');
+  const f = writeFixture(t, md, 'aspects-in-fence.md');
+  const g = runGates(f.path, f.dir);
+  for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+    assert.notEqual(res.status, 0,
+      name + ' must refuse a Global section with no aspect heading at all; it said: ' + gateReason(res));
+    const named = GLOBAL_ASPECTS.filter((a) => gateReason(res).includes(a));
+    assert.ok(named.length > 0,
+      name + ' must name at least one of the missing aspect headings: ' + gateReason(res));
+  }
+});
+
+// ---------------------------------------------------------------------------
+// D3 [MEDIUM] - the note-marker rule is escaped by indenting the line and
+// appending a real [src:](url). looksLikeStory() is deliberately WIDER than the
+// story grammar and is used as the indented-line exemption predicate, so any
+// indented note line carrying a real [src:] link is exempt - including one that
+// quotes the marker syntax the rule exists to keep out of the note.
+// Both directions: the escape is refused, and the legitimately pinned indented
+// sub-note bullet (tests/check-provenance.test.mjs, "an indented bullet is never
+// a story, in any bucket") stays accepted.
+// ---------------------------------------------------------------------------
+
+test('an indented Coverage-note line quoting marker syntax is refused, naming the line (D3)', (t) => {
+  const forms = [
+    '  - the rule about [src:BBC 2026-09-10 09:30](https://www.bbc.co.uk/x) is explained in the report.',
+    '  - the rule about [prov:full] is explained in the report. [src:BBC 2026-09-10 09:30](https://www.bbc.co.uk/x)',
+    '\t- the rule about [prov:link] is explained in the report. [src:BBC 2026-09-10 09:30](https://www.bbc.co.uk/x)',
+  ];
+  for (const line of forms) {
+    const md = fixtureMd({ note: notePlus(line) });
+    const expected = lastLineOf(md, 'is explained in the report');
+    assert.ok(expected > 0, 'the fixture must place the indented note line');
+    const f = writeFixture(t, md, 'indented-note.md');
+    const g = runGates(f.path, f.dir);
+    for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+      assert.notEqual(res.status, 0,
+        name + ' must refuse the indented note line quoting marker syntax: ' + JSON.stringify(line) + ' -> ' + gateReason(res));
+      const named = /line\s+(\d+)/i.exec(gateReason(res));
+      assert.ok(named && Number(named[1]) === expected,
+        name + ' must name line ' + expected + ', the note line it refuses: ' + gateReason(res));
+    }
+  }
+});
+
+test('the pinned indented sub-note bullet carrying a real reference is still accepted (D3)', (t) => {
+  const subNote = '  - **Sub note** - a genuine indented sub-note. [src:BBC 2026-09-10 09:30](https://www.bbc.co.uk/x) [prov:full]';
+  const f = writeFixture(t, fixtureMd({ note: notePlus(subNote) }), 'sub-note.md');
+  const g = runGates(f.path, f.dir);
+  assert.equal(g.provenance.status, 0,
+    'an indented sub-note bullet with its own real [src:]/[prov:] is not the note quoting marker syntax: ' + gateReason(g.provenance));
+  assert.equal(g.diversity.status, 0, gateReason(g.diversity));
+  assert.match(g.provenance.stdout, /^story lines: 10 /m,
+    'the accepted sub-note must not move the story-line count: ' + g.provenance.stdout);
+});
+
+// ---------------------------------------------------------------------------
+// D5 [MEDIUM] - a Coverage-note heading with zero note lines passes both gates;
+// the note's fixed part is mandatory. The completeness rule keeps its fragment
+// carve-out armed (the heading exists) while the note contributes nothing.
+// ---------------------------------------------------------------------------
+
+test('a Coverage note with zero note lines is refused (D5)', (t) => {
+  const f = writeFixture(t, fixtureMd({ note: '' }), 'empty-note.md');
+  const g = runGates(f.path, f.dir);
+  for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+    assert.notEqual(res.status, 0,
+      name + ' must refuse a Coverage note with no note line at all: ' + gateReason(res));
+    assert.match(gateReason(res), /Coverage note|覆盖说明/i,
+      name + ' must name the section it refuses: ' + gateReason(res));
+  }
+  // Control: one bullet is a note.
+  const one = writeFixture(t, fixtureMd({ note: '- Window: 2026-10-10 08:00 -> 2026-10-11 08:00 Asia/Shanghai.' }), 'one-note.md');
+  const g1 = runGates(one.path, one.dir);
+  assert.equal(g1.provenance.status, 0, 'a one-line note is still a note: ' + gateReason(g1.provenance));
+});
+
+// ---------------------------------------------------------------------------
+// D6 [LOW-MED] - two contract rules about aspects are enforced by nothing:
+// "Both sections use the same aspect order" and the closed set's multiplicity.
+// A duplicated "### Economy" also inflates the section's item count, and a
+// reversed order passes both gates unchanged.
+// ---------------------------------------------------------------------------
+
+test('a section whose aspect headings are out of the contract order is refused (D6)', (t) => {
+  const md = fixtureMd({ globalAspects: [...GLOBAL_ASPECTS].reverse() });
+  assert.deepEqual(aspectHeadings(md, '## Global'), [...GLOBAL_ASPECTS].reverse(),
+    'the fixture must carry the reversed contract order');
+  const f = writeFixture(t, md, 'reverse-order.md');
+  const g = runGates(f.path, f.dir);
+  for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+    assert.notEqual(res.status, 0,
+      name + ' must refuse aspect headings out of the contract order: ' + gateReason(res));
+  }
+  // Control: the contract order is green.
+  const ok = writeFixture(t, fixtureMd(), 'in-order.md');
+  const gok = runGates(ok.path, ok.dir);
+  assert.equal(gok.provenance.status, 0, gateReason(gok.provenance));
+  assert.equal(gok.diversity.status, 0, gateReason(gok.diversity));
+});
+
+test('a duplicated aspect heading is refused, naming the heading (D6)', (t) => {
+  const md = fixtureMd({
+    globalAspects: ['Economy', 'Economy', 'Politics', 'Business', 'Tech', 'Foreign affairs', 'Military', 'Social'],
+  });
+  const f = writeFixture(t, md, 'dup-aspect.md');
+  const g = runGates(f.path, f.dir);
+  for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+    assert.notEqual(res.status, 0,
+      name + ' must refuse a duplicated aspect heading: ' + gateReason(res));
+    assert.match(gateReason(res), /Economy/,
+      name + ' must name the duplicated heading: ' + gateReason(res));
+  }
+});
+
+// ---------------------------------------------------------------------------
+// D8 [LOW] - fenceAt()'s info-string class rejects the fence characters, so a
+// CommonMark-legal tilde info string containing a tilde (~~~ c~d) is not a
+// fence: the block is content, and the "quoted" story inside it is published as
+// a live card by the renderer while every gate counts it too. Assert the legal
+// form is inert in all four consumers.
+// ---------------------------------------------------------------------------
+
+const GHOST_D8 = '- **GHOST STORY INJECTED** - nobody counted this. '
+  + '[src:Ghost Wire 2026-10-11 08:00](https://ghost.example/1) #new [prov:link]';
+
+/** A fixture whose Coverage note quotes a block fenced with the given info string. */
+function legalFenceMd(opener, closer) {
+  const quoted = [opener, 'quoted text in a fence', GHOST_D8, closer ?? opener, noteText(7)].join('\n');
+  return fixtureMd({ note: quoted });
+}
+
+const INFO_STRING_FENCES = [
+  ['a tilde in a tilde info string (~~~ c~d)', '~~~ c~d'],
+  ['a backtick in a tilde info string', '~~~ c' + ONE_INLINE_CODE + 'd'],
+];
+
+for (const [label, opener] of INFO_STRING_FENCES) {
+  test('a CommonMark-legal fence with ' + label + ' is inert in every consumer (D8)', (t) => {
+    const base = writeFixture(t, fixtureMd(), 'base.md');
+    const gb = runGates(base.path, base.dir);
+    assert.equal(gb.provenance.status, 0, gateReason(gb.provenance));
+
+    const f = writeFixture(t, legalFenceMd(opener), 'legal-fence.md');
+    const g = runGates(f.path, f.dir);
+    for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+      assert.equal(res.status, 0,
+        name + ' must read ' + JSON.stringify(opener) + ' as a fence and accept the rest: ' + gateReason(res));
+    }
+    assert.equal(g.provenance.stdout.split('\n')[0], gb.provenance.stdout.split('\n')[0],
+      'a fenced block must not move the story-line count');
+    assert.equal(g.diversity.stdout, gb.diversity.stdout,
+      'a fenced block must not move the section counts');
+    assert.deepEqual(jsonOf(g.items.stdout).items, jsonOf(gb.items.stdout).items,
+      'a fenced line must not be indexed as a story');
+    assert.equal(jsonOf(g.render.stdout).storyLines, jsonOf(gb.render.stdout).storyLines,
+      'a fenced line must not be rendered as a story');
+    const cards = liveStoryCards(readText(join(f.dir, 'out.html')));
+    assert.equal(cards.filter((card) => /GHOST STORY INJECTED/.test(card)).length, 0,
+      'the "quoted" story must never be published as a live card: ' + JSON.stringify(opener));
+    assert.ok(!JSON.parse(readText(join(f.dir, 'items.json'))).some((it) => /GHOST STORY INJECTED/.test(it.title)),
+      'the "quoted" story must never reach the state index');
+  });
+}
+
+// ---------------------------------------------------------------------------
+// D9 [LOW] - the note bound counts UTF-16 units and the message says
+// "characters": 200 code points containing one astral emoji is refused and
+// reported as 201. The bound must count code points.
+// ---------------------------------------------------------------------------
+
+const ASTRAL = String.fromCodePoint(0x1f6ab);
+
+/** A note bullet of exactly n Unicode code points, one of them astral. */
+function astralNoteLine(n) {
+  const prefix = '- ';
+  const tail = ' ' + ASTRAL + ' end.';
+  // Build to the code-point count directly (the astral tail is 2 UTF-16 units
+  // but 1 code point), then pad the ASCII middle to hit n exactly.
+  const middle = 'a'.repeat(Math.max(0, n - prefix.length - [...tail].length));
+  const line = prefix + middle + tail;
+  // ['\u2026'] counts code points, not UTF-16 units: the astral tail is two
+  // units and one code point, which is the whole of D9.
+  assert.equal([...line].length, n, 'the fixture line must be exactly ' + n + ' code points');
+  assert.equal(line.length, n + 1, 'the fixture line must be ' + (n + 1) + ' UTF-16 units');
+  return line;
+}
+
+test('a 200-code-point note line containing one astral character is accepted (D9)', (t) => {
+  const line = astralNoteLine(200);
+  const f = writeFixture(t, fixtureMd({ note: notePlus(line) }), 'astral-200.md');
+  const g = runGates(f.path, f.dir);
+  for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+    assert.equal(res.status, 0,
+      name + ' must accept a note line of 200 code points (' + line.length + ' UTF-16 units): ' + gateReason(res));
+  }
+});
+
+test('a 201-code-point note line is refused and reported as 201 characters (D9)', (t) => {
+  const line = astralNoteLine(201);
+  const f = writeFixture(t, fixtureMd({ note: notePlus(line) }), 'astral-201.md');
+  const g = runGates(f.path, f.dir);
+  for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+    assert.notEqual(res.status, 0, name + ' must refuse a 201-code-point note line: ' + gateReason(res));
+    assert.match(gateReason(res), /201\s*characters/i,
+      name + ' must report the code-point count, 201, not the UTF-16 count: ' + gateReason(res));
+  }
+});
+
+// ---------------------------------------------------------------------------
+// D10 [LOW] - the (date,title) invariant holds for update only: plan rewrites
+// the state file with the stored pair intact though the module's own comment
+// says the invariant "belongs here, on every write". Assert the invariant on
+// plan's write, or that the documents stop claiming it.
+// ---------------------------------------------------------------------------
+
+test('plan maintains one entry per (date,title) on its own write (D10)', (t) => {
+  const dir = tempDir(t);
+  const now = Date.now();
+  const iso = new Date(now - 3600000).toISOString();
+  const day = iso.slice(0, 10);
+  const stored = { title: 'T1', section: 'global', aspect: 'Economy', outlet: 'BBC',
+    primaryUrl: 'https://www.bbc.co.uk/news/t1', flags: ['new'], watch: false, date: day, lastSeen: iso };
+  const statePath = writeText(join(dir, 'plan-state.json'), JSON.stringify({
+    version: 2, updatedAt: iso, lastBriefingAt: iso, lastBriefingDate: day,
+    window: { label: 'x' }, plannedWindow: null, items: [stored, stored], watchlist: [],
+  }, null, 2) + '\n');
+  const res = runScript('update-state.mjs', ['plan', '--state', statePath], { cwd: dir });
+  assert.equal(res.status, 0, gateReason(res));
+  const after = JSON.parse(readText(statePath));
+  const keys = after.items.map((it) => String(it.date || '') + String.fromCharCode(0) + String(it.title || ''));
+  // The invariant update maintains on every write belongs on plan's write too:
+  // plan rewrites the same state file, and the index is read as one entry per
+  // (date,title). Either plan collapses the pair, or the requirement moves out of
+  // the implementation and into the documents - never both left unmet.
+  assert.equal(after.items.length, 1,
+    'plan rewrote ' + statePath + ' keeping ' + after.items.length + ' entries for the same (date,title) key ('
+    + JSON.stringify(keys) + '); plan must maintain the invariant update maintains on write');
+});
+
+// ---------------------------------------------------------------------------
+// D11 [LOW] - a v1 entry with no lastSeen/firstSeen is dropped by retained()
+// with no diagnostic; the entry disappears between the read and the write.
+// ---------------------------------------------------------------------------
+
+test('a v1 entry with no timestamp is named on stderr when it is dropped (D11)', (t) => {
+  const dir = tempDir(t);
+  const now = Date.now();
+  const iso = new Date(now - 3600000).toISOString();
+  const day = iso.slice(0, 10);
+  const statePath = writeText(join(dir, 'v1-state.json'), JSON.stringify({
+    version: 1, updatedAt: iso, lastBriefingAt: iso, lastBriefingDate: day,
+    window: { label: 'x' }, plannedWindow: null,
+    items: { k1: { title: 'Legacy headline', section: 'global', aspect: 'Economy', outlet: 'BBC',
+      primaryUrl: 'https://example.com/legacy', flags: [], watch: false, date: day } },
+  }, null, 2) + '\n');
+  const itemsPath = writeText(join(dir, 'items.json'), JSON.stringify([{
+    title: 'Fresh headline', section: 'global', aspect: 'Economy', outlet: 'BBC',
+    primaryUrl: 'https://www.bbc.co.uk/news/fresh', flags: ['new'], watch: false,
+  }], null, 2) + '\n');
+  const res = runScript('update-state.mjs', ['update', '--state', statePath, '--items', itemsPath,
+    '--date', day, '--force'], { cwd: dir });
+  const after = JSON.parse(readText(statePath));
+  const dropped = !after.items.some((it) => it.title === 'Legacy headline');
+  assert.ok(dropped, 'the v1 entry with no timestamp is the case that is dropped on this tree');
+  assert.ok(/Legacy headline/.test(res.stderr),
+    'an entry dropped on the way from the state read to the state write must be named on stderr; '
+    + 'the entry left with stderr ' + JSON.stringify(res.stderr) + ' and the write kept '
+    + JSON.stringify(after.items.map((it) => it.title)));
+});
+
+// ---------------------------------------------------------------------------
+// D12 [LOW] - an unknown or misspelled flag is silently ignored: with --only
+// and a singular --feed the collector fetches nothing and exits 0 with no
+// stderr, so a whole discovery run can be a no-op indistinguishable from a
+// quiet news day. The flag-blindness reaches collect-markets too.
+// ---------------------------------------------------------------------------
+
+test('fetch-feeds refuses an unknown flag, naming it (D12)', (t) => {
+  const dir = tempDir(t);
+  for (const flag of ['--feed', '--bogus']) {
+    const res = runScript('fetch-feeds.mjs', ['--only', flag, 'http://127.0.0.1:1/rss',
+      '--out', join(dir, '.feeds.json'), '--timeout', '1000'], { cwd: dir, timeout: 60000 });
+    const refused = res.status !== 0;
+    const named = gateReason(res).includes(flag);
+    assert.ok(refused && named,
+      'fetch-feeds must refuse the unknown flag ' + flag + ' and name it: it exited ' + res.status
+      + ' with stdout ' + JSON.stringify(res.stdout.slice(0, 120)) + ' and stderr ' + JSON.stringify(res.stderr.slice(0, 200)));
+  }
+});
+
+test('collect-markets refuses an unknown flag, naming it (D12)', (t) => {
+  const dir = tempDir(t);
+  const res = runScript('collect-markets.mjs', ['--bogus', '--out', join(dir, '.markets.json'), '--timeout', '1000'],
+    { cwd: dir, timeout: 120000 });
+  assert.ok(res.status !== 0 && gateReason(res).includes('--bogus'),
+    'collect-markets must refuse --bogus and name it: it exited ' + res.status
+    + ' with stderr ' + JSON.stringify(res.stderr.slice(0, 200)));
+});
+
+// ---------------------------------------------------------------------------
+// D13 [LOW] - the two gates disagree on a document neither can parse: on a
+// lone-CR document check-provenance exits 1 while check-diversity prints
+// DIVERSITY: OK and exits 0. Whatever a lone-CR document is, the two gates read
+// the same file and must reach the same verdict about it.
+// ---------------------------------------------------------------------------
+
+test('both gates agree on a lone-CR document (D13)', (t) => {
+  const crOnly = fixtureMd().replace(/\n/g, '\r');
+  assert.ok(!crOnly.includes('\n'), 'the fixture must carry lone-CR line endings only');
+  const f = writeFixture(t, crOnly, 'cr-only.md');
+  const prov = runScript('check-provenance.mjs', [f.path], { cwd: f.dir });
+  const div = runScript('check-diversity.mjs', [f.path], { cwd: f.dir });
+  const provRefused = prov.status !== 0;
+  const divRefused = div.status !== 0;
+  assert.equal(provRefused, divRefused,
+    'the two gates must agree on a lone-CR document: check-provenance exited ' + prov.status
+    + ' ' + JSON.stringify(prov.stdout.split('\n')[0]) + ' ' + JSON.stringify(prov.stderr.split('\n')[0])
+    + ' while check-diversity exited ' + div.status + ' ' + JSON.stringify(div.stdout.split('\n')[0]));
+  if (provRefused) {
+    assert.match(gateReason(prov) + gateReason(div), /line\s+\d+|carriage|line ending|line break/i,
+      'a refusal of the whole document must name what it could not read');
+  }
+});
+
+// ---------------------------------------------------------------------------
+// D4 [MEDIUM] - fetch-feeds buffers a whole body when Content-Length is absent
+// or understated (a 128 MiB chunked body was fully buffered, child peak RSS
+// ~489 MiB) and only then applies the 16 MiB cap, while fetch-page.mjs already
+// has readBodyCapped(). Asserted behaviourally: the origin must be stopped near
+// the cap, not after the whole body has crossed the wire.
+// ---------------------------------------------------------------------------
+
+test('an undeclared over-cap feed body is stopped near the cap, not buffered whole (D4)', (t) => {
+  const MIB = 1024 * 1024;
+  const TOTAL = 96 * MIB;          // six times the 16 MiB cap
+  const NEAR_CAP = 32 * MIB;       // deliberately generous: two caps
+  const dir = tempDir(t);
+  const server = writeText(join(dir, 'server.mjs'), [
+    "import { createServer } from 'node:http';",
+    "import { writeFileSync } from 'node:fs';",
+    'const STATS = process.env.STATS;',
+    'const TOTAL = Number(process.env.TOTAL);',
+    'let written = 0; let aborted = false; let statsWritten = false;',
+    'const chunk = Buffer.alloc(1024 * 1024, 0x61);',
+    'const server = createServer((req, res) => {',
+    "  res.writeHead(200, { 'content-type': 'application/rss+xml' });", // no content-length: chunked
+    '  let stop = false;',
+    "  req.on('aborted', () => { aborted = true; stop = true; });",
+    "  res.on('close', () => {",
+    '    if (!res.writableFinished) aborted = true;',
+    '    stop = true;',
+    '    // The accounting must survive the abort path too: when the client stops',
+    '    // at the cap the origin is parked in a post-stop drain that never fires,',
+    '    // so res.end() - and the finalize it calls - is never reached.',
+    '    writeStats();',
+    "  });",
+    '  const writeStats = () => {',
+    '    if (statsWritten) return;',
+    '    statsWritten = true;',
+    '    writeFileSync(STATS, JSON.stringify({ written, aborted }));',
+    '  };',
+    '  const finalize = () => { writeStats(); res.destroy(); };',
+    '  const pump = () => {',
+    '    while (written < TOTAL && !stop) {',
+    '      const n = Math.min(chunk.length, TOTAL - written);',
+    '      const ok = res.write(n === chunk.length ? chunk : chunk.subarray(0, n));',
+    '      written += n;',
+    '      if (!ok) { res.once("drain", pump); return; }',
+    '    }',
+    '    if (stop) { finalize(); return; }',
+    '    res.end(() => finalize());',
+    '  };',
+    '  pump();',
+    '});',
+    "server.listen(0, '127.0.0.1', () => {",
+    '  writeFileSync(process.env.PORT_FILE, String(server.address().port));',
+    '  setInterval(() => {}, 60000);',
+    '});',
+  ].join('\n'));
+  const statsFile = join(dir, 'stats.json');
+  const portFile = join(dir, 'port');
+  const child = spawn(process.execPath, [server], {
+    env: { ...process.env, PORT_FILE: portFile, STATS: statsFile, TOTAL: String(TOTAL) }, stdio: 'ignore',
+  });
+  t.after(() => { try { child.kill(); } catch { /* already gone */ } });
+  const port = waitForPort(portFile);
+  const res = runScript('fetch-feeds.mjs',
+    ['--only', '--feeds', 'http://127.0.0.1:' + port + '/rss', '--out', join(dir, '.feeds.json')],
+    { cwd: dir, timeout: 180000 });
+  // The refusal itself is the cap working; wait for the origin's own accounting.
+  const until = Date.now() + 20000;
+  let stats = null;
+  while (Date.now() < until && !stats) {
+    if (existsSync(statsFile)) {
+      try { stats = JSON.parse(readText(statsFile)); } catch { stats = null; }
+    }
+    if (!stats) sleepSync(100);
+  }
+  assert.ok(stats, 'the origin must record what it served');
+  // This is the defect, and it is measured at the origin: with no declared
+  // length the collector must stop the transfer near its 16 MiB cap instead of
+  // buffering the whole body before it looks at the size.
+  assert.ok(stats.written <= NEAR_CAP,
+    'the origin served ' + stats.written + ' of ' + TOTAL + ' bytes: a collector with a cap must stop the transfer '
+    + 'near the cap (the cap is 16 MiB) instead of buffering the whole body first');
+  assert.ok(stats.aborted,
+    'the origin must see the transfer stop early (its socket closed), not complete the body');
+  // The cap still refuses the feed: the run does not accept the body as a feed.
+  assert.ok(res.status !== 0,
+    'an over-cap body must be refused rather than accepted: exit ' + res.status
+    + ' stdout ' + JSON.stringify(res.stdout.slice(0, 200)));
+});
+
+// ---------------------------------------------------------------------------
+// SR-S2 [LOW] - invisible characters outside the strip set still evade the
+// marker rule. Each hides a marker from the naive grep the rule keeps honest.
+// ---------------------------------------------------------------------------
+
+const SR2_INVISIBLE = [
+  ['U+00AD SOFT HYPHEN', 0x00ad], ['U+034F COMBINING GRAPHEME JOINER', 0x034f],
+  ['U+061C ARABIC LETTER MARK', 0x061c], ['U+180E MONGOLIAN VOWEL SEPARATOR', 0x180e],
+  ['U+2061 INVISIBLE TIMES', 0x2061], ['U+2062 INVISIBLE SEPARATOR', 0x2062],
+  ['U+2063 INVISIBLE PLUS', 0x2063], ['U+2064 INVISIBLE OPERATOR', 0x2064],
+  ['U+2066 LEFT-TO-RIGHT ISOLATE', 0x2066], ['U+2067 RIGHT-TO-LEFT ISOLATE', 0x2067],
+  ['U+2068 FIRST STRONG ISOLATE', 0x2068], ['U+2069 POP DIRECTIONAL ISOLATE', 0x2069],
+  ['U+E0020 TAG SPACE', 0xe0020], ['U+3164 HANGUL FILLER', 0x3164],
+  ['U+FFA0 HALFWIDTH HANGUL FILLER', 0xffa0], ['U+115F HANGUL CHOSEONG FILLER', 0x115f],
+];
+
+for (const [label, cp] of SR2_INVISIBLE) {
+  test('the note marker rule reaches a marker hidden with ' + label + ' (SR-S2)', (t) => {
+    const line = '- Provenance: the [pro' + String.fromCodePoint(cp) + 'v:link] form is quoted here.';
+    const md = fixtureMd({ note: notePlus(line) });
+    const expected = lastLineOf(md, 'form is quoted here');
+    const f = writeFixture(t, md, 'sr2.md');
+    const g = runGates(f.path, f.dir);
+    for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+      assert.notEqual(res.status, 0,
+        name + ' must refuse a marker hidden with ' + label + ': ' + gateReason(res));
+      const named = /line\s+(\d+)/i.exec(gateReason(res));
+      assert.ok(named && Number(named[1]) === expected,
+        name + ' must name the note line (' + expected + ') it refuses: ' + gateReason(res));
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// SR-S3 [LOW] - the separator and bracket classes omit their fullwidth and CJK
+// analogues: U+FF1B is the fullwidth semicolon the ASCII semicolon was added
+// for, and no non-ASCII bracket form is matched at all.
+// ---------------------------------------------------------------------------
+
+const SR3_FORMS = [
+  ['the fullwidth semicolon U+FF1B', '[prov\uFF1Blink]'],
+  ['the ideographic full stop U+3002', '[prov\u3002link]'],
+  ['the fullwidth bracket pair U+FF3B/U+FF3D', '\uFF3Bprov:link\uFF3D'],
+  ['the CJK white bracket pair U+3010/U+3011', '\u3010prov:link\u3011'],
+  ['the CJK black bracket pair U+3016/U+3017', '\u3016prov:link\u3017'],
+];
+
+for (const [label, form] of SR3_FORMS) {
+  test('the note marker rule reaches a marker written with ' + label + ' (SR-S3)', (t) => {
+    const line = '- Provenance: the ' + form + ' form is quoted here.';
+    const md = fixtureMd({ note: notePlus(line) });
+    const expected = lastLineOf(md, 'form is quoted here');
+    const f = writeFixture(t, md, 'sr3.md');
+    const g = runGates(f.path, f.dir);
+    for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+      assert.notEqual(res.status, 0,
+        name + ' must refuse a marker written with ' + label + ': ' + gateReason(res));
+      const named = /line\s+(\d+)/i.exec(gateReason(res));
+      assert.ok(named && Number(named[1]) === expected,
+        name + ' must name the note line (' + expected + ') it refuses: ' + gateReason(res));
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// D7 [LOW-MED] - the word "fence" appears in NO run-facing document although an
+// unclosed fence is a hard exit-2 refusal and fenced lines are inert. A run
+// author cannot learn from the contract, or SKILL.md, that a stray fence changes
+// the structure, the counts and the exit code.
+// ---------------------------------------------------------------------------
+
+test('a run-facing document states the fence rule (D7)', () => {
+  const together = [doc('SKILL.md'), doc('reference/output-contract.md')].join('\n');
+  assert.match(together, /\bfences?\b/i,
+    'the fence rule must be stated in run-facing prose: no document now contains the word "fence"');
+  assert.match(together, new RegExp('backtick|tilde|' + ONE_INLINE_CODE + '{3,}|~~~', 'i'),
+    'the fence rule must say which characters open a fence (three backticks or tildes)');
+  assert.match(together, /inert|never (structure|a heading|counted)|not structure|code block/i,
+    'the fence rule must say a fenced line is never structure');
+  assert.match(together, /unclosed|never closed|not closed/i,
+    'the fence rule must state that an unclosed fence is refused');
+});
+
+// ---------------------------------------------------------------------------
+// VF-1 [MEDIUM] - the (date,title) collapse silently drops a watchlist entry.
+// dedupeItems() keeps the stored survivor on a tie and never merges "watch",
+// and buildWatchlist() derives membership from the survivor only, so a title
+// whose sightings differ only in "watch" leaves the derived watchlist and the
+// module's own rule ("a title stays while any watch-flagged sighting is
+// retained") is contradicted. The same-key check on incoming entries discards a
+// newly written watch-flagged line the same way.
+// ---------------------------------------------------------------------------
+
+const vfItem = (over, now) => {
+  const iso = new Date(now - 3600000).toISOString();
+  return Object.assign({
+    title: 'Shared developing story', section: 'global', aspect: 'Economy', outlet: 'BBC',
+    primaryUrl: 'https://www.bbc.co.uk/news/shared', flags: ['new'], watch: false,
+    date: iso.slice(0, 10), lastSeen: iso,
+  }, over);
+};
+const vfState = (items, now) => {
+  const iso = new Date(now - 3600000).toISOString();
+  return {
+    version: 2, updatedAt: iso, lastBriefingAt: iso, lastBriefingDate: iso.slice(0, 10),
+    window: { label: 'x' }, plannedWindow: null, items, watchlist: [],
+  };
+};
+
+test('collapsing a (date,title) pair keeps a watch-flagged sighting on the watchlist (VF-1)', (t) => {
+  const dir = tempDir(t);
+  const now = Date.now();
+  const day = new Date(now - 3600000).toISOString().slice(0, 10);
+  // The non-watch sighting is stored first; on an equal lastSeen dedupeItems()
+  // keeps the stored survivor, which is that one - so the flag, and with it the
+  // title's watchlist membership, is silently lost.
+  const statePath = writeText(join(dir, 'state.json'), JSON.stringify(vfState([
+    vfItem({ watch: false }, now), vfItem({ watch: true }, now),
+  ], now), null, 2) + '\n');
+  const itemsPath = writeText(join(dir, 'items.json'),
+    JSON.stringify([vfItem({ title: 'Unrelated fresh story' }, now)], null, 2) + '\n');
+  const res = runScript('update-state.mjs', ['update', '--state', statePath, '--items', itemsPath,
+    '--date', day, '--force'], { cwd: dir });
+  assert.equal(res.status, 0, gateReason(res));
+  const after = JSON.parse(readText(statePath));
+  const survivors = after.items.filter((it) => it.title === 'Shared developing story');
+  assert.equal(survivors.length, 1,
+    'the pair must still collapse to one entry: ' + JSON.stringify(after.items.map((it) => it.title)));
+  assert.equal(survivors[0].watch, true,
+    'the surviving entry must carry the watch flag of the collapsed pair, or the flag is silently dropped');
+  assert.ok(after.watchlist.some((w) => w.title === 'Shared developing story'),
+    'the title must stay on the derived watchlist while a watch-flagged sighting is retained: '
+    + JSON.stringify(after.watchlist.map((w) => w.title)));
+
+  // Control: the same title with its only sighting watch-flagged stays, so the
+  // assertion above is about the collapse and not about the fixture.
+  const controlPath = writeText(join(dir, 'control.json'),
+    JSON.stringify(vfState([vfItem({ watch: true }, now)], now), null, 2) + '\n');
+  const control = runScript('update-state.mjs', ['update', '--state', controlPath, '--items', itemsPath,
+    '--date', day, '--force'], { cwd: dir });
+  assert.equal(control.status, 0, gateReason(control));
+  assert.ok(JSON.parse(readText(controlPath)).watchlist.some((w) => w.title === 'Shared developing story'),
+    'the watch-only control must keep the title, or this fixture proves nothing');
+});
+
+test('a watch-flagged incoming line already held for the day still reaches the watchlist (VF-1)', (t) => {
+  const dir = tempDir(t);
+  const now = Date.now();
+  const day = new Date(now - 3600000).toISOString().slice(0, 10);
+  // The index already holds the title for the day as a plain sighting, so the
+  // run's own Watchlist line is discarded by the same-key check and can produce
+  // no watchlist entry at all.
+  const statePath = writeText(join(dir, 'state.json'), JSON.stringify(vfState([
+    vfItem({ title: 'Recurring title', watch: false }, now),
+  ], now), null, 2) + '\n');
+  const itemsPath = writeText(join(dir, 'items.json'),
+    JSON.stringify([vfItem({ title: 'Recurring title', watch: true }, now)], null, 2) + '\n');
+  const res = runScript('update-state.mjs', ['update', '--state', statePath, '--items', itemsPath,
+    '--date', day, '--force'], { cwd: dir });
+  assert.equal(res.status, 0, gateReason(res));
+  const after = JSON.parse(readText(statePath));
+  const entries = after.items.filter((it) => it.title === 'Recurring title');
+  assert.equal(entries.length, 1, 'the title must still be held exactly once for the day');
+  assert.equal(entries[0].watch, true,
+    "a watch-flagged line whose (date,title) is already held must upgrade the held entry's watch flag, "
+    + 'not be dropped');
+  assert.ok(after.watchlist.some((w) => w.title === 'Recurring title'),
+    "the run's own Watchlist line must produce watchlist membership: "
+    + JSON.stringify(after.watchlist.map((w) => w.title)));
 });

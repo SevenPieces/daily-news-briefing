@@ -79,10 +79,21 @@ test('a date-only item is dropped with a reason a reader can see (F4)', () => {
 
 test('an off-band fetch count is disclosed, not explained (F5)', () => {
   const contract = doc('reference/output-contract.md');
-  assert.match(contract, /far above the band/,
-    'the fetch-count rule must cover a count far above the guidance band');
-  assert.match(contract, /the number alone is the disclosure/,
-    'and must say that stating the number is the whole remedy');
+  // F9 amended 2026-10-11: threshold-free. The band is guidance only and never
+  // caps coverage; the note always states the count as N URLs / M requests; no
+  // justification is owed at any count, because the number is the disclosure.
+  // This test previously asserted the deleted "far above the band" wording, so
+  // it could never be satisfied once that clause went.
+  assert.match(contract, /(band|guidance|target)[^.\n]{0,200}(never caps|does not cap|never limits|never caps coverage)/i,
+    'the fetch-count rule must state that the guidance band never caps coverage');
+  assert.match(contract, /N URLs \/ M requests/,
+    'the note must state the count in the uniform N URLs / M requests form');
+  assert.match(contract, /number( alone)? is the\s+disclosure/i,
+    'the number itself must be stated to be the disclosure');
+  assert.ok(!/further justification is owed/i.test(contract),
+    'the far-above exemption must be gone');
+  const thr = /\b(above|exceeds|over|more than)\b[^.\n]{0,20}30\b/i.exec(contract);
+  assert.ok(!thr, 'no numeric threshold clause may survive, found: ' + (thr && thr[0]));
 });
 
 test('the one-run-at-a-time rule names how it is enforced (F6)', () => {

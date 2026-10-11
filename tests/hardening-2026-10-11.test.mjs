@@ -221,14 +221,33 @@ test('no document keeps the two threshold phrases the uniform rule replaces (F9)
   }
 });
 
-test('one uniform fetch-count rule states N URLs / M requests and never caps coverage (F9)', () => {
+test('the fetch-count rule is threshold-free: the band guides, the number discloses (F9)', () => {
   const contract = doc('reference/output-contract.md');
+  // F9 amended 2026-10-11: the band is guidance only and never caps coverage,
+  // the note always states the count as N URLs / M requests, and NO
+  // justification is owed at any count - the number itself is the disclosure.
+  // The superseded reading required a reason above 30, which was the same
+  // band-versus-action defect the finding complained about.
+  assert.match(contract, /(band|guidance|target)[^.\n]{0,200}(never caps|does not cap|never limits|never caps coverage)/i,
+    'the contract must state that the guidance band never caps coverage');
   assert.match(contract, /N URLs \/ M requests/,
-    'the note must always state N URLs / M requests');
-  assert.match(contract, /(band|guidance|target)[^.\n]{0,160}(never caps|does not cap|never caps coverage|never limits)/i,
-    'the band must be stated never to cap coverage');
-  assert.match(contract, /\b(above|exceeds|over|more than)\b[^.\n]{0,20}30\b[\s\S]{0,240}?(reason|what the coverage)/i,
-    'above 30, the note must add one short reason saying what the coverage required');
+    'the note must always state the count as N URLs / M requests');
+  assert.match(contract, /number( alone)? is the\s+disclosure/i,
+    'the count itself must be stated to be the disclosure');
+  assert.match(contract, /no justification is owed at any count|no justification[^.\n]{0,80}(any count|is owed)/i,
+    'no justification may be owed at any count');
+  // The absent half: every threshold clause the amendment deletes. Any one of
+  // these surviving keeps a threshold in force.
+  const banned = [
+    /near the top of the band/i,
+    /far above the band/i,
+    /further justification is owed/i,
+    /\b(above|exceeds|over|more than)\b[^.\n]{0,20}30\b/i,
+  ];
+  for (const re of banned) {
+    const m = re.exec(contract);
+    assert.ok(!m, 'the contract must carry no numeric threshold clause, found: ' + (m && m[0]));
+  }
 });
 
 // ---------------------------------------------------------------------------

@@ -242,15 +242,6 @@ function isFilled(value) {
   return typeof value === 'string' && value.trim() !== '';
 }
 
-/** Whether two URLs share a host - a value that does not parse has no host. */
-function sameSite(a, b) {
-  try {
-    return new URL(a).host !== '' && new URL(a).host === new URL(b).host;
-  } catch {
-    return false;
-  }
-}
-
 const REQUIRED_STRINGS = ['section', 'aspect', 'headline', 'sourceTitle', 'outlet', 'primaryUrl', 'publishedAt'];
 
 /**
@@ -346,12 +337,10 @@ function recordProblems(rec, window) {
     // F30: an alt title is evidence only when the record says how it was obtained -
     // the alternate page's own title when the run fetched that page, or the
     // publisher-feed title its gateNote names when it could not. Without that, a
-    // fabricated altTitle is indistinguishable from a read one. The exception is
-    // an alt URL on the primary's own host: that is not a second outlet's page, so
-    // no cross-outlet title can have been substituted and no note is owed (the
-    // same-outlet rule above is what governs it).
-    const sameHost = sameSite(rec.altUrl, rec.primaryUrl);
-    if (!sameHost && !isFilled(rec.gateNote)) {
+    // fabricated altTitle is indistinguishable from a read one. The requirement is
+    // unconditional: every record carrying an alternate says where the title came
+    // from, whatever host the alternate's URL is on.
+    if (!isFilled(rec.gateNote)) {
       add('gateNote', 'missing - an alternate must say how its altTitle was obtained'
         + ' (the alternate page\'s own title, or the feed title it cites)');
     }

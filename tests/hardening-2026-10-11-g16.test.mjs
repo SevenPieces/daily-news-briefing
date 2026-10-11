@@ -13,13 +13,28 @@
 //          file-level links ARE followed (statSync-based isReadableFile). The
 //          guard is therefore link-transparent for a file and link-opaque for a
 //          directory. Property: a refused document inside a symlinked
-//          subdirectory - at one level and through a chained link - is REFUSED;
-//          the same document in a REAL subdirectory is refused (control, already
-//          true); a symlinked subdirectory holding only CLEAN content does not
-//          refuse a clean run. The walk must also stay FINITE under a directory
-//          link pointing back to an ancestor: the run terminates with a guard
-//          verdict instead of hanging or recursing without bound.
+//          subdirectory of one of the run's OWN directories - at one level and
+//          through a chained link - is REFUSED; the same document in a REAL
+//          subdirectory is refused (control, already true); an in-root symlinked
+//          subdirectory holding only CLEAN content does not refuse a clean run.
+//          The walk must also stay FINITE under a directory link pointing back
+//          to an ancestor: the run terminates with a guard verdict instead of
+//          hanging or recursing without bound.
 //          FAILS AT dce853b.
+//
+//          RATIFIED EXPECTATION CHANGE (final round, revision 1cdf9ad): case 1
+//          below used to put the linked target in an EXTERNAL directory and
+//          require the run to be REFUSED. The final ruling replaces that: a
+//          directory link is followed only while its resolved target stays
+//          INSIDE one of the run's own directories, and a link that leaves them
+//          is NOT entered - because following it made the guard inherit the
+//          verdict of DELIVERED HISTORY, the F12-1 Critical shape the contract
+//          forbids (reference/output-contract.md: "The run's output directory's
+//          parent, and every sibling of that parent, can never supply the run's
+//          own document"; "A directory's other documents are never ruled on").
+//          Case 1 therefore now uses an IN-ROOT target, and the reversed
+//          property is pinned explicitly as the OUTBOUND case at the end of this
+//          test: an outbound link carrying a refused document must RECORD.
 //   DOC-1 [LOW, documentation contradiction] reference/output-contract.md says
 //          "Every other hidden Markdown file is a run artifact and never the
 //          run's briefing", while the code does read hidden briefing-shaped
@@ -168,7 +183,7 @@ function failEntry(what, where, upd) {
 // while file-level links are followed everywhere else.
 // ===========================================================================
 
-test("N1 [MEDIUM]: a refused document behind a SYMLINKED subdirectory must be refused, and the walk must stay finite", (t) => {
+test("N1 [MEDIUM]: a refused document behind an IN-ROOT SYMLINKED subdirectory must be refused; an outbound link is not entered; the walk stays finite", (t) => {
   const refused = refusedBriefing();
   const causes = refusedByVerdict(refused, "the refused fixture");
 
@@ -202,64 +217,62 @@ test("N1 [MEDIUM]: a refused document behind a SYMLINKED subdirectory must be re
   const failures = [];
 
   // --- Case 1: one level, a refused document reachable ONLY through a
-  // symlinked subdirectory of $OUT (target outside the run root altogether).
-  const target1 = externalDir(t, "g16-n1-one-ext-");
-  writeText(join(target1, "notes.md"), refused);
-  const one = makeRun(t, "g16-n1-one-", {
-    lastBriefingDate: FLOOR,
-    extras: { [join("out", "archive")]: { symlinkTo: target1 } },
-  });
+  // symlinked subdirectory of $OUT, whose TARGET IS INSIDE $OUT (the in-root
+  // half of the final ruling). The previous revision of this case pointed the
+  // link at an EXTERNAL directory and required a refusal; that expectation is
+  // REVERSED, and the outbound shape it used is pinned at the end of this test.
+  const one = makeRun(t, "g16-n1-one-", { lastBriefingDate: FLOOR });
+  mkdirSync(join(one.out, "inner"), { recursive: true });
+  writeText(join(one.out, "inner", "notes.md"), refused);
+  symlinkSync(join(one.out, "inner"), join(one.out, "archive"), "dir");
   const oneUpd = runUpdate(one);
-  assertVerdictCase(oneUpd, "[one symlinked level] the run");
+  assertVerdictCase(oneUpd, "[one in-root symlinked level] the run");
   if (oneUpd.status !== 2 || oneUpd.recorded) {
-    failures.push(failEntry("[one symlinked level] a refused document reachable only through a symlinked"
-      + " subdirectory of $OUT was " + (oneUpd.recorded ? "RECORDED" : "not refused")
+    failures.push(failEntry("[one in-root symlinked level] a refused document reachable only through a symlinked"
+      + " subdirectory of $OUT whose target IS one of the run's own directories was "
+      + (oneUpd.recorded ? "RECORDED" : "not refused")
       + " although the identical document in a REAL subdirectory is refused by the control above"
       + " (gateVerdict: " + causes + " causes)", join(one.out, "archive", "notes.md"), oneUpd));
   }
 
-  // --- Case 2: one level, the run's OWN contract name behind the link, so the
-  // clause-1 own-name probe must reach through the link as well.
-  const target2 = externalDir(t, "g16-n1-ownname-ext-");
-  writeText(join(target2, "briefing-" + RUN_DATE + ".md"), refused);
-  const ownName = makeRun(t, "g16-n1-ownname-", {
-    lastBriefingDate: FLOOR,
-    extras: { [join("out", "archive")]: { symlinkTo: target2 } },
-  });
+  // --- Case 2: one level, the run's OWN contract name behind an IN-ROOT link,
+  // so the clause-1 own-name probe must reach through the link as well.
+  const ownName = makeRun(t, "g16-n1-ownname-", { lastBriefingDate: FLOOR });
+  mkdirSync(join(ownName.out, "inner"), { recursive: true });
+  writeText(join(ownName.out, "inner", "briefing-" + RUN_DATE + ".md"), refused);
+  symlinkSync(join(ownName.out, "inner"), join(ownName.out, "archive"), "dir");
   const ownNameUpd = runUpdate(ownName);
-  assertVerdictCase(ownNameUpd, "[own contract name behind a symlinked subdirectory] the run");
+  assertVerdictCase(ownNameUpd, "[own contract name behind an in-root symlinked subdirectory] the run");
   if (ownNameUpd.status !== 2 || ownNameUpd.recorded) {
-    failures.push(failEntry("[own contract name behind a symlinked subdirectory] the run's own refused document"
-      + " (" + RUN_DATE + ") was " + (ownNameUpd.recorded ? "RECORDED" : "not refused"),
+    failures.push(failEntry("[own contract name behind an in-root symlinked subdirectory] the run's own refused"
+      + " document (" + RUN_DATE + ") was " + (ownNameUpd.recorded ? "RECORDED" : "not refused"),
       join(ownName.out, "archive", "briefing-" + RUN_DATE + ".md"), ownNameUpd));
   }
 
-  // --- Case 3: CHAINED links - $OUT/archive -> mid (a link), mid/inner -> the
-  // real target that holds the refused document.
-  const target3 = externalDir(t, "g16-n1-chain-ext-");
-  mkdirSync(join(target3, "mid"), { recursive: true });
-  mkdirSync(join(target3, "target"), { recursive: true });
-  writeText(join(target3, "target", "notes.md"), refused);
-  symlinkSync(join(target3, "target"), join(target3, "mid", "inner"), "dir");
-  const chain = makeRun(t, "g16-n1-chain-", {
-    lastBriefingDate: FLOOR,
-    extras: { [join("out", "archive")]: { symlinkTo: join(target3, "mid") } },
-  });
+  // --- Case 3: CHAINED IN-ROOT links - $OUT/archive -> $OUT/mid (a link),
+  // $OUT/mid/inner -> $OUT/target, which holds the refused document. Every hop
+  // stays inside $OUT, so every hop is entered.
+  const chain = makeRun(t, "g16-n1-chain-", { lastBriefingDate: FLOOR });
+  mkdirSync(join(chain.out, "mid"), { recursive: true });
+  mkdirSync(join(chain.out, "target"), { recursive: true });
+  writeText(join(chain.out, "target", "notes.md"), refused);
+  symlinkSync(join(chain.out, "target"), join(chain.out, "mid", "inner"), "dir");
+  symlinkSync(join(chain.out, "mid"), join(chain.out, "archive"), "dir");
   const chainUpd = runUpdate(chain);
-  assertVerdictCase(chainUpd, "[chained symlinked levels] the run");
+  assertVerdictCase(chainUpd, "[chained in-root symlinked levels] the run");
   if (chainUpd.status !== 2 || chainUpd.recorded) {
-    failures.push(failEntry("[chained symlinked levels] a refused document two directory links deep was "
-      + (chainUpd.recorded ? "RECORDED" : "not refused"),
+    failures.push(failEntry("[chained in-root symlinked levels] a refused document two in-root directory links"
+      + " deep was " + (chainUpd.recorded ? "RECORDED" : "not refused"),
       join(chain.out, "archive", "inner", "notes.md"), chainUpd));
   }
 
   assert.equal(failures.length, 0, "briefingsAt() descends with entry.isDirectory(), and a symbolic link's own"
-    + " Dirent reports isDirectory() === false even when it points at a directory, so the linked directory is never"
-    + " entered - while file-level links ARE followed by the statSync-based isReadableFile. A refused document the run"
-    + " moved under a directory link inside one of its own directories is therefore RECORDED and the run is published"
-    + " (gateVerdict: " + causes + " causes); the contract reads \"at any depth\" and its N1 promise is that a moved"
-    + " document is not escaped by how it is reached. " + failures.length + " linked case(s) recorded a refused"
-    + " document:\n\n" + failures.join("\n\n"));
+    + " Dirent reports isDirectory() === false even when it points at a directory, so an IN-ROOT linked directory is"
+    + " never entered - while file-level links ARE followed by the statSync-based isReadableFile. A refused document"
+    + " the run moved under a directory link inside one of its own directories is therefore RECORDED and the run is"
+    + " published (gateVerdict: " + causes + " causes); the contract reads \"at any depth\" and its N1 promise is"
+    + " that a moved document is not escaped by how it is reached. " + failures.length + " in-root linked case(s)"
+    + " recorded a refused document:\n\n" + failures.join("\n\n"));
 
   // --- FINITENESS: a directory link pointing back at an ancestor. A fix that
   // follows directory links without a visited-realpath set recurses forever
@@ -275,6 +288,28 @@ test("N1 [MEDIUM]: a refused document behind a SYMLINKED subdirectory must be re
     + " directory link cycle. " + updateDump(loopUpd));
   assert.ok(loopUpd.recorded, "a run whose own directories carry no briefing-shaped document (only the loop link)"
     + " records, exactly as the shipped no-document route does. " + updateDump(loopUpd));
+
+  // --- OUTBOUND: the reversed expectation, pinned explicitly. A link inside
+  // $OUT whose target LEAVES the run's own directories is not entered, so a
+  // refused document reachable only through it does NOT decide the run: the run
+  // RECORDS. This is what case 1 above used to require to be REFUSED; the final
+  // ruling (and the F12-1 Critical shape behind it) reverses that, and the two
+  // halves are now pinned apart.
+  const outTarget = externalDir(t, "g16-n1-outbound-ext-");
+  writeText(join(outTarget, "notes.md"), refused);
+  const outbound = makeRun(t, "g16-n1-outbound-", {
+    lastBriefingDate: FLOOR,
+    extras: { [join("out", "foreign")]: { symlinkTo: outTarget } },
+  });
+  const outboundUpd = runUpdate(outbound);
+  assertVerdictCase(outboundUpd, "[outbound link] the run");
+  assert.equal(outboundUpd.status, 0, "a directory link inside $OUT whose resolved target is NOT one of the run's own"
+    + " directories must not be entered: the run's verdict is about the run, and following the link makes it inherit"
+    + " the verdict of a tree it does not own (reference/output-contract.md, \"The run's output directory's parent, and"
+    + " every sibling of that parent, can never supply the run's own document\"). The refused document is genuinely"
+    + " refused by gateVerdict (" + causes + " causes), so exit 2 here is the foreign verdict leaking in."
+    + " Observed: " + updateDump(outboundUpd) + "\n  outbound document: " + join(outTarget, "notes.md"));
+  assert.ok(outboundUpd.recorded, "the clean run must record. " + updateDump(outboundUpd));
 });
 
 // ===========================================================================

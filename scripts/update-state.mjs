@@ -321,27 +321,43 @@ function toV2(state) {
   return next;
 }
 
+// Two ways an entry leaves the index here: it aged out, or it has no usable
+// lastSeen at all. The second is what a version-1 entry with neither lastSeen
+// nor firstSeen becomes, and it used to vanish between the state read and the
+// state write with nothing on stderr (D11). The aged-out kind is the retention
+// rule working as documented; the dateless kind is a drop the run must name,
+// so this returns both lists.
 function retained(items, now) {
   const keep = [];
+  const undated = [];
   for (const it of items) {
     const seen = validDate(it && it.lastSeen);
-    if (!seen) continue;
+    if (!seen) {
+      undated.push(it);
+      continue;
+    }
     if ((now.getTime() - seen.getTime()) / DAY <= RETENTION_DAYS) keep.push(it);
   }
-  return keep;
+  return { keep, undated };
 }
 
-// The index is read as one entry per (date, title), and update is the command
-// that writes it: the invariant belongs here, on every write, not only on the
-// entries this batch happens to append. A state carrying a pair an older run
-// left behind used to be rewritten with the pair intact, so the delivered index
-// could hold several entries for one story on one day even though nothing reads
-// it that way. Each key keeps exactly one entry - the sighting with the newest
+// The index is read as one entry per (date, title), and both commands that write
+// it - plan and update - hold it: the invariant belongs here, on every write,
+// not only on the entries update's batch happens to append. A state carrying a
+// pair an older run left behind used to be rewritten with the pair intact, so
+// the delivered index could hold several entries for one story on one day even
+// though nothing reads it that way. Each key keeps exactly one entry - the sighting with the newest
 // lastSeen, with its own fields - so the surviving entry is the one the index is
 // actually read by; the alternative, keeping the first entry, would keep a stale
 // lastSeen and let a re-reported story read as aged. The first appearance keeps
 // its position and two equal timestamps keep the entry already stored, so the
 // surviving order is the order the index was built in.
+//
+// The survivor also carries the UNION of the pair's watch flags. The watchlist
+// is derived from the surviving entry alone (buildWatchlist), so keeping one
+// sighting's flag would let a title leave the list even though a watch-flagged
+// sighting was retained - contradicting the rule buildWatchlist states below
+// (VF-1: measured 4 of 8 watchlist titles leaving after a collapse).
 function dedupeItems(items) {
   const at = new Map();
   const out = [];
@@ -353,9 +369,14 @@ function dedupeItems(items) {
       out.push(it);
       continue;
     }
-    const heldSeen = validDate(out[seen] && out[seen].lastSeen);
+    const held = out[seen];
+    const heldSeen = validDate(held && held.lastSeen);
     const thisSeen = validDate(it && it.lastSeen);
-    if (thisSeen && (!heldSeen || thisSeen.getTime() > heldSeen.getTime())) out[seen] = it;
+    const newest = thisSeen && (!heldSeen || thisSeen.getTime() > heldSeen.getTime()) ? it : held;
+    const watched = Boolean((held && held.watch) || (it && it.watch));
+    out[seen] = watched && !(newest && newest.watch)
+      ? Object.assign({}, newest, { watch: true })
+      : newest;
   }
   return out;
 }
@@ -497,7 +518,17 @@ function main() {
             + 'A baseline in the future can never be covered: correct lastBriefingAt in ' + statePath
             + ' to a past instant, or delete the state file to start fresh.\n');
         }
-        const payload = Object.assign({}, state, { plannedWindow: window });
+        // plan rewrites this same file, so the (date,title) invariant belongs on
+        // this write too, not only on update's (D10). Retention stays update's job:
+        // plan collapses a duplicate key, it does not drop a sighting for age.
+        const planItems = Array.isArray(state.items) ? dedupeItems(state.items) : state.items;
+        const planCollapsed = Array.isArray(state.items) ? state.items.length - planItems.length : 0;
+        if (planCollapsed) {
+          process.stderr.write('update-state: the stored item index in ' + statePath + ' held ' + planCollapsed
+            + ' duplicate ' + (planCollapsed === 1 ? 'entry' : 'entries') + ' sharing a (date,title) key with another entry, '
+            + 'so the index written back keeps one entry per key - the sighting carrying the newest lastSeen, with its own fields.\n');
+        }
+        const payload = Object.assign({}, state, { plannedWindow: window, items: planItems });
         // plan and update are read-modify-write passes over the same file and
         // must not run concurrently. plan holds a single field to add, so it
         // re-reads the file immediately before the write and refuses when
@@ -704,7 +735,16 @@ function main() {
   // Retention first, then the (date,title) invariant: an aged-out sighting is
   // dropped before the pair is compared, so a pair whose older half is outside
   // the window collapses to the surviving half rather than to a dropped one.
-  const retainedItems = retained(state.items, now);
+  const { keep: retainedItems, undated } = retained(state.items, now);
+  if (undated.length) {
+    // Named, because the entry disappears from the index this write produces:
+    // a state that quietly shrank cannot be told from one that lost data, and
+    // this is the only place the drop is visible (D11).
+    process.stderr.write('update-state: dropped ' + undated.length + ' stored '
+      + (undated.length === 1 ? 'entry' : 'entries') + ' from ' + statePath
+      + ' with no usable lastSeen (neither lastSeen nor firstSeen can date it): '
+      + undated.map((it) => (it && it.title) || '(untitled)').join(', ') + '.\n');
+  }
   const items = dedupeItems(retainedItems);
   const collapsed = retainedItems.length - items.length;
   if (collapsed) {
@@ -725,7 +765,11 @@ function main() {
   // same batch already appended - one batch that carries a line twice used to
   // append it twice, so the (date,title) index could not be read as "one entry
   // per story per day".
-  const held = new Set(items.map((it) => String(it.date || '') + '\u0000' + String(it.title || '')));
+  // A map, not a set: the entry itself is needed so an incoming watch-flagged
+  // line can upgrade the flag of a title the index already holds for the day.
+  const byKey = new Map(items.map((it) => [
+    String((it && it.date) || '') + '\u0000' + String((it && it.title) || ''), it,
+  ]));
   let alreadyHeld = 0;
   for (const item of incoming) {
     const entry = {
@@ -742,11 +786,16 @@ function main() {
       lastSeen: nowIso,
     };
     const key = entry.date + '\u0000' + entry.title;
-    if (held.has(key)) {
+    const existing = byKey.get(key);
+    if (existing !== undefined) {
       alreadyHeld++;
+      // The flag is unioned, never overwritten: a run's own Watchlist line for a
+      // title already held for the day must still put the title on the derived
+      // watchlist (VF-1), while a plain re-sighting leaves a watched entry alone.
+      if (entry.watch && existing && !existing.watch) existing.watch = true;
       continue;
     }
-    held.add(key);
+    byKey.set(key, entry);
     items.push(entry);
   }
   if (alreadyHeld) {

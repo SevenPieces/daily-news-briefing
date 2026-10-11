@@ -155,6 +155,58 @@ function curlBuffer(url, ms) {
   return execFileSync('curl', ['-sS', '-f', '-m', seconds, '-L', '-H', 'User-Agent: Mozilla/5.0 (X11; Linux x86_64) daily-news-briefing', '--', url], { maxBuffer: 16 * 1024 * 1024 });
 }
 
+// The response's bytes, capped WHILE they are read. A declared content-length
+// is only a claim and a chunked response makes none, so the running total is
+// enforced as the stream arrives - the same read scripts/fetch-page.mjs's
+// readBodyCapped performs. Reading the body first and measuring it afterwards
+// allocated whatever the host sent: measured, a local origin streaming 128MiB
+// with no length declaration moved the whole body across the wire and took the
+// child's peak RSS to ~489MiB before the cap was applied, and a feed that is
+// merely large rather than hostile has the same shape. Cancelling the reader
+// and aborting the request tears the connection down, so the origin stops near
+// the cap instead of finishing the transfer.
+async function readBodyCapped(res, abort) {
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let length = 0;
+    for (;;) {
+      let step;
+      try {
+        step = await reader.read();
+      } catch (err) {
+        try { await reader.cancel(); } catch { /* the stream is already gone */ }
+        throw err;
+      }
+      if (step.done) break;
+      const value = step.value;
+      if (!value) continue;
+      length += value.byteLength;
+      if (length > FEED_MAX_BYTES) {
+        try { await reader.cancel(); } catch { /* the stream is already gone */ }
+        if (abort) abort();
+        const err = new Error('feed body exceeds the ' + FEED_MAX_BYTES + '-byte cap (stopped reading at '
+          + length + ' bytes)');
+        err.oversize = true;
+        throw err;
+      }
+      chunks.push(Buffer.from(value));
+    }
+    return Buffer.concat(chunks, length);
+  }
+  if (typeof res.arrayBuffer === 'function') {
+    // No stream handle, so the cap can only be a refusal after the fact.
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.length > FEED_MAX_BYTES) {
+      const err = new Error('feed body ' + buffer.length + ' bytes exceeds the ' + FEED_MAX_BYTES + '-byte cap');
+      err.oversize = true;
+      throw err;
+    }
+    return buffer;
+  }
+  throw new Error('response carried no readable body');
+}
+
 async function fetchText(url, ms) {
   try {
     const ctl = new AbortController();
@@ -168,22 +220,17 @@ async function fetchText(url, ms) {
       // A 404/500 body is not a feed. The status is authoritative, so it must
       // not reach the parser, nor be retried through curl as content.
       if (!res.ok) throw httpError(res.status, res.statusText, url);
-      // The curl path is bounded by maxBuffer; this one buffered whatever the
-      // host sent. A declared length over the cap is refused before a byte of
-      // the body is read, so an unbounded feed cannot exhaust the run's memory.
+      // The cheap refusal first: a declared length over the cap is answered
+      // without reading a byte of the body. The cap is enforced again while the
+      // body streams, so a response that declares nothing - or understates what
+      // it sends - is stopped at the cap too.
       const declared = Number(res.headers.get('content-length'));
       if (Number.isFinite(declared) && declared > FEED_MAX_BYTES) {
         const err = new Error('feed body ' + declared + ' bytes exceeds the ' + FEED_MAX_BYTES + '-byte cap');
         err.oversize = true;
         throw err;
       }
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.length > FEED_MAX_BYTES) {
-        const err = new Error('feed body ' + buf.length + ' bytes exceeds the ' + FEED_MAX_BYTES + '-byte cap');
-        err.oversize = true;
-        throw err;
-      }
-      return decodeBuffer(buf);
+      return decodeBuffer(await readBodyCapped(res, () => ctl.abort()));
     } finally {
       clearTimeout(timer);
     }
@@ -245,11 +292,38 @@ async function collect(feed, ms) {
   } catch (err) {
     record.status = 'error';
     record.error = String((err && err.message) || err);
+    // A body refused for exceeding the cap is named on stderr as well as in the
+    // record: with --out the payload (and its feeds[].error) goes to a file, so
+    // a refusal that reached no stream would read as a silent empty run. Only
+    // the size refusal is echoed here, so the "one line when every feed failed"
+    // outage convention for ordinary failures is untouched.
+    if (err && err.oversize) {
+      process.stderr.write('fetch-feeds: ' + feed.url + ': ' + record.error + '\n');
+    }
   }
   return { record, items };
 }
 
+// The flags this collector accepts. Every other option is refused by name: a
+// misspelled or unknown flag used to be ignored, so `--only --feed URL` (the
+// singular --feed) fetched nothing, printed an empty payload and exited 0 - a
+// whole discovery run that was a no-op indistinguishable from a quiet news day
+// (D12). --only and --feeds are the legitimate pair, and both stay accepted.
+const VALUE_FLAGS = ['--since', '--out', '--feeds', '--timeout'];
+
+function refuseUnknownFlags(argv) {
+  for (const a of argv) {
+    if (a === '--only' || VALUE_FLAGS.includes(a)) continue;
+    if (a.startsWith('--')) {
+      process.stderr.write('fetch-feeds: unknown option ' + a + '; the flags are '
+        + '--since, --out, --feeds, --timeout and --only\n');
+      process.exit(2);
+    }
+  }
+}
+
 async function main() {
+  refuseUnknownFlags(process.argv.slice(2));
   const timeoutRaw = arg('--timeout', '20000');
   const ms = Number(timeoutRaw);
   if (!Number.isFinite(ms) || ms <= 0 || !Number.isInteger(ms)) {

@@ -101,6 +101,54 @@ function curlJson(url, ms) {
   return JSON.parse(out);
 }
 
+// The response's bytes, capped WHILE they are read, as scripts/fetch-page.mjs
+// and fetch-feeds.mjs do. A declared content-length is only a claim and a
+// chunked response makes none, so the running total is enforced as the stream
+// arrives; the alternative buffered the whole body and measured it after, which
+// is what the cap exists to prevent. Cancelling the reader and aborting the
+// request tears the connection down, so the origin stops near the cap.
+async function readBodyCapped(res, abort) {
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let length = 0;
+    for (;;) {
+      let step;
+      try {
+        step = await reader.read();
+      } catch (err) {
+        try { await reader.cancel(); } catch { /* the stream is already gone */ }
+        throw err;
+      }
+      if (step.done) break;
+      const value = step.value;
+      if (!value) continue;
+      length += value.byteLength;
+      if (length > QUOTE_MAX_BYTES) {
+        try { await reader.cancel(); } catch { /* the stream is already gone */ }
+        if (abort) abort();
+        const err = new Error('quote body exceeds the ' + QUOTE_MAX_BYTES + '-byte cap (stopped reading at '
+          + length + ' bytes)');
+        err.oversize = true;
+        throw err;
+      }
+      chunks.push(Buffer.from(value));
+    }
+    return Buffer.concat(chunks, length);
+  }
+  if (typeof res.arrayBuffer === 'function') {
+    // No stream handle, so the cap can only be a refusal after the fact.
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.length > QUOTE_MAX_BYTES) {
+      const err = new Error('quote body ' + buffer.length + ' bytes exceeds the ' + QUOTE_MAX_BYTES + '-byte cap');
+      err.oversize = true;
+      throw err;
+    }
+    return buffer;
+  }
+  throw new Error('response carried no readable body');
+}
+
 // Some hosts (for example push2.eastmoney.com) reject Node fetch with
 // "other side closed" but accept curl, so every request falls back to curl
 // before it is reported unavailable.
@@ -114,20 +162,20 @@ async function getJson(url, ms) {
         headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) daily-news-briefing' },
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      // As in fetch-feeds: the curl path is bounded, this one was not.
+      // The cheap refusal first: a declared length over the cap is answered without
+      // reading a byte of the body. The cap is then enforced WHILE the body is
+      // read (readBodyCapped), because a declared length is only a claim and a
+      // chunked response makes none - as in fetch-feeds, this used to buffer
+      // whatever the host sent and measure it afterwards. The measurement is the
+      // body's BYTES, not its UTF-16 length: a multibyte body was under-counted.
       const declared = Number(res.headers.get('content-length'));
       if (Number.isFinite(declared) && declared > QUOTE_MAX_BYTES) {
         const err = new Error('quote body ' + declared + ' bytes exceeds the ' + QUOTE_MAX_BYTES + '-byte cap');
         err.oversize = true;
         throw err;
       }
-      const text = await res.text();
-      if (text.length > QUOTE_MAX_BYTES) {
-        const err = new Error('quote body ' + text.length + ' bytes exceeds the ' + QUOTE_MAX_BYTES + '-byte cap');
-        err.oversize = true;
-        throw err;
-      }
-      return JSON.parse(text);
+      const buf = await readBodyCapped(res, () => ctl.abort());
+      return JSON.parse(buf.toString('utf8'));
     } finally {
       clearTimeout(timer);
     }
@@ -203,7 +251,25 @@ async function fromEastmoney(id, def, ms) {
   }
 }
 
+// The flags this collector accepts. Every other option is refused by name: an
+// unknown flag used to be ignored, so `collect-markets --bogus` collected the
+// whole default instrument set and exited 0, indistinguishable from the run the
+// caller meant to ask for (D12).
+const VALUE_FLAGS = ['--out', '--instruments', '--timeout'];
+
+function refuseUnknownFlags(argv) {
+  for (const a of argv) {
+    if (VALUE_FLAGS.includes(a)) continue;
+    if (a.startsWith('--')) {
+      process.stderr.write('collect-markets: unknown option ' + a + '; the flags are '
+        + '--out, --instruments and --timeout\n');
+      process.exit(2);
+    }
+  }
+}
+
 async function main() {
+  refuseUnknownFlags(process.argv.slice(2));
   const ms = Number(arg('--timeout', '20000'));
   const out = arg('--out', '');
   const selected = arg('--instruments', '').split(',').map((s) => s.trim()).filter(Boolean);

@@ -66,6 +66,23 @@ language. The renderer treats any paragraph opening with a bracket as the quiet
 block, so the marker is what marks it; a run has written
 `(quiet - 今日无重要新闻)`, which mixes the two languages and is not the form.
 
+## Fenced blocks
+
+A line whose first non-space run is three or more backticks or tildes opens a
+code fence. It may be indented up to three spaces, and the info string after it
+may contain backticks and tildes on a tilde fence (a backtick fence's info
+string may not contain a backtick). Every line up to the fence that ends the
+block is inert: a fenced line is never structure - never a `## ` section, never
+a `### ` aspect, never a story line, never counted and never indexed - and the
+renderer draws it as a code block. Quoting a section shape or a story line
+inside a fence is therefore safe; writing one outside a fence is not.
+
+An unclosed fence is refused: both gates and `md-to-items.mjs` exit non-zero
+naming the line the fence opened on, because every line after it would read as
+inert and a gate could otherwise pass a briefing it never read. A stray opening
+fence is not a formatting choice - it changes the structure, the counts and the
+exit code - so close it or delete it before the run finishes.
+
 ## Story line grammar
 
 Every story is exactly one Markdown list item:

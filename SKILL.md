@@ -517,6 +517,12 @@ nothing else, written in the section's own language.
 `(无重大新闻)` under China.
 Never a mixed form such as `(quiet - 今日无重要新闻)`.
 
+A fenced block is inert: a line opening with three or more backticks or tildes
+starts a code fence, and every fenced line is never structure, never a heading
+and never counted - the renderer draws it as a code block. An unclosed fence is
+refused by both gates and by `md-to-items.mjs`, naming the line it opened on,
+so never leave a stray fence in the Markdown.
+
 ## 6. Quality gate
 
 - Window matches the rule: previous briefing's start to this briefing's start,

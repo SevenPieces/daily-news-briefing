@@ -5,7 +5,7 @@
 // Exit: 0 OK; 1 the briefing violates a rule; 2 usage, an unreadable file, or a
 // briefing whose section grammar this gate cannot account for.
 import { readFileSync } from 'node:fs';
-import { describeProblems, isStoryLine, looksLikeStory, sectionOf, sourceRef, structureProblems } from './lib/sections.mjs';
+import { describeRefusals, fenceScan, isStoryLine, looksLikeStory, sectionOf, sourceRef, refusalProblems } from './lib/sections.mjs';
 
 const file = process.argv[2];
 if (!file) { console.error('usage: check-diversity.mjs <briefing.md>'); process.exit(2); }
@@ -20,16 +20,24 @@ try {
 }
 
 // A heading this gate cannot map used to leave its whole section unchecked
-// while the gate still printed DIVERSITY: OK. Refuse the structure instead.
-const structure = structureProblems(md);
-if (structure.length) {
+// while the gate still printed DIVERSITY: OK. Refuse the structure instead. The
+// refusals are the same list check-provenance uses, so both gates refuse exactly
+// the same documents: an unclosed fence, an indented heading or story line, an
+// aspect heading outside the contract's closed set, a declared aspect heading
+// that is missing, and a Coverage note whose lines break its shape.
+// Same reading as check-provenance: a heading indented up to three spaces is
+// recognised rather than refused; the four-space case is a code block and is
+// refused, because the story under it belongs to no story section.
+const refusals = refusalProblems(md).filter((p) => p.kind !== 'indented-heading');
+if (refusals.length) {
   console.error('check-diversity: the briefing does not match the output contract:');
-  for (const l of describeProblems(structure)) console.error('  ' + l);
+  for (const l of describeRefusals(refusals)) console.error('  ' + l);
   console.error('  "## " headings must be contract sections (Top stories, Global, China,'
     + ' Watchlist, Market snapshot, Coverage note, Sources, in either language);'
-    + ' aspects sit under Global and China; the Coverage note is paragraphs plus at most'
-    + ' one "### Additional notes / 补充说明"; and only Top stories, Global, China and'
-    + ' the Watchlist carry story lines.');
+    + ' aspects sit under Global and China; every declared aspect heading is present,'
+    + ' quiet or not; a fenced line is inert; the Coverage note is "- " bullets of at'
+    + ' most 200 characters plus at most one "### Additional notes / 补充说明"; and only'
+    + ' Top stories, Global, China and the Watchlist carry story lines.');
   process.exit(2);
 }
 
@@ -43,9 +51,15 @@ const stats = {
 // section was never checked at all.
 const unparsed = [];
 let section = null, aspect = null, lineNo = 0;
-for (const line of md.split(/\r?\n/)) {
+const scan = fenceScan(md);
+for (const line of scan.lines) {
   lineNo++;
-  const h2 = /^##\s+(.*)$/.exec(line);
+  if (scan.inert[lineNo - 1]) continue;
+  // F31: an indented heading is read as the heading it was meant to be; the
+  // gates refuse the indentation itself, but the section counts stay the
+  // document's own.
+  const heading = line.replace(/^[ \t]+/, '');
+  const h2 = /^##\s+(.*)$/.exec(heading);
   if (h2) {
     // Top stories are a selection of stories that already appear in an aspect,
     // so only the two section headings are counted here - counting the digest
@@ -55,7 +69,7 @@ for (const line of md.split(/\r?\n/)) {
     aspect = null;
     continue;
   }
-  const h3 = /^###\s+(.*)$/.exec(line);
+  const h3 = /^###\s+(.*)$/.exec(heading);
   if (h3) { aspect = h3[1].trim(); continue; }
   if (!section || !looksLikeStory(line)) continue;
   const outlet = isStoryLine(line) ? sourceRef(line) : null;

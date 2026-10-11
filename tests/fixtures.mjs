@@ -70,22 +70,33 @@ export function briefing(o = {}) {
   for (let i = 0; i < globalStories; i++) lines.push(story.global(`Synthetic global economy story ${i + 1}`, i));
   lines.push('### Politics');
   lines.push(story.global('Synthetic global politics story 1', 1));
+  // Every declared aspect heading is present, quiet or not (F1b): a briefing
+  // that stopped at Politics has dropped the rest of Global, and the quiet
+  // aspects carry the marker so they change no count.
+  for (const aspect of ['Business', 'Tech', 'Foreign affairs', 'Military', 'Social']) {
+    lines.push('### ' + aspect, '(quiet - no significant news today)');
+  }
   lines.push('');
   lines.push('## China / 中国');
   lines.push('### 经济');
   for (let i = 0; i < chinaStories; i++) lines.push(story.china(`合成中国经济新闻 ${i + 1}`, i));
   lines.push('### 时政');
   lines.push(story.china('合成中国时政新闻 1', 1));
+  for (const aspect of ['商业', '科技', '外交', '军事', '社会']) {
+    lines.push('### ' + aspect, '(无重大新闻)');
+  }
   lines.push('');
   if (watchlist > 0) {
     lines.push('## Watchlist / 持续关注');
     for (let i = 0; i < watchlist; i++) lines.push(story.global(`Synthetic watched story ${i + 1}`, i + 1));
     lines.push('');
   }
+  // The Coverage note is plain "- Label: value" bullets (F40/F14): the marker
+  // and the indent come from the list, never from the writer.
   lines.push('## Coverage note / 覆盖说明');
-  lines.push(`Window: Last briefing 2026-09-29 - covering latest 23.8h (2026-09-29 08:39 -> ${date} 08:30 Asia/Shanghai).`);
-  lines.push(`Story lines: ${topStories + globalStories + 1 + chinaStories + 1 + watchlist} | full: 4 | feed: 2 | link: 0.`);
-  lines.push(o.quietLine ?? 'Quiet aspects: none.');
+  lines.push(`- Window: Last briefing 2026-09-29 - covering latest 23.8h (2026-09-29 08:39 -> ${date} 08:30 Asia/Shanghai).`);
+  lines.push(`- story lines: ${topStories + globalStories + 1 + chinaStories + 1 + watchlist} | full: 4 | feed: 2 | link: 0.`);
+  lines.push(o.quietLine ?? '- Quiet aspects: none.');
   if (o.coverageSubheading) {
     lines.push('### Additional notes / 补充说明');
     lines.push('- A note bullet, not a story line: it carries no source reference and no bold headline.');

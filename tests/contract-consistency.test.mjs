@@ -124,17 +124,21 @@ test('the plan JSON field list is the whole object, not an excerpt (F7, F33)', (
     'the truncated field list must be gone');
 });
 
-test('the coverage-note example matches the gate that prints the counts (F8)', () => {
+// F8 retargeted by the 2026-10-11 fix round (F51). The location this test watches
+// is the block introduced by the sentence that quotes the gate shape, and the gate
+// prints no trailing period: byte-exact gate output ends 'link: 0'. The note's own
+// bulleted example keeps its period and is covered by the F40 test.
+test('the gate-shape block matches the gate output byte for byte (F8, F51)', () => {
   const contract = doc('reference/output-contract.md');
-  // Regression: the example capitalised "Story lines" while
-  // check-provenance.mjs prints "story lines", so the delivered note - which is
-  // copied from the gate - disagreed with the contract's own example.
+  // Regression: the example capitalised 'Story lines' while check-provenance.mjs
+  // prints 'story lines', so the delivered note - copied from the gate - disagreed
+  // with the contract's own example. The example now carries the gate's first line
+  // exactly: lower case and with no trailing period.
   assert.ok(!/Story lines: \d/.test(contract),
     'the example must not capitalise a figure the gate prints in lower case');
-  assert.match(contract, /^ {4}story lines: \d+ \| full: \d+ \| feed: \d+ \| link: \d+\.$/m,
-    'the example must show the gate\'s own first line verbatim');
+  assert.match(contract, /^ {4}story lines: \d+ \| full: \d+ \| feed: \d+ \| link: \d+$/m,
+    'the gate-shape block must show the gate own first line verbatim, with no trailing period');
 });
-
 test('the coverage note really is printed in the example\'s shape by the gate (F8)', (t) => {
   const dir = tempDir(t);
   const md = readText(join(SKILL_ROOT, 'examples', 'sample-briefing.md'));

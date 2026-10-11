@@ -226,8 +226,9 @@ JSON's `window.since` field, the announced window's start, not the shell's
 clock.
 
 ~~~sh
+SINCE=$(node "$SKILL/scripts/update-state.mjs" plan --state "$OUT/briefing-state.json" --run-start "$STAGE/.run-start" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).window.since))')
 node "$SKILL/scripts/collect-markets.mjs" --out "$OUT/.markets.json"
-node "$SKILL/scripts/fetch-feeds.mjs" --since <SINCE> --out "$OUT/.feeds.json"
+node "$SKILL/scripts/fetch-feeds.mjs" --since "$SINCE" --out "$OUT/.feeds.json"
 ~~~
 
 Both collectors exit non-zero when they collected nothing at all - every feed
@@ -457,8 +458,11 @@ is the run's own actions, not a guess: if you cannot say which files the run
 itself wrote, run the sweep.
 
 The command lists every file under the working directory changed since Step 1,
-with `$OUT` pruned; empty output is the pass. The sweep is run-scoped: its
-candidates are the paths this run itself wrote, and nothing else. Each path
+with `$OUT` pruned; empty output is the pass. The command cannot know who wrote
+what, so it prints **any** newer path outside `$OUT`, including foreign paths
+this run never touched - a foreign path in its output is expected, not a defect.
+The sweep's **verdict** is run-scoped: the only path it acts on is a path this
+run itself wrote. Each path
 printed is a candidate, not a verdict: delete the ones this run wrote - they are
 scratch, and Step 1 confines scratch to `$STAGE` - and leave alone any path this
 run cannot account for, because it is a foreign path the run does not touch:
@@ -474,7 +478,10 @@ files, because a file re-materialised by a shell copy follows the umask rather
 than the writer:
 
 ~~~sh
-chmod 600 "${OUT:?}/.markets.json" "${OUT:?}/.feeds.json" "${OUT:?}/.items.json" "${OUT:?}/briefing-state.json" "${OUT:?}/.fetch-ledger.json" "${OUT:?}/.run-report.md" "${OUT:?}/.state-seed.json"
+chmod 600 "${OUT:?}/.markets.json" "${OUT:?}/.feeds.json" "${OUT:?}/.items.json" "${OUT:?}/briefing-state.json" "${OUT:?}/.fetch-ledger.json"
+[ -f "${OUT:?}/.run-report.md" ] && chmod 600 "${OUT:?}/.run-report.md"
+[ -f "${OUT:?}/.state-seed.json" ] && chmod 600 "${OUT:?}/.state-seed.json"
+true
 ~~~
 
 Then, and only then, delete the run's staging directory and the seed copies.

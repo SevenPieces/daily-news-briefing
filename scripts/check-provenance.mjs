@@ -9,13 +9,18 @@
 // md-to-items.mjs indexes by, so a counted line cannot vanish from the state
 // index unnoticed.
 //
+// It also prints a distinct-stories figure on its first line (F13), computed
+// the way the run above the 20-25 band states it: unique story titles across Top
+// stories, Global and China, with a Watchlist entry not counting.
+//
 // Usage: node check-provenance.mjs <briefing.md>
-// Exit: 0 OK; 1 a story line violates a gate rule; 2 usage, an unreadable file,
-// or a briefing whose section grammar this gate cannot account for (a refusal
-// to evaluate, distinct from a briefing that violates a rule).
+// Exit: 0 OK; 1 a story line violates a gate rule, or the briefing has no story
+// lines at all; 2 usage, an unreadable file, or a briefing whose section grammar
+// this gate cannot account for (a refusal to evaluate, distinct from a briefing
+// that violates a rule).
 
 import { readFileSync } from 'node:fs';
-import { STORY_SECTIONS, describeProblems, hasSourceRef, isStoryLine, looksLikeStory, sectionOf, structureProblems } from './lib/sections.mjs';
+import { STORY_SECTIONS, describeRefusals, distinctStoryTitles, fenceScan, hasSourceRef, isStoryLine, looksLikeStory, refusalProblems, sectionOf } from './lib/sections.mjs';
 
 const file = process.argv[2];
 if (!file) { console.error('usage: check-provenance.mjs <briefing.md>'); process.exit(2); }
@@ -33,21 +38,6 @@ const ANY_MARKER = /\[prov:(full|feed|link)\]/g;      // count every marker, to 
 // the end of the line, so trailing tags after the marker are accepted.
 const ENDS_WITH = /\[prov:(full|feed|link)\];?(?:\s+#[A-Za-z0-9_-]+)*\s*$/;
 
-// Structure first: a heading this gate cannot map, a stray sub-heading or a
-// story-shaped bullet in a section that holds no stories used to slip through,
-// because whatever the exclusion list did not match was simply skipped.
-const structure = structureProblems(md);
-if (structure.length) {
-  console.error('check-provenance: the briefing does not match the output contract:');
-  for (const l of describeProblems(structure)) console.error('  ' + l);
-  console.error('  "## " headings must be contract sections (Top stories, Global, China,'
-    + ' Watchlist, Market snapshot, Coverage note, Sources, in either language);'
-    + ' aspects sit under Global and China; the Coverage note is paragraphs plus at most'
-    + ' one "### Additional notes / 补充说明"; and only Top stories, Global, China and'
-    + ' the Watchlist carry story lines.');
-  process.exit(2);
-}
-
 const counts = { full: 0, feed: 0, link: 0 };
 const missing = [];
 const unsourced = [];
@@ -60,9 +50,16 @@ let sectionKey = null;         // the mapped section, or null outside a story se
 
 // Split the way lib/sections.mjs splits: a CRLF briefing used to leave '\r' on
 // every line, so no '## ' heading matched and the gate reported zero story
-// lines with PROVENANCE: OK while the renderer published every story.
-md.split(/\r?\n/).forEach((line, i) => {
-  const h2 = /^##\s+(.*)$/.exec(line);
+// lines with PROVENANCE: OK while the renderer published every story. Fenced
+// lines are inert, so a quoted story shape is not counted.
+const scan = fenceScan(md);
+scan.lines.forEach((line, i) => {
+  if (scan.inert[i]) return;
+  // F31: an indented heading is read as the heading it was meant to be. The
+  // gates refuse the indentation, but the count must still be the document's
+  // own, never a shorter one invented by absorbing the section.
+  const heading = line.replace(/^[ \t]+/, '');
+  const h2 = /^##\s+(.*)$/.exec(heading);
   if (h2) { section = h2[1].trim(); sectionKey = sectionOf(section); return; }
   if (!sectionKey || !STORY_SECTIONS.has(sectionKey)) return;
 
@@ -86,11 +83,43 @@ md.split(/\r?\n/).forEach((line, i) => {
 });
 
 const problems = missing.length + unsourced.length + misplaced.length + duplicated.length + malformed.length;
-// The printed buckets partition the total: every counted line lands in exactly
-// one of the three markers or one of the four failure lists, and a zero bucket
-// is omitted, so the numbers always add up.
+
+// Structure, after the counts: a heading this gate cannot map, a stray
+// sub-heading or a story-shaped bullet in a section that holds no stories used
+// to slip through, because whatever the exclusion list did not match was simply
+// skipped. The refusals also cover an unclosed fence (the rest of the document
+// would read as inert), the four-space indented block that is a code block
+// rather than a heading, an aspect heading outside the contract's closed set, a
+// declared aspect heading that is missing, and a Coverage note whose lines are
+// not "- " bullets or run past 200 characters.
+//
+// A heading indented up to three spaces is read, not refused: the recogniser
+// recognises it at its indent, so the aspect it names is checked against the
+// closed set rather than absorbed, and the document's own counts survive.
+//
+// The refusal is skipped when the document has no story lines at all (F45): an
+// empty file is refused as empty, which is the finding - a note shape complaint
+// about a document that is not a briefing would bury it.
+const refusals = refusalProblems(md).filter((p) => p.kind !== 'indented-heading');
+if (refusals.length && items > 0) {
+  console.error('check-provenance: the briefing does not match the output contract:');
+  for (const l of describeRefusals(refusals)) console.error('  ' + l);
+  console.error('  "## " headings must be contract sections (Top stories, Global, China,'
+    + ' Watchlist, Market snapshot, Coverage note, Sources, in either language);'
+    + ' aspects sit under Global and China; every declared aspect heading is present,'
+    + ' quiet or not; a fenced line is inert; the Coverage note is "- " bullets of at'
+    + ' most 200 characters plus at most one "### Additional notes / 补充说明"; and only'
+    + ' Top stories, Global, China and the Watchlist carry story lines.');
+  process.exit(2);
+}
+
+// The first line carries the counts and the distinct-stories figure (F13), both
+// from this gate so the note copies one source: "story lines" and its three
+// markers, then the unique titles across Top stories, Global and China.
+const distinct = distinctStoryTitles(md).size;
 console.log('story lines: ' + items + ' | full: ' + counts.full
   + ' | feed: ' + counts.feed + ' | link: ' + counts.link
+  + ' | distinct stories: ' + distinct
   + (malformed.length ? ' | malformed: ' + malformed.length : '')
   + (unsourced.length ? ' | unsourced: ' + unsourced.length : '')
   + (missing.length ? ' | unmarked: ' + missing.length : '')
@@ -119,6 +148,11 @@ if (duplicated.length) {
   console.log('  FAIL: ' + duplicated.length + ' story item(s) carry more than one marker');
   for (const d of duplicated.slice(0, 10)) console.log('    line ' + d.line + '  (' + d.markers + ')  ' + d.preview);
 }
-if (items === 0) console.log('  note: no story items found - is this a briefing?');
-console.log(problems === 0 ? 'PROVENANCE: OK' : 'PROVENANCE: FAIL');
-process.exit(problems === 0 ? 0 : 1);
+// A briefing with no story lines is a refusal, not a pass (F45): the per-line
+// conditions are vacuously satisfied by an empty set, so this gate used to print
+// "story lines: 0" and then PROVENANCE: OK and exit 0.
+if (items === 0) {
+  console.log('  FAIL: no story lines found - a briefing with nothing to count is not a briefing this gate can pass');
+}
+console.log(problems === 0 && items > 0 ? 'PROVENANCE: OK' : 'PROVENANCE: FAIL');
+process.exit(problems === 0 && items > 0 ? 0 : 1);

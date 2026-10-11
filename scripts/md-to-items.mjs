@@ -12,7 +12,7 @@
 
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { headingText, isHeading, isStoryLine, sectionOf, unknownHeadings } from './lib/sections.mjs';
+import { describeRefusals, fenceProblems, fenceScan, headingText, isHeading, isStoryLine, looksLikeStory, sectionOf, structureProblems, unknownHeadings } from './lib/sections.mjs';
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(name);
@@ -123,7 +123,9 @@ function main() {
 
   // A '## ' heading this parser cannot map used to drop every bullet under it
   // silently - the whole China section vanished from the index when the heading
-  // was written in Chinese alone. Refuse the run instead of losing stories.
+  // was written in Chinese alone. An unclosed fence is worse: every line after
+  // it would be skipped, so the index would silently lose whole sections. Refuse
+  // both instead of losing stories.
   const unknown = unknownHeadings(md);
   if (unknown.length) {
     process.stderr.write('md-to-items: unrecognised section heading(s): '
@@ -133,15 +135,38 @@ function main() {
       + ' an unmapped heading would silently drop its stories from the index.\n');
     process.exit(2);
   }
+  // An indented heading is read here as if it sat at column zero, so the index
+  // never silently drops a section the gates will refuse anyway: the refusal is
+  // the two gates' job, and this parser's job is to lose no story. An unclosed
+  // fence is the opposite case - every line after it would be skipped, so the
+  // index would lose whole sections without a word - and that is refused here.
+  const refusals = fenceProblems(md)
+    .concat(structureProblems(md).filter((p) => p.kind !== 'indented-heading'
+      && p.kind !== 'story-outside-story-section'));
+  if (refusals.length) {
+    process.stderr.write('md-to-items: the briefing does not match the output contract:\n');
+    for (const l of describeRefusals(refusals)) process.stderr.write('  ' + l + '\n');
+    process.stderr.write('  an unclosed code fence would make the rest of the document read'
+      + ' as inert, and a story line outside the four story sections has no home in the index.\n');
+    process.exit(2);
+  }
 
   const items = [];
   let lineNo = 0;
   let headlineLess = 0;
   let section = '';
   let aspect = '';
-  for (const raw of md.split(/\r?\n/)) {
+  const scan = fenceScan(md);
+  for (const raw of scan.lines) {
     lineNo++;
-    const line = raw.replace(/\s+$/, '');
+    // F2: a fenced line is inert - it is indexed from nowhere.
+    if (scan.inert[lineNo - 1]) continue;
+    const rawLine = raw.replace(/\s+$/, '');
+    // F31: an INDENTED HEADING is read here as the structure it was meant to be
+    // - indexing nothing is the silent drop this module exists to prevent. An
+    // indented bullet stays an indented bullet: it is a sub-note, never a story.
+    const indented = /^[ \t]+/.test(rawLine) ? rawLine.replace(/^[ \t]+/, '') : rawLine;
+    const line = isHeading(indented, 2) || isHeading(indented, 3) ? indented : rawLine;
     if (isHeading(line, 2)) {
       const mapped = sectionOf(headingText(line));
       if (mapped === 'top') { section = 'global'; aspect = 'top'; }

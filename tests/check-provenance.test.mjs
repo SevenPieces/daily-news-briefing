@@ -9,9 +9,14 @@ import { briefing, scenario } from './fixtures.mjs';
 
 const SCRIPT = 'check-provenance.mjs';
 
-/** One-line story in a valid story section, so only the tested rule can fail. */
+/**
+ * One-line story in a valid story section, so only the tested rule can fail.
+ * The document is contract-shaped around the story: every declared aspect
+ * heading is present (F1b) and the Coverage note is "- " bullets (F40/F14), so
+ * the rule under test is the only one that can produce a non-zero exit.
+ */
 function doc(storyLines) {
-  return [
+  const lines = [
     '# Daily Briefing / 每日简报 - 2026-09-30',
     '_Asia/Shanghai - generated 2026-09-30 08:30_',
     '',
@@ -19,7 +24,17 @@ function doc(storyLines) {
     '### Economy',
     ...storyLines,
     '',
-  ].join('\n');
+  ];
+  for (const aspect of ['Politics', 'Business', 'Tech', 'Foreign affairs', 'Military', 'Social']) {
+    lines.push('### ' + aspect, '(quiet - no significant news today)');
+  }
+  lines.push('', '## China / 中国');
+  for (const aspect of ['经济', '时政', '商业', '科技', '外交', '军事', '社会']) {
+    lines.push('### ' + aspect, '(无重大新闻)');
+  }
+  lines.push('', '## Coverage note / 覆盖说明', '- Window: 2026-09-30 08:30 Asia/Shanghai.',
+    '- story lines: ' + storyLines.length + ' | full: 0 | feed: 0 | link: 0.', '');
+  return lines.join('\n');
 }
 
 /** The printed counts line, parsed into numbers. */
@@ -281,7 +296,7 @@ test('a story-shaped bullet in Market snapshot, the Coverage note or the Sources
   const bullet = (label) => '- **' + label + '** - structurally illegal. [src:BBC 2026-09-29 12:10](https://example.com/' + label + ') [prov:full]';
   const variants = [
     ['## Market snapshot', briefing().replace('## Global', bullet('Market-shaped') + '\n\n## Global'), 'Market-shaped'],
-    ['## Coverage note', briefing().replace('Quiet aspects: none.', 'Quiet aspects: none.\n' + bullet('Coverage-shaped')), 'Coverage-shaped'],
+    ['## Coverage note', briefing().replace('- Quiet aspects: none.', '- Quiet aspects: none.\n' + bullet('Coverage-shaped')), 'Coverage-shaped'],
     ['## Sources', briefing().replace('## Sources / 来源', '## Sources / 来源\n' + bullet('Sources-shaped')), 'Sources-shaped'],
   ];
   // Positive control: the untouched fixture is accepted, so "exit 2" below is
@@ -306,7 +321,7 @@ test('an indented bullet is never a story, in any bucket', (t) => {
   const indented = (label, url) => '  - **' + label + '** - [src:BBC 2026-09-29 12:10](' + url + ') [prov:full]';
   const md = briefing()
     .replace('| S&P 500 |', indented('Indented market', 'https://example.com/i1') + '\n| S&P 500 |')
-    .replace('Quiet aspects: none.', 'Quiet aspects: none.\n' + indented('Indented coverage', 'https://example.com/i2'))
+    .replace('- Quiet aspects: none.', '- Quiet aspects: none.\n' + indented('Indented coverage', 'https://example.com/i2'))
     .replace('- BBC - https://www.bbc.co.uk/news/articles/example-one', indented('Indented sources', 'https://example.com/i3') + '\n- BBC - https://www.bbc.co.uk/news/articles/example-one')
     .replace('### Politics', indented('Indented global', 'https://example.com/i4') + '\n### Politics');
   for (const label of ['Indented market', 'Indented coverage', 'Indented sources', 'Indented global']) {

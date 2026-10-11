@@ -34,6 +34,73 @@ const ALIASES = new Map([
 /** Sections that hold story lines; every other known section holds none. */
 export const STORY_SECTIONS = new Set(['top', 'global', 'china', 'watch']);
 
+// ---------------------------------------------------------------------------
+// Fences (F2). A fenced block is inert to every consumer: the gate that reads
+// structure from a fenced line would count a quoted section shape as a real
+// section, and the renderer would publish a quoted story line as a story card.
+// One toggle lives here, and every consumer asks it.
+// ---------------------------------------------------------------------------
+
+/**
+ * The fence a line opens, as {char, length, indent}, or null. CommonMark: three
+ * or more backticks or tildes, indented at most three spaces. The info string
+ * (the language after the fence) is allowed on the opener only - a closing
+ * fence carries nothing but the fence.
+ */
+export function fenceAt(line) {
+  const m = /^( {0,3})(\x60{3,}|~{3,})([^\x60~]*)$/.exec(line);
+  if (!m) return null;
+  const rest = m[3];
+  return { char: m[2][0], length: m[2].length, indent: m[1].length, info: rest.trim() };
+}
+
+/** Whether a line closes the open fence: same character, length >= the opener. */
+function closesFence(open, line) {
+  const m = /^( {0,3})(\x60{3,}|~{3,})\s*$/.exec(line);
+  return Boolean(m) && m[2][0] === open.char && m[2].length >= open.length;
+}
+
+/**
+ * The document split into lines plus its fence accounting. A fenced line is
+ * inert: it is never a heading, never a story line, never counted, never
+ * indexed. `inert` marks those lines; `fences` records every block with the
+ * line on which it opened; `unclosed` names the opening line of a fence that
+ * never closes - an unclosed fence has no defined end, so treating it as
+ * content-to-EOF would let a gate exit 0 on a document it cannot account for.
+ *
+ * Rendering is not affected: the renderer draws the fence as a code block, it
+ * simply never reads structure out of it.
+ */
+export function fenceScan(md) {
+  const lines = md.split(/\r?\n/);
+  const inert = new Array(lines.length).fill(false);
+  const fences = [];
+  const unclosed = [];
+  let open = null;
+  lines.forEach((line, i) => {
+    if (open) {
+      inert[i] = true;
+      if (closesFence(open, line)) { fences.push({ open: open.line, close: i + 1, char: open.char }); open = null; }
+      return;
+    }
+    const f = fenceAt(line);
+    if (!f) return;
+    inert[i] = true;
+    open = { char: f.char, length: f.length, line: i + 1 };
+  });
+  if (open) unclosed.push(open.line);
+  return { lines, inert, fences, unclosed };
+}
+
+/** Every fence problem, one per unclosed fence, naming the line it opened on. */
+export function fenceProblems(md) {
+  return fenceScan(md).unclosed.map((line) => ({
+    line,
+    kind: 'unclosed-fence',
+    text: 'a code fence opened here and never closed, so the rest of the document would read as inert',
+  }));
+}
+
 /** The heading text of a '## ' or '### ' line, or null if the line is neither. */
 export function headingText(line) {
   const m = /^(#{2,3})\s+(.*)$/.exec(line);
@@ -102,10 +169,15 @@ export function sourceRef(line) {
   return m ? m[1].trim() : null;
 }
 
-/** Every '## ' heading in document order, with its mapped section (may be null). */
+/**
+ * Every '## ' heading in document order, with its mapped section (may be null).
+ * Fenced lines are inert, so a quoted section shape is not a heading.
+ */
 export function headings(md) {
   const found = [];
-  md.split(/\r?\n/).forEach((line, i) => {
+  const scan = fenceScan(md);
+  scan.lines.forEach((line, i) => {
+    if (scan.inert[i]) return;
     const text = headingText(line);
     if (text === null || !isHeading(line, 2)) return;
     found.push({ line: i + 1, text, section: sectionOf(text) });
@@ -121,11 +193,246 @@ export function unknownHeadings(md) {
   return headings(md).filter((h) => h.section === null);
 }
 
+// ---------------------------------------------------------------------------
+// The contract's closed aspect set (F32) and its completeness rule (F1b).
+// reference/output-contract.md fixes both lists; a heading outside them is a
+// contract change, not a style choice, and a heading inside them is required
+// whether or not the aspect is quiet.
+// ---------------------------------------------------------------------------
+
+/** Global's seven declared aspects, in the contract's order. */
+export const GLOBAL_ASPECTS = ['Economy', 'Politics', 'Business', 'Tech', 'Foreign affairs', 'Military', 'Social'];
+
+/** China's seven declared aspects, in the contract's order. */
+export const CHINA_ASPECTS = ['经济', '时政', '商业', '科技', '外交', '军事', '社会'];
+
+/** The declared aspect list for a story section, or null for any other section. */
+export function contractAspects(section) {
+  if (section === 'global') return GLOBAL_ASPECTS;
+  if (section === 'china') return CHINA_ASPECTS;
+  return null;
+}
+
+/**
+ * Validate every '### ' heading under Global and China against the contract's
+ * closed set for its section. An aspect heading outside the set is named: a
+ * misspelled or invented aspect used to be indexed verbatim and pass every gate.
+ *
+ * @returns {{line: number, kind: string, text: string}[]}
+ */
+export function aspectProblems(md) {
+  const problems = [];
+  const scan = fenceScan(md);
+  let sectionKey = null;
+  scan.lines.forEach((line, i) => {
+    if (scan.inert[i]) return;
+    if (isHeading(line.trim(), 2)) { sectionKey = sectionOf(headingText(line.trim())); return; }
+    if (!isHeading(line.trim(), 3)) return;
+    const declared = contractAspects(sectionKey);
+    if (!declared) return;
+    // An indented aspect heading is refused by structureProblems, but it is still
+    // validated here so a misspelled aspect is named whichever column it sits in.
+    const text = headingText(line.trim());
+    if (!declared.includes(text)) {
+      problems.push({
+        line: i + 1,
+        kind: 'unknown-aspect',
+        text,
+        section: sectionKey === 'global' ? 'Global' : 'China / 中国',
+        expected: declared.join(', '),
+      });
+    }
+  });
+  return problems;
+}
+
+/**
+ * Every declared aspect heading must appear under its section, quiet or not
+ * (F1b). A heading the run never wrote is named with its section, so a silent
+ * omission cannot pass as a shorter briefing.
+ *
+ * What the rule does not do is invent an omission in a document that is not a
+ * briefing: a fragment with no Coverage note is read for the sections it
+ * declares, and a section that never appears at all is named as a missing
+ * section rather than as fourteen separate missing headings.
+ *
+ * @returns {{line: number, kind: string, text: string, section: string}[]}
+ */
+export function missingAspectProblems(md) {
+  const scan = fenceScan(md);
+  // The rule is a rule about a briefing: a document with no Coverage note is a
+  // fragment under construction, not a delivered briefing, and it is read for
+  // the sections it declares.
+  if (!scan.lines.some((line, i) => !scan.inert[i] && sectionOf(headingText(line.trim())) === 'coverage')) {
+    return [];
+  }
+  const seen = { global: [], china: [] };
+  let sectionKey = null;
+  scan.lines.forEach((line, i) => {
+    if (scan.inert[i]) return;
+    const heading = line.trim();
+    if (isHeading(heading, 2)) { sectionKey = sectionOf(headingText(heading)); return; }
+    if (!isHeading(heading, 3)) return;
+    if (sectionKey === 'global' || sectionKey === 'china') seen[sectionKey].push(headingText(heading));
+  });
+  const problems = [];
+  for (const [key, label] of [['global', 'Global'], ['china', 'China / 中国']]) {
+    // Only a section the briefing actually opened is checked: a factual absence
+    // is named once, and a heading the run dropped inside a section it did open
+    // is named by name.
+    if (seen[key].length === 0) continue;
+    const present = new Set(seen[key]);
+    for (const aspect of contractAspects(key)) {
+      if (!present.has(aspect)) {
+        problems.push({ line: 0, kind: 'missing-aspect', text: aspect, section: label });
+      }
+    }
+  }
+  return problems;
+}
+
+// ---------------------------------------------------------------------------
+// The Coverage note's shape (F40 gate half + F14). Every non-blank line in the
+// note is a plain '- ' bullet and none exceeds 200 characters. The positive half
+// of the rule was stated in prose and enforced by nothing: dash bullets, flush
+// prose and a 260-character line all passed both gates on 2026-10-11.
+// ---------------------------------------------------------------------------
+
+/** The note's character bound, from reference/output-contract.md. */
+export const NOTE_LINE_LIMIT = 200;
+
+/**
+ * Shape problems inside the Coverage note, each naming the offending line.
+ *
+ * @returns {{line: number, kind: string, text: string}[]}
+ */
+export function coverageNoteProblems(md) {
+  const problems = [];
+  const scan = fenceScan(md);
+  let inNote = false;
+  scan.lines.forEach((line, i) => {
+    if (scan.inert[i]) return;
+    if (isHeading(line, 2)) { inNote = sectionOf(headingText(line)) === 'coverage'; return; }
+    if (isHeading(line, 3)) return;      // the one blessed sub-heading is checked elsewhere
+    if (!inNote) return;
+    if (!line.trim()) return;
+    // An indented line is inert wherever it sits: an indented bullet is a
+    // sub-note, never a note line, so the note's shape rule does not reach it.
+    if (/^[ \t]/.test(line)) return;
+    if (!line.startsWith('- ')) {
+      problems.push({ line: i + 1, kind: 'coverage-note-not-bullet', text: line.trim().slice(0, 72) });
+      return;
+    }
+    if (line.length > NOTE_LINE_LIMIT) {
+      problems.push({
+        line: i + 1,
+        kind: 'coverage-note-too-long',
+        text: line.trim().slice(0, 72),
+        length: line.length,
+      });
+    }
+  });
+  return problems;
+}
+
+/** One line per coverage-note shape problem, naming the line and its cause. */
+export function describeCoverageNoteProblems(problems) {
+  return problems.map((p) => (p.kind === 'coverage-note-too-long'
+    ? 'line ' + p.line + '  the Coverage note line is ' + p.length + ' characters; no note line may exceed '
+      + NOTE_LINE_LIMIT + ': "' + p.text + '"'
+    : 'line ' + p.line + '  the Coverage note line is not a "- " bullet: "' + p.text + '"'));
+}
+
+/** One line per unknown/missing aspect problem. */
+export function describeAspectProblems(problems) {
+  return problems.map((p) => (p.kind === 'missing-aspect'
+    ? 'the declared aspect heading "' + p.text + '" is missing from ' + p.section
+      + ' - every declared aspect heading is present, quiet or not'
+    : 'line ' + p.line + '  aspect heading "' + p.text + '" is not one of ' + p.expected
+      + ' under ' + p.section));
+}
+
+/**
+ * The story line's headline: the bold text that opens it, or null when the line
+ * is not a story line. One reading of "the title", so the distinct-stories
+ * figure (F13) and the state index cannot disagree about what a story is.
+ */
+export function titleOf(line) {
+  const m = /^- \*\*(?!\s*\*\*)(.+?)\*\*/.exec(line);
+  return m ? m[1].trim() : null;
+}
+
+/**
+ * The distinct-stories figure (F13): unique story titles across Top stories,
+ * Global and China. A Watchlist entry does not count, and a story line repeated
+ * inside one of the three sections is one story though it is two story lines.
+ * Only lines the state index would take count - a story line carrying no [src:]
+ * reference never reaches the index, so it is not a story here either.
+ */
+export function distinctStoryTitles(md) {
+  const titles = new Set();
+  const scan = fenceScan(md);
+  let sectionKey = null;
+  scan.lines.forEach((line, i) => {
+    if (scan.inert[i]) return;
+    const heading = line.trim();
+    if (isHeading(heading, 2)) { sectionKey = sectionOf(headingText(heading)); return; }
+    if (isHeading(heading, 3)) return;
+    if (sectionKey !== 'top' && sectionKey !== 'global' && sectionKey !== 'china') return;
+    if (!isStoryLine(line) || !hasSourceRef(line)) return;
+    const title = titleOf(line);
+    if (title) titles.add(title);
+  });
+  return titles;
+}
+
+/**
+ * Every structural refusal both gates share, in one list: fence problems, the
+ * structure grammar, the aspect closed set, aspect completeness, and the
+ * Coverage note's shape. Each entry names the line it refuses (an absent
+ * declared heading has no line of its own and names its section instead).
+ *
+ * @returns {{line: number, kind: string, text: string, [k: string]: unknown}[]}
+ */
+export function refusalProblems(md) {
+  return fenceProblems(md)
+    .concat(structureProblems(md))
+    .concat(coverageNoteProblems(md))
+    .concat(aspectProblems(md))
+    .concat(missingAspectProblems(md));
+}
+
+/** One human-readable line per refusal problem, for a tool's stderr. */
+export function describeRefusals(problems) {
+  const shape = problems.filter((p) => p.kind.startsWith('coverage-note-'));
+  const aspect = problems.filter((p) => p.kind === 'unknown-aspect' || p.kind === 'missing-aspect');
+  const rest = problems.filter((p) => !shape.includes(p) && !aspect.includes(p));
+  return describeProblems(rest)
+    .concat(describeCoverageNoteProblems(shape))
+    .concat(describeAspectProblems(aspect));
+}
+
 // The Coverage note is paragraphs. One optional sub-heading is blessed - the
 // '### Additional notes / 补充说明' a real run used to hold Chinese-language
 // notes - and anything else there is a structural deviation, which no gate
 // caught before: a '###' and a bullet under it passed both gates on 2026-09-30.
 const COVERAGE_SUBHEADING = new Set(['additional notes', '补充说明']);
+
+/**
+ * The width of a line's leading whitespace in columns. The CommonMark boundary
+ * is four SPACES: 1-3 is an indented heading, 4+ is an indented code block, and
+ * a leading tab (one mark of indentation) is read as the heading it was meant to
+ * be rather than as a code block.
+ */
+function indentColumns(line) {
+  let columns = 0;
+  for (const ch of line) {
+    if (ch === ' ') { columns++; continue; }
+    if (ch === '\t') { columns += 1; continue; }
+    break;
+  }
+  return columns;
+}
 
 function subheadingAllowedInCoverage(text) {
   return text.split('/').map((half) => half.trim().toLowerCase())
@@ -142,20 +449,51 @@ function subheadingAllowedInCoverage(text) {
  */
 export function structureProblems(md) {
   const problems = [];
-  const lines = md.split(/\r?\n/);
+  const scan = fenceScan(md);
+  const lines = scan.lines;
   let sectionKey = null;
   let coverageSubheadingSeen = false;
 
   lines.forEach((line, i) => {
-    if (isHeading(line, 2)) {
-      const text = headingText(line);
+    // F2: a fenced line is inert - never a heading, never a story line, never a
+    // section, never counted. Quoting a section shape must not create one.
+    if (scan.inert[i]) return;
+    // F31: an indented line is never silently absorbed. The CommonMark boundary
+    // decides what it is:
+    //
+    //   * 1-3 spaces or a tab is an INDENTED HEADING. The gates read it at
+    //     column zero, so a section it opens is the section the document meant
+    //     and the counts stay the document's own, but they also name it: an
+    //     absorbed heading is the silent loss this grammar exists to refuse.
+    //   * 4+ spaces is CommonMark's INDENTED CODE BLOCK. It is not structure at
+    //     all - a section it appears to open does not exist, so a story under it
+    //     sits in no story section and a gate that cannot account for it refuses
+    //     rather than reporting a shorter briefing.
+    //   * an indented BULLET is a sub-note, never a story, in every bucket.
+    const stripped = line.replace(/^[ \t]+/, '');
+    const indented = stripped !== line;
+    if (indented) {
+      const looksLikeHeading = headingText(stripped) !== null;
+      if (looksLikeHeading && indentColumns(line) >= 4) {
+        problems.push({ line: i + 1, kind: 'indented-structure', text: stripped.slice(0, 72) });
+        return;
+      }
+      if (looksLikeHeading) problems.push({ line: i + 1, kind: 'indented-heading', text: stripped.slice(0, 72) });
+      // Read on only when the heading was meant as structure; an indented bullet
+      // is inert and is skipped here exactly as it is skipped everywhere else.
+      if (!looksLikeHeading) return;
+    }
+    const line_ = indented ? stripped : line;
+
+    if (isHeading(line_, 2)) {
+      const text = headingText(line_);
       sectionKey = sectionOf(text);
       coverageSubheadingSeen = false;
       if (sectionKey === null) problems.push({ line: i + 1, kind: 'unmapped-section', text });
       return;
     }
-    if (isHeading(line, 3)) {
-      const text = headingText(line);
+    if (isHeading(line_, 3)) {
+      const text = headingText(line_);
       if (sectionKey === 'coverage') {
         if (!subheadingAllowedInCoverage(text)) {
           problems.push({ line: i + 1, kind: 'coverage-subheading', text });
@@ -169,8 +507,8 @@ export function structureProblems(md) {
       }
       return;
     }
-    if (sectionKey !== null && !STORY_SECTIONS.has(sectionKey) && looksLikeStory(line)) {
-      problems.push({ line: i + 1, kind: 'story-outside-story-section', text: line.slice(0, 72) });
+    if (sectionKey !== null && !STORY_SECTIONS.has(sectionKey) && looksLikeStory(line_)) {
+      problems.push({ line: i + 1, kind: 'story-outside-story-section', text: line_.slice(0, 72) });
     }
   });
 
@@ -185,6 +523,9 @@ export function describeProblems(problems) {
     'duplicate-coverage-subheading': 'second Coverage-note sub-heading',
     'stray-subheading': 'sub-heading outside Global, China or the Coverage note',
     'story-outside-story-section': 'story-shaped bullet in a section that holds no stories',
+    'indented-heading': 'indented heading or story line: structure sits at column zero in this grammar',
+    'indented-structure': 'indented content that looks like structure: four spaces is a code block, not a heading',
+    'unclosed-fence': 'a code fence opened here and never closed, so the rest of the document would read as inert',
   };
   return problems.map((p) => 'line ' + p.line + '  ' + (label[p.kind] || p.kind) + ': "' + p.text + '"');
 }

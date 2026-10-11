@@ -21,9 +21,11 @@ Outputs go to `./briefings` under the working directory, or to `$BRIEFING_DIR`
 when that is set.
 
 Only the HTML is a deliverable; `render-html.mjs` writes it `0644`. Every
-other file the scripts write - `.markets.json`, `.feeds.json`, `.items.json`,
-`.fetch-ledger.json` and `briefing-state.json` - is written `0600`, and
-`$OUT/.run-report.md` and `$OUT/.state-seed.json` are written `0600` too. The
+other file is written `0600`: the collectors' and parsers' outputs
+(`.markets.json`, `.feeds.json`, `.items.json` and `briefing-state.json`),
+and the three files the agent writes itself - `.fetch-ledger.json` (the run's
+fetch ledger, per `reference/research-input.md`), `$OUT/.run-report.md` and
+`$OUT/.state-seed.json`. The
 writer sets the mode itself, so a script that creates a file gets the mode it
 asks for; a file re-materialised by a shell copy, however, follows the umask
 rather than the writer, so a restrictive umask can leave even the HTML

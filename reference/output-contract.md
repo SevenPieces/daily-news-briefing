@@ -234,7 +234,7 @@ the number of story lines when no line is repeated.
   from its own first line, which the gate prints in this shape - lower case, no
   bullet marker:
 
-    story lines: 31 | full: 23 | feed: 8 | link: 0.
+    story lines: 31 | full: 23 | feed: 8 | link: 0
 
   Never count them by grepping the file for the marker:
   the Coverage note's own prose quotes the marker, so a text search over-counts.

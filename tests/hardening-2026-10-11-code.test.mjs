@@ -1,0 +1,860 @@
+// Regression tests for the 2026-10-11 code batch (structure, transport, state,
+// schema) plus the fix-round findings F48-F51 and F46-F47.
+//
+// Written by the independent test-design role. Every test here FAILS on the tree
+// as it stands for the reason its comment names, and PASSES once the code batch
+// carries the ruling.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { SKILL_ROOT, jsonOf, readText, runScript, tempDir, writeText } from './helpers.mjs';
+
+const doc = (rel) => readFileSync(join(SKILL_ROOT, rel), 'utf8');
+
+// ---------------------------------------------------------------------------
+// Fixtures: a contract-shaped briefing with all fourteen declared aspect
+// headings, one story per section, a note in the "- Label: value" shape, and a
+// story repeated between Top stories and Global (the F13 arithmetic case).
+// ---------------------------------------------------------------------------
+
+const GLOBAL_ASPECTS = ['Economy', 'Politics', 'Business', 'Tech', 'Foreign affairs', 'Military', 'Social'];
+const CHINA_ASPECTS = ['经济', '时政', '商业', '科技', '外交', '军事', '社会'];
+
+const TOP_A = '- **Top story alpha** - Synthetic summary. [src:BBC 2026-10-10 09:00](https://www.bbc.co.uk/news/alpha) #new [prov:full]';
+const TOP_B = '- **Top story beta** - Synthetic summary. [src:BBC 2026-10-10 10:00](https://www.bbc.co.uk/news/beta) #new [prov:full]';
+const G_ECON_A = '- **Global economy alpha** - Synthetic summary. [src:BBC 2026-10-10 08:00](https://www.bbc.co.uk/news/ge) #new [prov:full]';
+const G_ECON_B = '- **Global economy beta** - Synthetic summary. [src:The Guardian 2026-10-10 08:30](https://www.theguardian.com/world/ge) #followup [prov:feed]';
+const G_POL = '- **Global politics alpha** - Synthetic summary. [src:Al Jazeera 2026-10-10 07:00](https://www.aljazeera.com/news/gp) #new [prov:feed]';
+const CH_ECON = '- **合成经济新闻** - 夹具摘要句。 [src:示例财经 2026-10-10 09:30](https://example.com/cn-econ) #new [prov:full]';
+const CH_POL = '- **合成时政新闻** - 夹具摘要句。 [src:示例通讯社 2026-10-10 09:50](https://example.com/cn-pol) #new [prov:full]';
+const CH_FOREIGN = '- **合成外交新闻** - 夹具摘要句。 [src:示例日报 2026-10-10 10:10](https://example.com/cn-foreign) #new [prov:feed]';
+
+const QUIET_EN = '(quiet - no significant news today)';
+const QUIET_ZH = '(无重大新闻)';
+
+/** The Coverage note in the shape F14 requires: one plain "- Label: value" bullet per line. */
+function noteText(distinct) {
+  return [
+    '- Window: 2026-10-10 08:00 -> 2026-10-11 08:00 Asia/Shanghai.',
+    '- story lines: 9 | full: 6 | feed: 3 | link: 0.',
+    '- distinct stories: ' + distinct + '.',
+    '- Fetches: 24 URLs / 33 requests (guidance band 20-30, no cap).',
+    '- Quiet aspects: Global Business, Tech, Foreign affairs, Military, Social; China five aspects.',
+  ].join('\n');
+}
+
+const BACKTICK_FENCE = '```';
+const FENCE_BODY = 'FENCED Section Shape';
+
+/** A complete briefing; every knob varies one property while the rest stay contract-shaped. */
+function fixtureMd(o = {}) {
+  const globalAspects = o.globalAspects ?? GLOBAL_ASPECTS;
+  const chinaAspects = o.chinaAspects ?? CHINA_ASPECTS;
+  const stories = {};
+  stories.Economy = [G_ECON_A, G_ECON_B];
+  stories.Politics = [G_POL];
+  stories[CHINA_ASPECTS[0]] = [CH_ECON];
+  stories[CHINA_ASPECTS[1]] = [CH_POL];
+  stories[CHINA_ASPECTS[4]] = [CH_FOREIGN];
+  const globalLines = [];
+  for (const aspect of globalAspects) {
+    globalLines.push('### ' + aspect);
+    for (const line of stories[aspect] ?? [QUIET_EN]) globalLines.push(line);
+  }
+  const chinaLines = [];
+  for (const aspect of chinaAspects) {
+    chinaLines.push('### ' + aspect);
+    for (const line of stories[aspect] ?? [QUIET_ZH]) chinaLines.push(line);
+  }
+
+  const lines = [
+    '# Daily Briefing / 每日简报 - 2026-10-11',
+    '_Asia/Shanghai - generated 2026-10-11 08:30 - covering latest 24h (2026-10-10 08:00 -> 2026-10-11 08:00 Asia/Shanghai)_',
+    '',
+    '## Top stories / 今日要闻',
+    TOP_A,
+    TOP_A,
+    TOP_B,
+    '',
+    '## Market snapshot / 市场快照',
+    '| Market | Level | Chg | As of |',
+    '|---|---|---|---|',
+    '| S&P 500 | 7670.84 | -0.167% | 2026-10-11 04:38 |',
+    '',
+  ];
+  if (!o.missingSectionHeading) lines.push('## Global');
+  for (const line of globalLines) lines.push(line);
+  lines.push('', '## China / 中国');
+  for (const line of chinaLines) lines.push(line);
+  lines.push('',
+    '## Watchlist / 持续关注',
+    '- **Top story alpha** - whether the synthetic fixture stays in one piece. [src:BBC 2026-10-10 09:00](https://www.bbc.co.uk/news/alpha) #new [prov:full]',
+    '',
+    '## Coverage note / 覆盖说明');
+  if (o.fence) {
+    // The fenced block sits at the top of the Coverage note: it quotes a section
+    // shape, a section heading and a story-shaped line, and must stay inert.
+    lines.push(o.fence, FENCE_BODY, '## Global', '### Economy', TOP_A);
+    if (o.closeFence !== false) lines.push(o.fence);
+  }
+  lines.push(o.note ?? noteText(7), '',
+    '## Sources / 来源',
+    '- BBC - https://www.bbc.co.uk/news/alpha',
+    '- The Guardian - https://www.theguardian.com/world/ge',
+    '- Al Jazeera - https://www.aljazeera.com/news/gp',
+    '- 示例财经 - https://example.com/cn-econ',
+    '- 示例通讯社 - https://example.com/cn-pol',
+    '- 示例日报 - https://example.com/cn-foreign',
+    '');
+  if (o.inject) {
+    for (let i = 0; i < lines.length; i++) {
+      const replaced = o.inject(lines[i]);
+      if (replaced !== null && replaced !== undefined) lines[i] = replaced;
+    }
+  }
+  return lines.join('\n') + '\n';
+}
+
+/** A briefing with a story line inside a four-space indented code block. */
+function boundaryMd() {
+  return '# Daily Briefing / 每日简报 - 2026-10-11\n_m_\n\n'
+    + '## Top stories / 今日要闻\n' + TOP_A + '\n\n'
+    + '    ## Global\n'
+    + '    ### Economy\n'
+    + '    ' + G_ECON_A + '\n\n'
+    + '## Coverage note / 覆盖说明\n' + noteText(7) + '\n';
+}
+
+/** Write a briefing into a fresh temp dir and return both the dir and the path. */
+function writeFixture(t, md, name = 'briefing.md') {
+  const dir = tempDir(t);
+  return { dir, path: writeText(join(dir, name), md) };
+}
+
+const runGates = (path, dir) => ({
+  provenance: runScript('check-provenance.mjs', [path], { cwd: dir }),
+  diversity: runScript('check-diversity.mjs', [path], { cwd: dir }),
+  items: runScript('md-to-items.mjs', [path, '--out', join(dir, 'items.json')], { cwd: dir }),
+  render: runScript('render-html.mjs', [path, '--out', join(dir, 'out.html')], { cwd: dir }),
+});
+
+const gateReason = (res) => (res.stdout || '') + (res.stderr || '');
+
+// ---------------------------------------------------------------------------
+// A0 - the base fixture is a correct briefing. If this fails, every comparison
+// below would be comparing one failure to another.
+// ---------------------------------------------------------------------------
+
+test('the code-batch fixture is a correct briefing both gates accept (base)', (t) => {
+  const { dir, path } = writeFixture(t, fixtureMd());
+  const g = runGates(path, dir);
+  assert.equal(g.provenance.status, 0, gateReason(g.provenance));
+  assert.match(g.provenance.stdout, /PROVENANCE: OK/);
+  assert.match(g.provenance.stdout, /^story lines: 10 \| full: 7 \| feed: 3 \| link: 0/m,
+    'the fixture must count ten story lines');
+  assert.equal(g.diversity.status, 0, gateReason(g.diversity));
+  assert.match(g.diversity.stdout, /DIVERSITY: OK/);
+  assert.equal(g.items.status, 0, gateReason(g.items));
+  assert.equal(g.render.status, 0, gateReason(g.render));
+  assert.equal(jsonOf(g.render.stdout).storyLines, 10, 'ten story lines render');
+});
+
+// ---------------------------------------------------------------------------
+// A1 F2 - a fenced block is inert to every consumer, in either fence character.
+// ---------------------------------------------------------------------------
+
+/**
+ * The test's own reference reading: every line between an opening fence and its
+ * matching close is not structure. Removing the fence from the fenced fixture
+ * must reproduce the unfenced one byte for byte, which is what inert means.
+ */
+function stripFences(md) {
+  const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
+  const out = [];
+  let open = null;
+  for (const line of md.split(/\r?\n/)) {
+    const m = FENCE.exec(line);
+    if (open) {
+      if (m && m[1][0] === open[0] && m[1].length >= open.length) open = null;
+      continue;
+    }
+    if (m) { open = m[1]; continue; }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
+for (const fence of [BACKTICK_FENCE, '~~~']) {
+  const label = fence === '~~~' ? 'tilde' : 'backtick';
+  test('a ' + label + '-fenced block contributes no story line, heading or item (F2)', (t) => {
+    const base = fixtureMd();
+    const fenced = fixtureMd({ fence });
+    const a = writeFixture(t, base, 'base.md');
+    const b = writeFixture(t, fenced, 'fenced.md');
+    assert.equal(stripFences(fenced), stripFences(base),
+      'the fence-aware reading must not depend on the fence itself');
+    assert.equal(stripFences(fenced), base,
+      'removing the fence must reproduce the unfenced briefing byte for byte');
+    const ga = runGates(a.path, a.dir);
+    const gb = runGates(b.path, b.dir);
+    assert.equal(ga.provenance.status, 0, gateReason(ga.provenance));
+    assert.equal(gb.provenance.status, 0, gateReason(gb.provenance));
+    assert.equal(gb.provenance.stdout.split('\n')[0], ga.provenance.stdout.split('\n')[0],
+      'a fenced block must not move the story-line count');
+    assert.equal(gb.diversity.stdout, ga.diversity.stdout,
+      'a fenced block must not move the section counts');
+    assert.deepEqual(jsonOf(gb.items.stdout), jsonOf(ga.items.stdout));
+    assert.equal(jsonOf(gb.render.stdout).storyLines, jsonOf(ga.render.stdout).storyLines,
+      'a fenced line must not be rendered as a story');
+    assert.ok(!jsonOf(gb.items.stdout).items.some((it) => /FENCED/.test(it.title)),
+      'no item may be indexed from inside the fence');
+  });
+}
+
+test('a fenced block still renders as a code block, never as structure (F2)', (t) => {
+  const f = writeFixture(t, fixtureMd({ fence: '~~~' }), 'fenced.md');
+  const g = runGates(f.path, f.dir);
+  assert.equal(g.render.status, 0, gateReason(g.render));
+  const html = readText(join(f.dir, 'out.html'));
+  assert.ok(html.includes(FENCE_BODY),
+    'the fence body must still reach the reader: a fence is rendered, never structure');
+  assert.ok(!/<li\s+class="story"[^>]*>[^<]*FENCED/i.test(html),
+    'the fenced line must not be rendered as a story card');
+});
+
+test('an unclosed fence is refused rather than silently swallowing the document (F2)', (t) => {
+  const f = writeFixture(t, fixtureMd({ fence: '~~~', closeFence: false }), 'unclosed.md');
+  const g = runGates(f.path, f.dir);
+  // An unclosed fence has no defined end. Treating it as content-to-EOF makes
+  // every section after it inert, and a gate then exits 0 on a malformed
+  // briefing - the silent loss this grammar module exists to refuse.
+  for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+    assert.notEqual(res.status, 0, name + ' must refuse an unclosed fence; it said: ' + gateReason(res));
+    assert.match(gateReason(res), /line\s*\d+/i,
+      name + ' must name the line it refuses: ' + gateReason(res));
+  }
+});
+
+// ---------------------------------------------------------------------------
+// A2 F31 - an indented heading is never silently absorbed.
+// ---------------------------------------------------------------------------
+
+const INDENT_CASES = [
+  { label: 'one leading space', indent: ' ', target: 'section' },
+  { label: 'two leading spaces', indent: '  ', target: 'section' },
+  { label: 'three leading spaces', indent: '   ', target: 'section' },
+  { label: 'a leading tab', indent: '	', target: 'section' },
+  { label: 'an indented aspect heading', indent: '  ', target: 'aspect' },
+];
+
+for (const c of INDENT_CASES) {
+  test('an indented heading is refused or recognised, never absorbed (' + c.label + ') (F31)', (t) => {
+    const md = c.target === 'section'
+      ? fixtureMd({ inject: (line) => (line === '## Global' ? c.indent + line : null) })
+      : fixtureMd({ inject: (line) => (line === '### Economy' ? c.indent + line : null) });
+    const f = writeFixture(t, md, 'indented.md');
+    const g = runGates(f.path, f.dir);
+    const exits = [g.provenance.status, g.diversity.status, g.items.status, g.render.status];
+    const refused = exits.every((s) => s !== 0);
+    if (refused) {
+      for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity],
+        ['md-to-items', g.items], ['render-html', g.render]]) {
+        assert.match(gateReason(res), /line\s+\d+/,
+          name + ' must name the offending line when it refuses an indented heading; ' + gateReason(res));
+      }
+      return;
+    }
+    // Or the heading is recognised: the section/aspect is indexed and the counts
+    // match the unindented fixture exactly.
+    const base = writeFixture(t, fixtureMd(), 'base.md');
+    const gb = runGates(base.path, base.dir);
+    assert.equal(g.items.status, 0, gateReason(g.items));
+    assert.equal(g.provenance.status, 0, gateReason(g.provenance));
+    assert.equal(g.provenance.stdout.split('\n')[0], gb.provenance.stdout.split('\n')[0],
+      'a recognised indented heading must count the same stories');
+    assert.deepEqual(jsonOf(g.items.stdout).items, jsonOf(gb.items.stdout).items,
+      'a recognised indented heading must index exactly the same items');
+  });
+}
+
+test('four spaces before a heading is a code block, never a heading (F31)', (t) => {
+  const f = writeFixture(t, boundaryMd(), 'boundary.md');
+  const g = runGates(f.path, f.dir);
+  // CommonMark: four spaces of indent is an indented code block. The four-space
+  // "## Global" is therefore not a heading, the story under it sits in no story
+  // section, and a gate that cannot account for it must refuse rather than
+  // report a briefing with the wrong count and exit 0.
+  assert.notEqual(g.provenance.status, 0,
+    'a four-space heading is not structure; check-provenance said: ' + gateReason(g.provenance));
+  assert.match(gateReason(g.provenance), /line\s+\d+/,
+    'and it must name the line it cannot account for: ' + gateReason(g.provenance));
+  assert.notEqual(g.diversity.status, 0,
+    'check-diversity must refuse too: ' + gateReason(g.diversity));
+});
+
+// ---------------------------------------------------------------------------
+// A3 F32 - an aspect heading outside the contract's closed set is refused.
+// ---------------------------------------------------------------------------
+
+test('an unknown aspect heading makes both gates exit non-zero (F32)', (t) => {
+  const md = fixtureMd({ globalAspects: ['Economy', 'Politics', 'Wrongness', 'Tech', 'Foreign affairs', 'Military', 'Social'] });
+  const f = writeFixture(t, md, 'aspect.md');
+  const g = runGates(f.path, f.dir);
+  for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+    assert.notEqual(res.status, 0, name + ' must refuse the unknown aspect heading Wrongness: ' + gateReason(res));
+    assert.match(gateReason(res), /Wrongness/,
+      name + ' must name the offending aspect heading: ' + gateReason(res));
+  }
+  // The undoctored fixture keeps every declared heading and stays green, so the
+  // failure above is the unknown heading alone.
+  const ok = writeFixture(t, fixtureMd(), 'ok.md');
+  const gok = runGates(ok.path, ok.dir);
+  assert.equal(gok.provenance.status, 0, gateReason(gok.provenance));
+  assert.equal(gok.diversity.status, 0, gateReason(gok.diversity));
+});
+
+// ---------------------------------------------------------------------------
+// A4 F1b - every declared aspect heading must appear in its section.
+// ---------------------------------------------------------------------------
+
+test('a missing declared aspect heading fails, naming the section and the heading (F1b)', (t) => {
+  const md = fixtureMd({ chinaAspects: CHINA_ASPECTS.filter((a) => a !== CHINA_ASPECTS[2]) });
+  const f = writeFixture(t, md, 'missing.md');
+  const g = runGates(f.path, f.dir);
+  assert.notEqual(g.provenance.status, 0,
+    'a briefing omitting one declared aspect heading must fail: ' + gateReason(g.provenance));
+  assert.ok(gateReason(g.provenance).includes(CHINA_ASPECTS[2]),
+    'the message must name the missing heading: ' + gateReason(g.provenance));
+  assert.match(gateReason(g.provenance), /China|中国/, 'the message must name the section');
+  assert.notEqual(g.diversity.status, 0,
+    'both gates read the same grammar: ' + gateReason(g.diversity));
+});
+
+test('all fourteen declared headings, quiet or not, keep both gates green (F1b)', (t) => {
+  const f = writeFixture(t, fixtureMd(), 'all-aspects.md');
+  const g = runGates(f.path, f.dir);
+  assert.equal(g.provenance.status, 0, gateReason(g.provenance));
+  assert.equal(g.diversity.status, 0, gateReason(g.diversity));
+  // The quiet aspects' headings are present with their marker and contribute no
+  // story line, so this is the "quiet or not" half of the assertion.
+  assert.match(g.provenance.stdout, /^story lines: 10 /m);
+});
+
+// ---------------------------------------------------------------------------
+// A5 F45 - zero story lines is a refusal, not a pass.
+// ---------------------------------------------------------------------------
+
+test('a briefing with zero story lines is refused (F45)', (t) => {
+  const md = ['# Daily Briefing / 每日简报 - 2026-10-11', '_m_', '',
+    '## Top stories / 今日要闻', '',
+    '## Market snapshot / 市场快照', '| A | B |', '|---|---|', '| 1 | 2 |', '',
+    '## Coverage note / 覆盖说明', '- Window: none.', '',
+  ].join('\n');
+  const f = writeFixture(t, md, 'empty.md');
+  const g = runScript('check-provenance.mjs', [f.path], { cwd: f.dir });
+  assert.match(g.stdout, /story lines: 0/);
+  assert.notEqual(g.status, 0, 'a briefing with zero story lines must not print PROVENANCE: OK');
+  assert.ok(!/PROVENANCE: OK/.test(g.stdout), 'the passing verdict must be gone: ' + g.stdout);
+});
+
+// ---------------------------------------------------------------------------
+// A6 F40/F14 - the Coverage note is dash bullets, none longer than 200 chars.
+// ---------------------------------------------------------------------------
+
+test('a Coverage-note line that is not a dash bullet is refused, naming the line (F40/F14)', (t) => {
+  const note = ['- Window: 2026-10-10 08:00 -> 2026-10-11 08:00 Asia/Shanghai.',
+    'Quiet aspects: none.'].join('\n');
+  const f = writeFixture(t, fixtureMd({ note }), 'flush.md');
+  const g = runScript('check-provenance.mjs', [f.path], { cwd: f.dir });
+  assert.notEqual(g.status, 0, 'a flush paragraph in the note must be refused: ' + gateReason(g));
+  assert.match(gateReason(g), /line\s+\d+/, 'the refusal must name the offending line');
+});
+
+test('a Coverage-note line longer than 200 characters is refused, naming the line (F14)', (t) => {
+  const long = '- Stale rows: ' + 'synthetic filler '.repeat(14) + 'end.';
+  assert.ok(long.length > 200, 'the fixture line must exceed the bound');
+  const f = writeFixture(t, fixtureMd({ note: noteText(7) + '\n' + long }), 'long.md');
+  const g = runScript('check-provenance.mjs', [f.path], { cwd: f.dir });
+  assert.notEqual(g.status, 0, 'a 200+ character note line must be refused: ' + gateReason(g));
+  assert.match(gateReason(g), /line\s+\d+/, 'the refusal must name the offending line');
+});
+
+test('a compliant Coverage note passes (F14)', (t) => {
+  const f = writeFixture(t, fixtureMd(), 'note-ok.md');
+  const g = runScript('check-provenance.mjs', [f.path], { cwd: f.dir });
+  assert.equal(g.status, 0, gateReason(g));
+});
+
+// ---------------------------------------------------------------------------
+// A7 F13 - the distinct-stories figure is computed and printed.
+// ---------------------------------------------------------------------------
+
+test('the first line carries a distinct-stories figure the ruling defines (F13)', (t) => {
+  const f = writeFixture(t, fixtureMd(), 'distinct.md');
+  const g = runScript('check-provenance.mjs', [f.path], { cwd: f.dir });
+  assert.equal(g.status, 0, gateReason(g));
+  const first = g.stdout.split('\n')[0];
+  const m = /distinct stories: (\d+)/.exec(first);
+  assert.ok(m, 'the first line must carry a distinct-stories figure; it reads: ' + first);
+  // Unique titles across Top stories, Global and China: Top story alpha, Top
+  // story beta, Global economy alpha, Global economy beta, Global politics
+  // alpha, and the three China stories = 8. Top story alpha's second Top-stories
+  // line is the same story, and the Watchlist re-print does not count.
+  assert.equal(Number(m[1]), 8, 'distinct stories must be the unique titles across the three sections');
+});
+
+// ---------------------------------------------------------------------------
+/** Busy-wait until the loopback server has written its port, then read it. */
+function waitForPort(file, timeoutMs = 15000) {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    if (existsSync(file)) {
+      const text = readText(file).trim();
+      if (text) return text;
+    }
+    sleepSync(50);
+  }
+  throw new Error('the loopback server never wrote ' + file);
+}
+
+/** A synchronous sleep, so the fixture wait stays inside the test body. */
+function sleepSync(ms) {
+  const shared = new SharedArrayBuffer(4);
+  Atomics.wait(new Int32Array(shared), 0, 0, ms);
+}
+
+// B1 F10 - the oversize refusal is surfaced, not swallowed by the curl fallback.
+// ---------------------------------------------------------------------------
+
+test('an over-cap feed body surfaces the cap refusal instead of the curl fallback (F10)', (t) => {
+  const dir = tempDir(t);
+  // A body over the 16 MiB declared-length cap. The server never sends it, so
+  // the test costs nothing: the cap is a predicate on the declared length.
+  const server = writeText(join(dir, 'server.mjs'), [
+    "import { createServer } from 'node:http';",
+    "import { writeFileSync } from 'node:fs';",
+    'const PORT_FILE = process.env.PORT_FILE;',
+    'const server = createServer((req, res) => {',
+    "  res.writeHead(200, { 'content-type': 'application/rss+xml', 'content-length': String(20 * 1024 * 1024) });",
+    "  res.write('<rss><channel><title>oversize</title>'); res.end();",
+    '});',
+    "server.listen(0, '127.0.0.1', () => {",
+    '  writeFileSync(PORT_FILE, String(server.address().port));',
+    '  setInterval(() => {}, 60000);',
+    '});',
+  ].join('\n'));
+  const portFile = join(dir, 'port');
+  const srv = spawn(process.execPath, [server], { env: { ...process.env, PORT_FILE: portFile }, stdio: 'ignore' });
+  t.after(() => { try { srv.kill(); } catch { /* already gone */ } });
+  const port = waitForPort(portFile);
+  const out = join(dir, '.feeds.json');
+  const res = runScript('fetch-feeds.mjs',
+    ['--only', '--feeds', 'http://127.0.0.1:' + port + '/rss', '--out', out], { timeout: 30000 });
+  const all = gateReason(res);
+  assert.ok(!/curl:/.test(all), 'the refusal must be surfaced, not the curl fallback: ' + all);
+  assert.ok(!/ENOBUFS|maxBuffer/i.test(all),
+    'the refusal must not fail through the curl fallback: ' + all);
+  assert.ok(!existsSync(out) || !/oversize/.test(readText(out)),
+    'the fallback body must not be recorded as the feed body');
+});
+
+// ---------------------------------------------------------------------------
+// B2 F39 - the effective fetch bound is computed from one named source.
+// ---------------------------------------------------------------------------
+
+test('the reported fetch timeout is the effective bound, floor included (F39)', (t) => {
+  const dir = tempDir(t);
+  // A closed port fails fast on both transports, so the run is cheap; the
+  // reported bound is what the run would really wait per attempt.
+  const res = runScript('fetch-page.mjs', ['http://127.0.0.1:1/', '--timeout', '1000', '--retries', '1'],
+    { cwd: dir, timeout: 30000 });
+  const payload = jsonOf(res.stdout);
+  const effective = payload.effectiveTimeoutMs ?? payload.timeoutMs;
+  assert.ok(Number.isFinite(effective), 'the payload must report the bound it used: ' + res.stdout.slice(0, 200));
+  // fetch-page.mjs gives curl -m Math.max(5, ceil(ms / 1000)) seconds, so the
+  // effective bound of a --timeout 1000 is 5000 ms, not 1000. Reporting 1000 is
+  // the silent lie the documentation already contradicts.
+  assert.ok(effective >= 5000,
+    'a --timeout 1000 must be reported as clamped to the 5 s floor, not as 1000; the payload said ' + effective);
+  const big = runScript('fetch-page.mjs', ['http://127.0.0.1:1/', '--timeout', '30000', '--retries', '1'],
+    { cwd: dir, timeout: 30000 });
+  const bigPayload = jsonOf(big.stdout);
+  assert.equal(bigPayload.effectiveTimeoutMs ?? bigPayload.timeoutMs, 30000,
+    'a --timeout above the floor is reported unchanged');
+});
+
+test('one document names the source of truth for the fetch bound (F39)', () => {
+  const texts = ['reference/output-contract.md', 'reference/research-input.md', 'SKILL.md']
+    .map((rel) => doc(rel)).join('\n');
+  assert.match(texts, /(one|single) source of truth|source of truth/i,
+    'the documents must name one source of truth for the per-attempt bound');
+  assert.match(texts, /max\(5\s*5?[^)]{0,40}--timeout\)|max\(\s*5\s*(?:s|sec|seconds)[^)]{0,40}--timeout/i,
+    'and state the bound as max(5 s, --timeout)');
+});
+
+// ---------------------------------------------------------------------------
+// B3 F26 - fetch-feeds validates the scheme and never lets a dash reach curl.
+// ---------------------------------------------------------------------------
+
+test('fetch-feeds refuses a --feeds value that is not http(s) (F26)', (t) => {
+  const dir = tempDir(t);
+  for (const bad of ['ftp:/example.com/feed.xml', 'file:/etc/passwd', 'notaurl', 'example.com/rss']) {
+    const res = runScript('fetch-feeds.mjs', ['--only', '--feeds', bad, '--out', join(dir, '.feeds.json')],
+      { cwd: dir, timeout: 30000 });
+    assert.equal(res.status, 2, bad + ' must be a usage error: ' + gateReason(res));
+    assert.match(gateReason(res), /http/i, bad + ' must be named as not an http(s) URL');
+  }
+});
+
+test('a --feeds value beginning with a dash never reaches curl as an option (F26)', (t) => {
+  const dir = tempDir(t);
+  const out = join(dir, '.feeds.json');
+  const res = runScript('fetch-feeds.mjs', ['--only', '--feeds', '-o', '--out', out],
+    { cwd: dir, timeout: 30000 });
+  // '-o' is not http(s): it is refused as a usage error, and either way curl
+  // must never have read it as an output flag. A relative -o would be honoured
+  // in this cwd (the argv is absolute: node script ... --out out), so the
+  // would-be channel-2 file is the observable proof.
+  assert.equal(res.status, 2, 'a non-http(s) --feeds value must be refused: ' + gateReason(res));
+  assert.ok(!existsSync(join(dir, '-o')),
+    'curl must never have written through a value that began with a dash');
+});
+
+// ---------------------------------------------------------------------------
+// B4 F42 - update dedupes inside one --items batch.
+// ---------------------------------------------------------------------------
+
+test('update keeps a repeated (date,title) from one batch once, with its notice (F42)', (t) => {
+  const dir = tempDir(t);
+  const statePath = writeText(join(dir, 'state.json'), JSON.stringify({
+    version: 2, updatedAt: '2026-10-10T00:00:00.000Z', lastBriefingAt: '2026-10-10T00:00:00.000Z',
+    lastBriefingDate: '2026-10-10', window: { label: 'x' }, plannedWindow: null, items: [],
+  }, null, 2) + '\n');
+  const twin = { title: 'Twin headline', section: 'global', aspect: 'Economy', outlet: 'BBC',
+    primaryUrl: 'https://www.bbc.co.uk/news/twin', flags: ['new'], watch: false };
+  const itemsPath = writeText(join(dir, 'items.json'), JSON.stringify([twin, twin], null, 2) + '\n');
+  const res = runScript('update-state.mjs', ['update', '--state', statePath, '--items', itemsPath,
+    '--date', '2026-10-11', '--force'], { cwd: dir });
+  assert.equal(res.status, 0, gateReason(res));
+  const stored = JSON.parse(readText(statePath));
+  const twins = stored.items.filter((it) => it.title === 'Twin headline' && it.date === '2026-10-11');
+  assert.equal(twins.length, 1, 'the batch must be deduped within itself, not only against the index');
+  assert.match(res.stderr, /kept once|already in the index/,
+    'the neutral notice must still be printed: ' + res.stderr);
+});
+
+// ---------------------------------------------------------------------------
+// B5 F44 - plan does not adopt an abandoned run window.
+// ---------------------------------------------------------------------------
+
+test('plan refuses a plannedWindow far behind this run start, and replay still reuses (F44)', (t) => {
+  const dir = tempDir(t);
+  const runStart = writeText(join(dir, '.run-start'), '');
+  const now = Date.now();
+  const behind = new Date(now - 2 * 3600000).toISOString();
+  const state = {
+    version: 2, updatedAt: new Date(now - 20 * 3600000).toISOString(),
+    lastBriefingAt: null, lastBriefingDate: null, window: { label: 'x' }, items: [],
+    plannedWindow: {
+      since: new Date(now - 25 * 3600000).toISOString(),
+      until: behind,
+      hours: 23, label: 'abandoned',
+    },
+  };
+  const statePath = writeText(join(dir, 'state.json'), JSON.stringify(state, null, 2) + '\n');
+  const res = runScript('update-state.mjs', ['plan', '--state', statePath, '--run-start', runStart], { cwd: dir });
+  assert.equal(res.status, 0, gateReason(res));
+  const planned = JSON.parse(res.stdout).window;
+  assert.ok(Date.parse(planned.until) > Date.parse(behind) + 30 * 60000,
+    'an abandoned window two hours behind the run start must not be adopted: ' + JSON.stringify(planned));
+  const after = JSON.parse(readText(statePath));
+  assert.ok(Date.parse(after.plannedWindow.until) > Date.parse(behind),
+    'the state must carry the fresh window, not the abandoned one');
+
+  // The same-run replay is the reason the reuse exists: a record whose end is
+  // the run start mark itself is still reused, not recomputed.
+  const same = Object.assign({}, state, {
+    plannedWindow: {
+      since: new Date(now - 23 * 3600000).toISOString(),
+      until: new Date(now).toISOString(),
+      hours: 23, label: 'this run',
+    },
+  });
+  const samePath = writeText(join(dir, 'same.json'), JSON.stringify(same, null, 2) + '\n');
+  const replay = runScript('update-state.mjs', ['plan', '--state', samePath, '--run-start', runStart], { cwd: dir });
+  assert.equal(replay.status, 0, gateReason(replay));
+  assert.equal(Date.parse(JSON.parse(replay.stdout).window.until), Date.parse(same.plannedWindow.until),
+    'a same-run replay must still reuse its recorded window');
+});
+
+// ---------------------------------------------------------------------------
+// B6 F30 - an alternate needs corroboration, a URL and how its title was got.
+// ---------------------------------------------------------------------------
+
+const ALT_BASE = {
+  section: 'global', aspect: 'Economy', headline: 'A synthetic headline',
+  sourceTitle: 'A synthetic headline', outlet: 'BBC',
+  primaryUrl: 'https://www.bbc.co.uk/news/a', publishedAt: '2026-10-06 09:30',
+  dateSource: 'datePublished', provenance: 'full', textLength: 900, flags: ['new'], keyFacts: ['a fact'],
+};
+
+function altRecord(extra) {
+  return Object.assign({}, ALT_BASE, {
+    corroboratingOutlet: 'SCMP', altTitle: 'The alternate own title',
+    altUrl: 'https://www.scmp.com/news/alt',
+  }, extra);
+}
+
+test('an alternate without its title provenance is refused (F30)', (t) => {
+  const dir = tempDir(t);
+  const path = writeText(join(dir, 'rec.json'), JSON.stringify([altRecord({})], null, 2) + '\n');
+  const res = runScript('check-research.mjs', [path], { cwd: dir });
+  assert.notEqual(res.status, 0,
+    'a fabricated altTitle with an unreachable altUrl must not pass: ' + gateReason(res));
+  assert.match(gateReason(res), /altTitle|obtained|gateNote/i,
+    'the refusal must say how the alternate title has to be evidenced');
+});
+
+test('an alternate whose altUrl is not absolute http(s) is refused (F30)', (t) => {
+  const dir = tempDir(t);
+  const path = writeText(join(dir, 'rec.json'),
+    JSON.stringify([altRecord({ altUrl: 'www.scmp.com/news/alt' })], null, 2) + '\n');
+  const res = runScript('check-research.mjs', [path], { cwd: dir });
+  assert.notEqual(res.status, 0, 'a relative altUrl must not pass: ' + gateReason(res));
+  assert.match(gateReason(res), /altUrl/, 'and the refusal must name altUrl');
+});
+
+test('an alternate missing its corroborating outlet is refused (F30)', (t) => {
+  const dir = tempDir(t);
+  const rec = altRecord({});
+  delete rec.corroboratingOutlet;
+  const path = writeText(join(dir, 'rec.json'), JSON.stringify([rec], null, 2) + '\n');
+  const res = runScript('check-research.mjs', [path], { cwd: dir });
+  assert.notEqual(res.status, 0, 'the three alt fields are all-or-nothing: ' + gateReason(res));
+  assert.match(gateReason(res), /corroboratingOutlet/, 'and the refusal must name the missing field');
+});
+
+test('a fully evidenced alternate passes (F30)', (t) => {
+  const dir = tempDir(t);
+  const rec = altRecord({ gateNote: 'alt title taken from the outlet own RSS item title, pubDate in-window' });
+  const path = writeText(join(dir, 'rec.json'), JSON.stringify([rec], null, 2) + '\n');
+  const res = runScript('check-research.mjs', [path], { cwd: dir });
+  assert.equal(res.status, 0, gateReason(res));
+});
+
+// ---------------------------------------------------------------------------
+// B7 F19 - the entity table decodes the named and numeric forms.
+// ---------------------------------------------------------------------------
+
+const ENTITY_CASES = [
+  ['ldquo/rdquo', 'The “synthetic” story', 'The &ldquo;synthetic&rdquo; story'],
+  ['lsquo/rsquo', 'The ‘synthetic’ story', 'The &lsquo;synthetic&rsquo; story'],
+  ['bdquo', 'The „synthetic“ story', 'The &bdquo;synthetic&ldquo; story'],
+  ['ndash', 'The 2026–10 synthetic story', 'The 2026&ndash;10 synthetic story'],
+  ['mdash', 'The 2026—10 synthetic story', 'The 2026&mdash;10 synthetic story'],
+  ['hellip', 'The synthetic story…', 'The synthetic story&hellip;'],
+  ['times', 'The 3×3 synthetic grid', 'The 3&times;3 synthetic grid'],
+  ['middot', 'The synthetic·story', 'The synthetic&middot;story'],
+  ['bull', 'The synthetic • story', 'The synthetic &bull; story'],
+  ['nbsp', 'The synthetic story here', 'The synthetic&nbsp;story here'],
+  ['numeric &#8217;', 'The synthetic’s story', 'The synthetic&#8217;s story'],
+  ['numeric &#x201C;', 'The “synthetic story', 'The &#x201C;synthetic story'],
+];
+
+for (const [label, headline, sourceTitle] of ENTITY_CASES) {
+  test('the entity table decodes ' + label + ' for the headline comparison (F19)', (t) => {
+    const dir = tempDir(t);
+    const rec = Object.assign({}, ALT_BASE, { headline, sourceTitle });
+    const path = writeText(join(dir, 'rec.json'), JSON.stringify([rec], null, 2) + '\n');
+    const res = runScript('check-research.mjs', [path], { cwd: dir });
+    assert.equal(res.status, 0, 'the decoded headline must match the escaped title: ' + gateReason(res));
+  });
+}
+
+test('the undecoded form and a genuinely rewritten headline still fail (F19)', (t) => {
+  const dir = tempDir(t);
+  const same = Object.assign({}, ALT_BASE, {
+    headline: 'The &ldquo;synthetic&rdquo; story', sourceTitle: 'The &ldquo;synthetic&rdquo; story',
+  });
+  const path = writeText(join(dir, 'rec.json'), JSON.stringify([same], null, 2) + '\n');
+  const res = runScript('check-research.mjs', [path], { cwd: dir });
+  assert.equal(res.status, 0, 'the same undecoded string on both sides is a match: ' + gateReason(res));
+  const bad = Object.assign({}, ALT_BASE, {
+    headline: 'The &ldquo;synthetic&rdquo; story', sourceTitle: 'A different title entirely',
+  });
+  const badPath = writeText(join(dir, 'bad.json'), JSON.stringify([bad], null, 2) + '\n');
+  const res2 = runScript('check-research.mjs', [badPath], { cwd: dir });
+  assert.notEqual(res2.status, 0, 'a rewritten headline must still be refused: ' + gateReason(res2));
+  assert.match(gateReason(res2), /headline/, 'and the refusal must name the headline field');
+});
+
+// ---------------------------------------------------------------------------
+// B8 F21 - the headline-mismatch refusal carries the remedy.
+// ---------------------------------------------------------------------------
+
+test('the headline-mismatch refusal carries the remedy (F21)', (t) => {
+  const dir = tempDir(t);
+  const rec = Object.assign({}, ALT_BASE, {
+    headline: 'A headline the run rewrote', sourceTitle: 'The publisher own headline',
+  });
+  const path = writeText(join(dir, 'rec.json'), JSON.stringify([rec], null, 2) + '\n');
+  const res = runScript('check-research.mjs', [path], { cwd: dir });
+  assert.notEqual(res.status, 0, gateReason(res));
+  const all = gateReason(res);
+  const remedy = /verbatim|exactly as the page|adopt the (page|source|publisher)/i.test(all)
+    || /research-input\.md|headline row/i.test(all);
+  assert.ok(remedy, 'the refusal must carry the remedy or point at the reference line that states it: ' + all);
+  assert.match(all, /separator|trailing outlet|outlet name/i,
+    'the remedy must name the trailing-outlet-name allowance: ' + all);
+});
+
+// ---------------------------------------------------------------------------
+// B9 F25 - the ledger failures[] and its kind, and nonArticlePageFetches.
+// ---------------------------------------------------------------------------
+
+test('the ledger schema gives failures[] a kind and a home for 200 non-article pages (F25)', () => {
+  const research = doc('reference/research-input.md');
+  assert.match(research, /kind[^\n]{0,160}(article|probe)|(article|probe)[^\n]{0,160}kind/i,
+    'every failures[] entry must carry kind (article | probe)');
+  assert.match(research, /nonArticlePageFetches/,
+    'a 200 non-article page needs its own named home, nonArticlePageFetches');
+  assert.match(research,
+    /failures\b[^\n]{0,300}(non-?200|errored|failed|refused)|(non-?200|errored)[^\n]{0,200}failures/i,
+    'failures[] must be stated to carry only non-200/errored fetches');
+  assert.match(research,
+    /200[^\n]{0,240}non-?article[^\n]{0,240}nonArticlePageFetches|nonArticlePageFetches[^\n]{0,240}200/i,
+    'and a 200 non-article page must be stated to belong there, never in failures');
+});
+
+// ---------------------------------------------------------------------------
+// C1 F49 - every sh fence in SKILL.md and README.md runs as printed.
+// ---------------------------------------------------------------------------
+
+/** Every fenced block in a document, as { ch, lang, body, line }. */
+function fences(src) {
+  const lines = src.split('\n');
+  const out = [];
+  let open = null;
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^\s{0,3}(`{3,}|~{3,})\s*([A-Za-z0-9_-]*)\s*$/.exec(lines[i]);
+    if (open) {
+      if (m && m[1][0] === open.ch[0] && m[1].length >= open.ch.length) {
+        out.push({ ch: open.ch[0], lang: open.lang, body: lines.slice(open.at + 1, i).join('\n'), line: open.at + 1 });
+        open = null;
+      }
+      continue;
+    }
+    if (m) open = { ch: m[1], lang: m[2], at: i };
+  }
+  return out;
+}
+
+test('every sh fence hands its own commands real values, never a placeholder (F49)', () => {
+  for (const rel of ['SKILL.md', 'README.md']) {
+    for (const f of fences(doc(rel))) {
+      if (f.lang !== 'sh') continue;
+      const bare = /<(SINCE|UNTIL|DATE|URL)>/.exec(f.body);
+      assert.ok(bare === null, rel + ':' + f.line + ' hands its own command the placeholder ' + (bare ? bare[0] : '') + '; the shell reads it as a stdin redirect instead of a value');
+    }
+  }
+});
+
+test('every --since in a sh fence is quoted or a literal instant (F49)', () => {
+  for (const rel of ['SKILL.md', 'README.md']) {
+    for (const f of fences(doc(rel))) {
+      if (f.lang !== 'sh') continue;
+      for (const m of f.body.matchAll(/--since\s+(\S+)/g)) {
+        assert.match(m[1], /^"|^'|^\d{4}-\d{2}-\d{2}T/,
+          rel + ':' + f.line + ' passes --since ' + m[1] + ' unquoted; a code block that is not runnable is not documentation');
+      }
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// C2 F48 - the documented Step 7 chmod line tolerates the absent run report.
+// ---------------------------------------------------------------------------
+
+test('the Step 7 chmod fence exits 0 with no .run-report.md and leaves 0600 (F48)', (t) => {
+  const skill = doc('SKILL.md');
+  const step7 = skill.slice(skill.indexOf('### Step 7'), skill.indexOf('## 5. Output contract'));
+  const all = fences(skill).filter((f) => f.lang === 'sh' && /chmod\s+600/.test(f.body));
+  assert.ok(all.length >= 1, 'Step 7 must keep its chmod 600 fence');
+  const fence = all[all.length - 1];
+  const dir = tempDir(t);
+  // The six artifacts the run always writes. .run-report.md is documented as
+  // optional and is deliberately absent, which is the case the fence must survive.
+  const always = ['.markets.json', '.feeds.json', '.items.json', 'briefing-state.json',
+    '.fetch-ledger.json', '.state-seed.json'];
+  for (const name of always) { writeText(join(dir, name), 'x\n'); chmodSync(join(dir, name), 0o644); }
+  const script = join(dir, 'step7.sh');
+  writeText(script, fence.body + '\n');
+  const res = spawnSync('bash', [script], { cwd: dir, env: { ...process.env, OUT: dir }, encoding: 'utf8' });
+  assert.equal(res.status, 0, 'the chmod line must exit 0 when .run-report.md is absent: '
+    + String(res.stderr || '') + ' status ' + res.status);
+  for (const name of always) {
+    assert.equal(statSync(join(dir, name)).mode & 0o777, 0o600, name + ' must be re-asserted 0600');
+  }
+  assert.ok(!existsSync(join(dir, '.run-report.md')), 'the test set up the documented-absent case');
+});
+
+// ---------------------------------------------------------------------------
+// C4 F51 - the gate-shape block is byte-accurate.
+// ---------------------------------------------------------------------------
+
+test('the gate-shape block in the contract is byte-accurate, with no trailing period (F51)', (t) => {
+  const dir = tempDir(t);
+  const path = writeText(join(dir, 'briefing.md'), fixtureMd());
+  const res = runScript('check-provenance.mjs', [path], { cwd: dir });
+  assert.equal(res.status, 0, gateReason(res));
+  const first = res.stdout.split('\n')[0];
+  assert.match(first, /^story lines: 10 \| full: 7 \| feed: 3 \| link: 0$/, 'the gate prints the counts as its first line, no period: ' + first);
+  const contract = doc('reference/output-contract.md');
+  const at = contract.indexOf('The gate');
+  assert.ok(at >= 0, 'the contract must keep the sentence that introduces the gate shape');
+  const block = contract.slice(at).split('\n').find((l) => l.trim().startsWith('story lines:'));
+  assert.ok(block, 'the contract must carry the gate shape beside that sentence');
+  assert.match(block.trim(), /^story lines: \d+ \| full: \d+ \| feed: \d+ \| link: \d+$/,
+    'the quoted shape must be the exact shape the gate prints: ' + JSON.stringify(block));
+  assert.ok(!/\.$/.test(block.trim()),
+    'the gate never prints a trailing period, and the contract must quote it byte for byte: ' + JSON.stringify(block));
+});
+
+// ---------------------------------------------------------------------------
+// C5 F46 - the two hidden run artifacts are ignored like the other five.
+// ---------------------------------------------------------------------------
+
+test('.gitignore ignores .run-report.md and .state-seed.json with the other run artifacts (F46)', (t) => {
+  const dir = tempDir(t);
+  const git = (args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
+  assert.equal(git(['init', '-q']).status, 0, 'git init must succeed in the scratch dir');
+  writeText(join(dir, '.gitignore'), doc('.gitignore'));
+  const res = git(['check-ignore', '--', '.run-report.md', '.state-seed.json']);
+  assert.equal(res.status, 0,
+    'both hidden run artifacts must be ignored, or an in-tree run leaves a non-deliverable a git add -A would commit: '
+    + String(res.stdout || '') + String(res.stderr || ''));
+  assert.match(res.stdout, /\d.run-report\d.md/);
+  assert.match(res.stdout, /\d.state-seed\d.json/);
+});
+
+// ---------------------------------------------------------------------------
+// C6 F47 - README does not attribute the agent-written ledger to the scripts.
+// ---------------------------------------------------------------------------
+
+test('README attributes .fetch-ledger.json to the agent, not to the scripts (F47)', () => {
+  const readme = doc('README.md');
+  const modeSentences = readme.split(/(?<=[.;])\s+/).filter((s) => /0600|0644/.test(s));
+  assert.ok(modeSentences.length > 0, 'README must keep its mode sentence');
+  for (const s of modeSentences) {
+    assert.ok(!/scripts\s+write|written by the scripts/i.test(s),
+      'README must not call .fetch-ledger.json a file the scripts write: ' + s.trim());
+  }
+  const mode = modeSentences.join(' ');
+  assert.match(mode, /agent/i,
+    'the mode sentence must name the agent as the writer of its own files: ' + mode);
+  for (const name of ['.fetch-ledger.json', '.run-report.md', '.state-seed.json']) {
+    assert.ok(mode.includes(name), name + ' must stay in the 0600 set: ' + mode);
+  }
+});

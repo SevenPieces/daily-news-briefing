@@ -4,7 +4,7 @@
 // Inline CSS and JS only; the result opens correctly from file:// offline.
 
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { STORY_SECTIONS, headingText, isHeading, isStoryLine, sectionOf } from './lib/sections.mjs';
+import { STORY_SECTIONS, fenceAt, headingText, isHeading, isStoryLine, sectionOf } from './lib/sections.mjs';
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(name);
@@ -223,6 +223,21 @@ const NON_STORY_SECTION = /^(Sources|Coverage note|Market snapshot)/i;
 // by NON_STORY_SECTION carry no dots, so they get no key.
 const PROV_KEY = '<p class="provkey"><span class="prov p-full"></span>Article body<span class="sep">&middot;</span><span class="prov p-feed"></span>Publisher feed<span class="sep">&middot;</span><span class="prov p-link"></span>Link only</p>';
 
+// F2: a fenced block is rendered as a code block, never read as structure - the
+// headings and story lines inside it reach the reader as the quoted text they
+// are, not as a second section or a story card.
+let inFence = false;
+let fenceBody = [];
+let fenceOpen = null;
+
+function closeFence() {
+  if (!inFence) return;
+  html.push('<pre class="code"><code>' + esc(fenceBody.join('\n')) + '</code></pre>');
+  inFence = false;
+  fenceBody = [];
+  fenceOpen = null;
+}
+
 function flushList() { if (inList) { html.push('</ul>'); inList = false; } }
 function flushPlain() { if (inPlain) { html.push('</ul>'); inPlain = false; } }
 function flushTable() { if (tableRows.length) { html.push(renderTable(tableRows)); tableRows = []; } }
@@ -237,14 +252,32 @@ function closeSection() {
 
 for (const raw of lines) {
   const line = raw.replace(/\s+$/, '');
+  // The fence toggle is read before any structural test: a fence body is inert,
+  // so only the fence itself opens and closes the code block.
+  if (inFence) {
+    const closing = fenceAt(line);
+    if (closing && closing.char === fenceOpen.char && closing.length >= fenceOpen.length) closeFence();
+    else fenceBody.push(line);
+    continue;
+  }
+  const fence = fenceAt(line);
+  if (fence) {
+    flushList(); flushPlain(); flushTable(); closeDetails();
+    inFence = true; fenceOpen = fence; fenceBody = [];
+    continue;
+  }
   if (!line.trim()) { flushTable(); continue; }
   if (line.startsWith('# ')) continue;
   if (line.startsWith('_') && line.trim().endsWith('_')) continue;
 
-  if (isHeading(line, 2)) {
+  // F31: a heading indented up to three spaces is read as the heading it was
+  // meant to be, so the rendered document is the one the gates measured.
+  const leading = /^([ \t]+)(?=\S)/.exec(line);
+  const heading = leading && !/ {4,}/.test(leading[1]) ? line.slice(leading[1].length) : line;
+  if (isHeading(heading, 2)) {
     closeSection(); flushTable();
     secIndex++;
-    const name = headingText(line);
+    const name = headingText(heading);
     currentSection = name;
     // A story line is counted against the aspect it sits under, and only while
     // it sits under one. Without this reset a story in a section with no
@@ -260,7 +293,7 @@ for (const raw of lines) {
     continue;
   }
 
-  if (isHeading(line, 3)) {
+  if (isHeading(heading, 3)) {
     closeDetails(); flushTable();
     aspIndex++;
     // The Coverage note's one allowed '### Additional notes / 补充说明' renders as
@@ -268,7 +301,9 @@ for (const raw of lines) {
     // aspects: 15 for the contract's 14 (2026-10-01, 10-02, 10-04). The id
     // counter still advances for every heading, so ids stay unique.
     if (sectionOf(currentSection) === 'global' || sectionOf(currentSection) === 'china') aspectCount++;
-    const name = headingText(line);
+    // (A fragment with no Coverage note is still counted here: the figure is a
+    // property of the document's own aspects, never of a rule about briefings.)
+    const name = headingText(heading);
     currentAspect = 'c' + aspIndex;
     counts[currentAspect] = counts[currentAspect] || 0;
     // The count is filled in after the document is assembled: at this point no
@@ -316,6 +351,7 @@ for (const raw of lines) {
     html.push('<p>' + linkify(trimmed) + '</p>');
   }
 }
+closeFence();
 closeSection();
 
 const topicsHtml = topics.map((t) => '<a class="lvl' + t.level + '" href="#' + t.id + '">' + esc(t.name) + '</a>').join('');
@@ -378,6 +414,8 @@ const css = [
   '.tablewrap{overflow-x:auto;} table{border-collapse:collapse;width:100%;font-size:14px;}',
   'th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;} th{background:var(--panel2);}',
   '.quiet{color:var(--dim);font-style:italic;padding:8px 12px;border-left:3px solid var(--line);background:var(--panel);}',
+  'pre.code{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;overflow-x:auto;font-size:13px;}',
+  'pre.code code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre;}',
   'ul.plain{margin:6px 0 6px 18px;}',
   '@media print{:root{--bg:#fff;--panel:#fff;--panel2:#fafafa;--fg:#111;--dim:#555;--line:#bbb;}',
   '.controls,.topics,#toTop{display:none;} body{font-size:11pt;} details.aspect{border:1px solid #ccc;} li.story{break-inside:avoid;}}',

@@ -73,11 +73,23 @@ gate reads the labels the document itself cites - every `[src:]` and `[alt:]`
 outside `## Sources` - and refuses the document when the section carries no line
 at all, when a cited label has no line, or when one label carries more than one,
 naming the section and the outlet. `[find:]` carries a search query, not an
-outlet, and is not a citation. The first-appearance-order clause above stays a
-writer's obligation rather than a refusal: relocating a section's content is a
-legal edit (the quiet shape keeps every heading and empties a body), and moving it
-reorders the labels' first citations while the list stays as written, so an order
-refusal would refuse a document the rest of this contract accepts.
+outlet, and is not a citation.
+
+The same rule reads the entry, not only its bullet: any of the three spellings a
+run has written opens the outlet it names - `- Label - URL`,
+`- Label - URL (accessed DATE)` and `- Label (URL)` - so an off-contract
+spelling is never read as a garbage label, and a line that IS in the section
+never draws the missing-outlet refusal. The URL half of the clause above is
+enforced too: a line whose URL belongs to a site the briefing never cited that
+outlet on is refused, naming the section, the outlet and the URL, because that
+is a Sources list naming one site while the stories cite another. A different
+page under a site the briefing did cite for that outlet is accepted - the exact
+page, like the first-appearance order, stays the writer's obligation, since
+relocating a section's content is a legal edit (the quiet shape keeps every
+heading and empties a body) and moving it reorders the citations while the list
+stays as written. A comparison against the first URL in document order would
+refuse that accepted shape, so the rule compares against the set of URLs the
+briefing cites for the label.
 
 ## Headings
 
@@ -442,6 +454,30 @@ fixed part, for any note worth noting whatever language it reads best in, under
 the same rule: one short line, not a paragraph. Both gates refuse any other sub-heading there and refuse a
 story-shaped bullet anywhere in the note. A run used
 `### Additional notes / 补充说明` on 2026-09-30, which nothing policed before.
+
+## Refusals stop the record and the artifact
+
+The gates are the verdict; the consumers keep it. `update-state.mjs update`
+refuses before it writes when the briefing it would record is one the gates
+refuse, and `render-html.mjs` refuses to write a refused briefing's own
+deliverable. Neither tool rules on a document by itself: each re-reads the same
+verdict the gates read (`refusalProblems()` in `scripts/lib/sections.mjs`), so
+the whole verdict stops them - a refusal about the section contract exactly as a
+refusal about `## Sources`.
+
+`update` finds the briefing in the run's own layout, "briefing-<date>.md"
+beside the `--items` file, and `--doc FILE` names it instead when a caller
+keeps the two apart; a briefing it cannot find beside the index is not this
+guard's business (a missing input is `md-to-items.mjs`'s refusal). The
+renderer's refusal is scoped to the deliverable this file names,
+"briefing-YYYY-MM-DD.html": a render to any other path is a preview of a draft
+and is written as asked. The documented Step-6 block runs both consumers after
+both gates inside one `&&` statement, so on that route the refusal is the
+gate's own exit status; the guard is what closes the routes the block does not
+cover - a direct invocation, or the block written as separate statements.
+
+A briefing both gates accept is still recorded and published by the same direct
+invocations: the guard refuses a refused briefing, never a correct one.
 
 ## HTML features
 

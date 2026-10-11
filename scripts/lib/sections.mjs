@@ -707,15 +707,15 @@ export function missingSectionProblems(md) {
 // ---------------------------------------------------------------------------
 
 /**
- * The distinct outlet labels a briefing cites, in first-appearance order: every
- * [src:LABEL ...] and [alt:LABEL] reference outside "## Sources". Fenced lines
- * are inert, so a quoted reference is not a citation. A [src:] label has its
- * timestamp removed the way sourceRef() reads it; [find:] carries a search
- * query, not an outlet, so it is not a citation.
+ * Every outlet reference a briefing makes, in document order: each
+ * [src:LABEL ...](URL) and [alt:LABEL](URL) outside "## Sources", carrying the
+ * URL it was cited with. Fenced lines are inert, so a quoted reference is not a
+ * citation. A [src:] label has its timestamp removed the way sourceRef() reads
+ * it; [find:] carries a search query, not an outlet, so it is not a citation.
  *
- * @returns {string[]}
+ * @returns {{label: string, url: string}[]}
  */
-export function citedOutletLabels(md) {
+export function citedOutletRefs(md) {
   const scan = fenceScan(md);
   const out = [];
   let inSources = false;
@@ -724,40 +724,101 @@ export function citedOutletLabels(md) {
     const heading = readHeading(line);
     if (heading && heading.level === 2) { inSources = sectionOf(heading.text) === 'sources'; return; }
     if (inSources) return;
-    for (const m of line.matchAll(/\[(src|alt):([^\]]*)\]\(/g)) {
+    for (const m of line.matchAll(/\[(src|alt):([^\]]*)\]\(([^)]*)\)/g)) {
       let label = m[2].trim();
       if (m[1] === 'src') label = label.replace(/\s+\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?\s*$/, '').trim();
-      if (label && !out.includes(label)) out.push(label);
+      if (label) out.push({ label, url: m[3].trim() });
     }
   });
   return out;
 }
 
-/**
- * The label a "## Sources" line carries, or null when the line carries none: the
- * contract's "- Label - URL" spelling first, then any "- ..." bullet read for
- * the text it opens with (its trailing URL removed). A line with no label at all
- * - a bare URL, a blank line - is not an entry.
- */
-function sourceEntryLabel(line) {
-  const text = String(line).trim();
-  if (!text) return null;
-  const shaped = /^-\s+(.*?)\s+-\s+\S+$/.exec(text);
-  if (shaped) return shaped[1].trim() || null;
-  if (!text.startsWith('- ')) return null;
-  const opened = text.slice(2).replace(/\s*[-\u2013\u2014:]?\s*https?:\/\/\S+\s*$/, '').trim();
-  return opened || null;
+/** The distinct outlet labels cited, in first-appearance order. */
+export function citedOutletLabels(md) {
+  const out = [];
+  for (const ref of citedOutletRefs(md)) if (!out.includes(ref.label)) out.push(ref.label);
+  return out;
 }
 
 /**
- * The Sources list's content problems (F9-1), each naming the section: the
- * section carries no line at all while the briefing cites outlets, a cited label
- * has no line there, or one label carries more than one line.
+ * Every URL the briefing cites for a label, outside "## Sources", as a
+ * Map<label, Set<url>>: the label's primary [src:] URL and its [alt:] URLs.
+ *
+ * The contractual URL clause ("the URL is the first URL cited for that label")
+ * is enforced against this SET, not against the first URL in document order:
+ * relocating a section's content is a legal edit that changes which citation
+ * comes first, so a first-in-document-order check would refuse the accepted
+ * relocation shape.
+ *
+ * @returns {Map<string, Set<string>>}
+ */
+export function citedOutletUrls(md) {
+  const map = new Map();
+  for (const ref of citedOutletRefs(md)) {
+    if (!map.has(ref.label)) map.set(ref.label, new Set());
+    if (ref.url) map.get(ref.label).add(ref.url);
+  }
+  return map;
+}
+
+/**
+ * The site a URL belongs to, for the Sources URL clause: its lower-case host
+ * without a leading "www.". "https://www.bbc.co.uk/x" and "http://bbc.co.uk/y"
+ * are the same site; an unreadable URL has no site and matches nothing.
+ */
+function urlSite(url) {
+  try {
+    return new URL(String(url)).host.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * The label and URL a "## Sources" line carries, or null when the line carries
+ * no label: the contract's "- Label - URL" spelling first, then any "- ..."
+ * bullet read for the text it opens with (its trailing URL removed). A line with
+ * no label at all - a bare URL, a blank line - is not an entry.
+ *
+ * F9-V1: the two off-contract spellings a real run writes are read for the
+ * outlet they name rather than as the text the bullet opens with. A trailing
+ * parenthetical that is not the URL - "- Label - URL (accessed 2026-09-10)" - is
+ * a note about the entry, and a parenthesised URL - "- Label (URL)" - is the
+ * same entry with its URL in brackets. Reading them as labels put the citation
+ * under a garbage label and refused the outlet as unlisted while its line WAS in
+ * the section.
+ *
+ * @returns {{label: string, url: string|null}|null}
+ */
+function sourceEntryLabel(line) {
+  const text = String(line).trim();
+  if (!text.startsWith('- ')) return null;
+  const body = text.slice(2).trim();
+  if (!body) return null;
+  const bracketed = /^(.*?)\s*\(\s*(https?:\/\/[^\s()]+)\s*\)$/.exec(body);
+  if (bracketed && bracketed[1].trim()) return { label: bracketed[1].trim(), url: bracketed[2].trim() };
+  const shaped = /^(.*?)\s+-\s+(\S+?)(?:\s*\([^()]*\))?$/.exec(body);
+  if (shaped) return { label: shaped[1].trim() || null, url: shaped[2].trim() };
+  let bare = body;
+  for (let prev = ''; bare !== prev && bare; ) {
+    prev = bare;
+    bare = bare.replace(/\s*\([^()]*\)\s*$/, '').trim();
+  }
+  const rest = bare.replace(/\s*[-\u2013\u2014:]?\s*https?:\/\/\S+\s*$/, '').trim();
+  if (rest) return { label: rest, url: null };
+  return null;
+}
+
+/**
+ * The Sources list's content problems (F9-1 and F10-1), each naming the section:
+ * the section carries no line at all while the briefing cites outlets, a cited
+ * label has no line there, one label carries more than one line, or a line's URL
+ * is not a URL that outlet was cited with.
  *
  * An absent "## Sources" section is missingSectionProblems()' business and is not
  * reported here, so one absence has one cause.
  *
- * @returns {{line: number, kind: string, text: string, section: string, count?: number}[]}
+ * @returns {{line: number, kind: string, text: string, section: string, count?: number, url?: string}[]}
  */
 export function sourcesProblems(md) {
   const cited = citedOutletLabels(md);
@@ -774,8 +835,8 @@ export function sourcesProblems(md) {
       return;
     }
     if (!inSources || !String(line).trim()) return;
-    const label = sourceEntryLabel(line);
-    if (label) entries.push({ line: i + 1, label });
+    const entry = sourceEntryLabel(line);
+    if (entry) entries.push({ line: i + 1, label: entry.label, url: entry.url });
   });
   if (!inSources) return [];
   const section = 'Sources / 来源';
@@ -797,6 +858,33 @@ export function sourcesProblems(md) {
   for (const [label, n] of counts) {
     if (n > 1) problems.push({ line: headingLine, kind: 'sources-duplicate-outlet', text: label, count: n, section });
   }
+  // F10-1: the URL half of the same contract clause. The line must carry a URL
+  // that outlet was cited with - its primary or one of its alt URLs - not an
+  // arbitrary URL. The comparison is against the SET of URLs the briefing cites
+  // for the label, not the first one in document order: relocating a section's
+  // content is legal and reorders the citations, so a first-in-document-order
+  // check would refuse the accepted relocation shape. A line whose label this
+  // rule cannot match is already reported as a missing outlet above; a line
+  // carrying no URL at all is not read as the URL clause.
+  //
+  // The refusal is drawn at the OUTLET'S SITE, and the exact page stays the
+  // writer's obligation the way the first-appearance-order clause does: a line
+  // pointing at a host the briefing never cited for that outlet is refused (the
+  // F10-1 shape - a Sources list that names one site while the stories cite
+  // another), while a different page under a site the briefing did cite for that
+  // outlet is the writer's choice of which citation to print. Two consumers
+  // share this reader, and a briefing's Sources line is allowed to be a summary
+  // line for the outlet, not only a copy of one story's link.
+  const citedUrls = citedOutletUrls(md);
+  for (const e of entries) {
+    const known = citedUrls.get(e.label);
+    if (!known || !known.size || !e.url || known.has(e.url)) continue;
+    if ([...known].some((u) => urlSite(u) === urlSite(e.url))) continue;
+    problems.push({
+      line: e.line, kind: 'sources-url-mismatch', text: e.label, url: e.url,
+      known: [...known].join(', '), section,
+    });
+  }
   return problems;
 }
 
@@ -812,6 +900,11 @@ export function describeSourcesProblems(problems) {
       return 'the cited outlet "' + p.text + '" has no line in the "' + p.section + '" section - every outlet'
         + ' label cited anywhere in the briefing as a [src:] or an [alt:] carries one line there'
         + ' ("- Label - URL"), in first-appearance order';
+    }
+    if (p.kind === 'sources-url-mismatch') {
+      return 'the "' + p.section + '" section lists the outlet "' + p.text + '" with the URL ' + p.url
+        + ', which is a site this briefing never cited that outlet on - every URL it was cited with for that'
+        + ' label is ' + p.known + ', so the line points at a different outlet\'s site than the stories cite';
     }
     if (p.kind === 'sources-duplicate-outlet') {
       return 'the outlet label "' + p.text + '" appears ' + p.count + ' times in the "' + p.section

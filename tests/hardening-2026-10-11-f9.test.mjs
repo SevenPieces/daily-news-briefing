@@ -16,6 +16,21 @@
 //   F9-1 control  a complete, de-duplicated Sources list stays accepted.
 //   F9-3          emptied story-section bodies with the content relocated are
 //                 accepted and the index follows the content.
+//
+// Phase-5 re-sweep batch (the F10/F9-V1 section at the end of this file), from
+// .hardening/adversarial/adversarial-sweep-10.md and
+// .hardening/verify-f9/f9-verification.md. FAILING on b868104 for the reason
+// each comment names:
+//   F10-2a/b      update-state and render-html, invoked directly on a briefing
+//                 both gates refuse, record the run and publish the artifact.
+//   F10-1         a Sources line whose URL is not the URL its outlet was cited
+//                 with passes both gates 0/0.
+//   F9-V1         a trailing parenthetical or a parenthesised URL in a Sources
+//                 entry is read as a garbage label, so the refusal names an
+//                 outlet whose line IS in the section.
+// Controls that pass on b868104 and must keep passing:
+//   F10-2 control a briefing both gates accept is still recorded and published
+//                 by the same direct invocations (no blanket refusal).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -500,4 +515,213 @@ test("F9-4: the renderer publishes the title the gates accept, for an indented o
     + "whitespace-prefixed title line must render the same h1 as the column-0 control, and must not be published "
     + "as prose. Disagreements:\n" + failures.join("\n"));
 });
+
+// ===========================================================================
+// Phase-5 re-sweep batch: the findings of .hardening/adversarial/
+// adversarial-sweep-10.md (F10-2, F10-1) and .hardening/verify-f9/
+// f9-verification.md (F9-V1), at revision b868104. Every test below FAILS there
+// for the reason its comment names; the control it carries passes there.
+// ===========================================================================
+
+// ---------------------------------------------------------------------------
+// F10-2: the consumer-side linkage is documentation, not a guard. The F9-2 fix
+// linked the steps inside the documented && chain and SKILL.md says to run the
+// block as written, but update-state.mjs and render-html.mjs still carry no
+// refusal check and call no gate, so a direct invocation on a briefing the
+// gates refuse - or the same documented block split across lines - records the
+// run in the state and publishes the HTML. This is the execution the textual
+// F9-2b scan above cannot see: it reads the docs, it never runs a consumer.
+// ---------------------------------------------------------------------------
+
+/** The scratch run one direct-invocation case needs: document, state, run mark. */
+function consumerRunDirs(t, mdText) {
+  const root = tempDir(t, "dnb-f10-consumer-");
+  const out = join(root, "out");
+  const stage = join(root, "stage");
+  mkdirSync(out, { recursive: true });
+  mkdirSync(stage, { recursive: true });
+  writeText(join(stage, ".run-start"), "");
+  const docPath = writeText(join(out, "briefing-" + RUN_DATE + ".md"), mdText);
+  const productionState = join(SKILL_ROOT, "briefings", "briefing-state.json");
+  assert.ok(existsSync(productionState), "the run fixture seeds from the production state (read-only copy)");
+  const statePath = join(out, "briefing-state.json");
+  cpSync(productionState, statePath);
+  return {
+    out, stage, docPath, statePath,
+    itemsPath: join(out, ".items.json"),
+    htmlPath: join(out, "briefing-" + RUN_DATE + ".html"),
+  };
+}
+
+/**
+ * Run the two consumers directly - the arguments the documented block passes,
+ * with no gate in front of either - and report what each one observably did:
+ * whether the state file's bytes changed at all, and whether it published an
+ * HTML artifact. The gate verdicts for the same document come back too, so the
+ * caller can state its premise.
+ */
+function runConsumersDirectly(t, mdText, name) {
+  const dirs = consumerRunDirs(t, mdText);
+  const gates = gatePair(t, mdText, name);
+  const items = runScript("md-to-items.mjs", [dirs.docPath, "--out", dirs.itemsPath]);
+  if (items.status !== 0) writeText(dirs.itemsPath, "[]\n");
+  const before = readFileSync(dirs.statePath);
+  const update = runScript("update-state.mjs", [
+    "update",
+    "--state", dirs.statePath,
+    "--items", dirs.itemsPath,
+    "--out", dirs.statePath,
+    "--date", RUN_DATE,
+    "--run-start", join(dirs.stage, ".run-start"),
+  ]);
+  const after = readFileSync(dirs.statePath);
+  const render = runScript("render-html.mjs", [dirs.docPath, "--out", dirs.htmlPath]);
+  return {
+    gates, items, update, render, dirs,
+    stateRecorded: !before.equals(after),
+    published: htmlArtifacts(dirs.out),
+  };
+}
+
+function consumerDump(r) {
+  return "gates: check-diversity exit " + r.gates.dv.status
+    + ", check-provenance exit " + r.gates.cp.status
+    + "\nmd-to-items exit " + r.items.status
+    + "\nupdate-state exit " + r.update.status + " | the state file's bytes changed: " + r.stateRecorded
+    + "\nrender-html exit " + r.render.status + " | html artifacts: " + JSON.stringify(r.published)
+    + "\nupdate-state stderr:\n" + r.update.stderr
+    + "\nrender-html stderr:\n" + r.render.stderr;
+}
+
+test("F10-2a: update-state and render-html invoked directly do not record or publish a briefing the gates refuse on the Sources rule", (t) => {
+  // The F9-1/F9-2 refusal reached by the route the round's mitigation does not
+  // cover: a direct invocation. Both gates refuse this document (it declares all
+  // seven sections; its Sources body is empty while it cites seven outlets) and
+  // md-to-items succeeds because it parses structure only - so nothing in the
+  // route stops either consumer.
+  const refused = withSourcesBody(BASE, []);
+  const r = runConsumersDirectly(t, refused, "f10-2a-check.md");
+  const observed = consumerDump(r);
+  assert.ok(!accepted(r.gates), "premise: both gates must refuse this document, or the property below proves nothing."
+    + " Observed:\n" + observed);
+  assert.ok(!r.stateRecorded, "a briefing the gates refuse must not be recorded by update-state: invoked directly - the"
+    + " documented arguments, no gate in front - it must leave the state file's bytes unchanged, exactly as the documented"
+    + " chain does. Observed:\n" + observed);
+  assert.deepEqual(r.published, [], "a briefing the gates refuse must not be published by render-html: invoked directly it"
+    + " must write no HTML artifact, exactly as the documented chain does. Observed:\n" + observed);
+  assert.notEqual(r.update.status, 0, "the direct update-state invocation must refuse a refused briefing, not exit 0."
+    + " Observed:\n" + observed);
+  assert.notEqual(r.render.status, 0, "the direct render-html invocation must refuse a refused briefing, not exit 0."
+    + " Observed:\n" + observed);
+});
+
+test("F10-2b: update-state and render-html invoked directly do not record or publish a briefing the gates refuse on the section contract", (t) => {
+  // The same property for a refusal that is not about Sources at all: the four
+  // sections (Top stories, Market snapshot, Watchlist, Sources) are deleted
+  // whole. A guard that re-runs only the Sources rule would still let this
+  // document through, so the property is stated for the gates' whole verdict.
+  const refused = deleteSections(BASE, FOUR_SECTIONS);
+  const r = runConsumersDirectly(t, refused, "f10-2b-check.md");
+  const observed = consumerDump(r);
+  assert.ok(!accepted(r.gates), "premise: both gates must refuse this document, or the property below proves nothing."
+    + " Observed:\n" + observed);
+  assert.ok(!r.stateRecorded, "a briefing the gates refuse must not be recorded by update-state, whatever the refusal is"
+    + " about. Observed:\n" + observed);
+  assert.deepEqual(r.published, [], "a briefing the gates refuse must not be published by render-html, whatever the refusal"
+    + " is about. Observed:\n" + observed);
+  assert.notEqual(r.update.status, 0, "the direct update-state invocation must refuse a refused briefing. Observed:\n" + observed);
+  assert.notEqual(r.render.status, 0, "the direct render-html invocation must refuse a refused briefing. Observed:\n" + observed);
+});
+
+test("F10-2 control: a briefing both gates accept is still recorded and published by the same direct invocations", (t) => {
+  // The guard must not become a blanket refusal: the accepted base fixture must
+  // still be recorded and published by exactly the same direct invocations.
+  const r = runConsumersDirectly(t, BASE, "f10-2-control-check.md");
+  const observed = consumerDump(r);
+  assert.ok(accepted(r.gates), "premise: both gates must accept the base fixture. Observed:\n" + observed);
+  assert.ok(r.stateRecorded, "the direct update-state invocation must still record a briefing both gates accept. Observed:\n"
+    + observed);
+  assert.deepEqual(r.published, ["briefing-" + RUN_DATE + ".html"], "the direct render-html invocation must still publish a"
+    + " briefing both gates accept (the control the F10-2 guard must not close). Observed:\n" + observed);
+});
+
+// ---------------------------------------------------------------------------
+// F10-1: the URL half of the contractual Sources clause.
+// reference/output-contract.md:57-58 requires "the URL is the first URL cited
+// for that label - its primary when it has one, otherwise its alt URL".
+// sourceEntryLabel() reads the label and discards the URL, so a line for a
+// cited outlet may carry any URL at all, including one the outlet never cited.
+// ---------------------------------------------------------------------------
+
+test("F10-1: a Sources line whose URL is not the URL that outlet was cited with is refused, naming the problem", (t) => {
+  const control = gatePair(t, BASE, "f10-1-control.md");
+  assert.ok(accepted(control), "control: the contract-shaped list - every line carrying its outlet's first cited URL - must"
+    + " stay accepted, or the rule below is a blanket refusal. Observed: dv=" + control.dv.status + " cp=" + control.cp.status
+    + "\n" + control.text);
+
+  const cited = "https://example.com/f";
+  const other = "https://totally.example/other";
+  const bad = withSourcesBody(BASE, CORRECT_SOURCES.map((l) => (l.startsWith("- EXAMPLE TECH") ? "- EXAMPLE TECH - " + other : l)));
+  assert.ok(bad.includes("- EXAMPLE TECH - " + other), "the fixture must carry the wrong URL on EXAMPLE TECH's Sources line");
+  const r = gatePair(t, bad, "f10-1-bad-url.md");
+  const dump = "dv=" + r.dv.status + " cp=" + r.cp.status + "\n" + r.text;
+  assert.ok(!accepted(r), "the URL half of the clause must be enforced: a Sources line for EXAMPLE TECH carrying " + other
+    + " - a URL the outlet never cited, where it is cited as " + cited + " - must be refused, not accepted 0/0. Observed:\n" + dump);
+  assert.match(r.text, /EXAMPLE TECH/, "the refusal must name the outlet whose Sources line carries the wrong URL. Observed:\n" + dump);
+  assert.match(r.text, /url|link|cite|totally\.example/i, "the refusal must name the problem: the line's URL is not the URL"
+    + " that outlet was cited with. Observed:\n" + dump);
+});
+
+// ---------------------------------------------------------------------------
+// F9-V1: two off-contract Sources entry spellings are misread.
+// sourceEntryLabel() reads the "- Label - URL" spelling (single-token URL) and
+// then falls back to "the text the bullet opens with, trailing URL removed". A
+// trailing parenthetical or a parenthesised URL defeats both readers, so the
+// line is recorded under a garbage label and the outlet it names is refused
+// with sources-missing-outlet - naming an outlet whose line IS in the section.
+// ---------------------------------------------------------------------------
+
+test("F9-V1: an off-contract Sources entry spelling is read for the outlet it names, not refused as an unlisted outlet", (t) => {
+  const LABEL = "EXAMPLE TECH";
+  const URL = "https://example.com/f";
+  const variants = [
+    ["the line with a trailing parenthetical", "- " + LABEL + " - " + URL + " (accessed 2026-09-10)"],
+    ["the label with the URL parenthesised", "- " + LABEL + " (" + URL + ")"],
+  ];
+
+  // The witness: the same document with the line removed. Its refusal is the
+  // unlisted-outlet complaint, in the gates' own words for this run, and it is
+  // the wording a misread spelling must not attract.
+  const removed = gatePair(t, withSourcesBody(BASE, CORRECT_SOURCES.filter((l) => !l.startsWith("- " + LABEL))), "f9v1-removed.md");
+  assert.ok(!accepted(removed), "premise: removing a cited outlet's line must be refused. Observed:\n" + removed.text);
+  const unlistedClaim = removed.text.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && l.includes(LABEL));
+  assert.ok(unlistedClaim.length > 0, "premise: the removed-line refusal must name " + LABEL + " as the unlisted outlet, or the"
+    + " comparison below proves nothing:\n" + removed.text);
+
+  const failures = [];
+  for (const [label, line] of variants) {
+    const observed = gatePair(t, withSourcesBody(BASE, CORRECT_SOURCES.map((l) => (l.startsWith("- " + LABEL) ? line : l))),
+      "f9v1-spelling.md");
+    const dump = label + ": dv=" + observed.dv.status + " cp=" + observed.cp.status + "\n" + observed.text;
+    if (accepted(observed)) continue; // the reader recognises the line: the property holds
+    const echoed = unlistedClaim.filter((claim) => observed.text.includes(claim));
+    if (echoed.length) {
+      failures.push(label + ": the gates read the document as if " + LABEL + " had no Sources line at all - the refusal repeats"
+        + " the unlisted-outlet complaint verbatim although the line is present:\n  " + echoed[0].slice(0, 200));
+      continue;
+    }
+    // A refusal that is about the line is still a correct reading, and the
+    // implementer may choose that form (an "unreadable entry" cause). It must
+    // then say which line it refused: the outlet label, the URL, or the entry
+    // text it read. What it must not do is the assertion above - refuse the
+    // outlet as if it had no line there.
+    if (!observed.text.includes(LABEL) && !observed.text.includes(URL) && !observed.text.includes(line.slice(2))) {
+      failures.push(label + ": if the line's spelling is refused, the refusal must name the line it refused (the outlet"
+        + " label, the URL " + URL + ", or the entry text) rather than a cause about something else. Observed:\n" + dump);
+    }
+  }
+  assert.deepEqual(failures, [], "each off-contract Sources spelling must be read for the outlet it names - accepted, or refused"
+    + " for the line itself - never refused for an outlet whose line IS present. Failures:\n" + failures.join("\n"));
+});
+
 

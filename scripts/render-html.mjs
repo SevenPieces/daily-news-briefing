@@ -3,14 +3,18 @@
 // Zero dependencies. Usage: node render-html.mjs briefing.md [--out briefing.html]
 // Inline CSS and JS only; the result opens correctly from file:// offline.
 //
-// Exit: 0 the HTML was written; 2 usage, an unreadable briefing, or an
-// unwritable --out (a refusal to evaluate - the convention the gate scripts
-// keep: md-to-items, check-diversity, check-provenance and check-research).
-// There is no exit 1: this tool does not rule on the briefing's content, the
-// gates do.
+// Exit: 0 the HTML was written; 2 usage, an unreadable briefing, an unwritable
+// --out, or a briefing the output contract refuses when the deliverable itself
+// was asked for (a refusal to evaluate - the convention the gate scripts keep:
+// md-to-items, check-diversity, check-provenance and check-research).
+// There is no exit 1: the tool refuses (2) rather than writing a deliverable it
+// cannot stand behind. A briefing the gates refuse is never written to its
+// contract deliverable (briefing-YYYY-MM-DD.html); a render to any other path is
+// a preview of a draft and is written as asked.
 
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { STORY_SECTIONS, closesFence, fenceAt, isStoryLine, readHeading, sectionOf, titleHeading } from './lib/sections.mjs';
+import { STORY_SECTIONS, closesFence, describeRefusals, fenceAt, isStoryLine, readHeading, refusalProblems, sectionOf, titleHeading } from './lib/sections.mjs';
+import { basename, dirname, join, resolve } from 'node:path';
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(name);
@@ -192,6 +196,28 @@ try {
 } catch (err) {
   console.error('render-html: cannot read ' + mdPath + ': ' + String((err && err.message) || err));
   process.exit(2);
+}
+// F10-2: the gate verdict governs publication. The documented chain reaches
+// this tool only after both gates accepted the briefing, but a direct
+// invocation used to publish a briefing both gates refuse. The whole verdict is
+// re-read here, not one rule.
+//
+// The refusal is scoped to the contract's own deliverable: the file the output
+// contract names "briefing-YYYY-MM-DD.html" (reference/output-contract.md). That
+// is the path the documented consumer block writes, and publishing it is the act
+// this tool answers for. A render to any other path is a preview of a draft - so
+// a run can still inspect a refused document - and the existing preview callers
+// (tests and debugging renders to out.html / x.html / premise-render.html) keep
+// working. A refused briefing is never written to a deliverable path.
+const deliverablePath = join(dirname(mdPath), basename(mdPath).replace(/\.md$/, '') + '.html');
+if (/^briefing-\d{4}-\d{2}-\d{2}\.html$/.test(basename(outPath)) && resolve(outPath) === resolve(deliverablePath)) {
+  const gateRefusals = refusalProblems(md);
+  if (gateRefusals.length) {
+    process.stderr.write('render-html: refusing to publish the briefing ' + mdPath
+      + ': it does not match the output contract, so nothing is written to ' + outPath + ':\n');
+    for (const line of describeRefusals(gateRefusals)) process.stderr.write('  ' + line + '\n');
+    process.exit(2);
+  }
 }
 const lines = md.split('\n');
 

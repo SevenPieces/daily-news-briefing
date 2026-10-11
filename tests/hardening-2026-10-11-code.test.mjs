@@ -3897,12 +3897,14 @@ test('F12 D12-V-1 control: the same fixture without the marks-only line is still
 });
 
 // ---------------------------------------------------------------------------
-// D12-V-2 [LOW] pin - the intended fragment refusal, pinned so it cannot drift.
-// A clean Global+China+Coverage-note fragment passes 0/0 and must keep passing
-// (the story-half carve-out). The same fragment carrying one line no section
-// claims is refused 2/2 naming all four "own" sections; that matches the
-// contract's "names none of the four AND carries nothing unclaimed" wording, so
-// it is a deliberate pin, not a defect to close.
+// D12-V-2 [LOW] pin - the fragment refusal, pinned so it cannot drift.
+// Under Option A a document that declares only part of the contract is INVALID,
+// so a Global+China+Coverage-note fragment is REFUSED 2/2 naming the four
+// missing "own" sections - and the same fragment carrying one line no section
+// claims is refused the same way. Both shapes are deliberate pins, not defects
+// to close. (This preamble said the clean fragment "passes 0/0 and must keep
+// passing" - the pre-Option-A story-half carve-out; the test below has required
+// the opposite since Option A, so the sentence was stale, not a second rule.)
 // ---------------------------------------------------------------------------
 
 function f12Fragment(extra) {

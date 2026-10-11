@@ -2,7 +2,7 @@
 // Continuity and coverage-window logic for the daily-news-briefing skill.
 // Zero dependencies. Usage:
 //   node update-state.mjs plan   --state FILE [--run-start FILE]
-//   node update-state.mjs update --state FILE --items FILE [--out FILE] [--date YYYY-MM-DD] [--run-start FILE] [--force]
+//   node update-state.mjs update --state FILE --items FILE [--out FILE] [--date YYYY-MM-DD] [--run-start FILE] [--doc FILE] [--force]
 //
 // Window rule (never prompts):
 //   previous briefing exists -> from its timestamp to the briefing's own start, capped at 72h
@@ -19,6 +19,8 @@
 // derives nothing about newness.
 
 import { readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { describeRefusals, refusalProblems } from './lib/sections.mjs';
 
 const MAX_WINDOW_HOURS = 72;
 const FIRST_RUN_HOURS = 24;
@@ -413,7 +415,7 @@ function main() {
   // usage error (exit 1) whatever the file happens to contain, while the
   // unreadable-or-unparseable state check below is the more specific failure.
   if (command !== 'plan' && command !== 'update') {
-    process.stderr.write('usage: update-state.mjs plan|update --state FILE [--run-start FILE] [--items FILE] [--out FILE] [--date YYYY-MM-DD] [--force]\n');
+    process.stderr.write('usage: update-state.mjs plan|update --state FILE [--run-start FILE] [--items FILE] [--out FILE] [--date YYYY-MM-DD] [--doc FILE] [--force]\n');
     process.exit(1);
   }
   const statePath = arg('--state', 'briefing-state.json');
@@ -582,6 +584,40 @@ function main() {
       + 'pass the Asia/Shanghai briefing date or omit --date.\n');
     process.exit(2);
   }
+  // F10-2: a gate refusal governs the record as well as the artifact. The
+  // documented chain reaches `update` only after both gates accepted the
+  // briefing, but a direct invocation - or the documented block written as
+  // separate statements - used to append the run anyway: the state changed for
+  // a briefing both gates refuse. The briefing this index was parsed from is the
+  // run's own "briefing-<date>.md" beside --items (the documented layout pairs
+  // "$OUT/.items.json" with "$OUT/briefing-$DATE.md"), or --doc when the caller
+  // names it. The WHOLE gate verdict is re-read here, not one rule: a refusal
+  // about the section contract stops the record exactly as a Sources refusal
+  // does. A briefing found absent is not this guard's business - md-to-items owns
+  // a missing input, and the documented layout always has the two side by side.
+  const docPath = arg('--doc', dateArg === null ? null : join(dirname(itemsPath), 'briefing-' + dateArg + '.md'));
+  if (docPath) {
+    let briefing = null;
+    try {
+      briefing = readFileSync(docPath, 'utf8');
+    } catch (err) {
+      if (err && err.code !== 'ENOENT') {
+        process.stderr.write('update-state: cannot read the briefing ' + docPath + ' this update would record: '
+          + String((err && err.message) || err) + '. Nothing was written.\n');
+        process.exit(2);
+      }
+    }
+    if (briefing !== null) {
+      const refusals = refusalProblems(briefing);
+      if (refusals.length) {
+        process.stderr.write('update-state: refusing to record the run: the briefing ' + docPath
+          + ' does not match the output contract, so nothing is written to ' + arg('--out', statePath) + ':\n');
+        for (const line of describeRefusals(refusals)) process.stderr.write('  ' + line + '\n');
+        process.exit(2);
+      }
+    }
+  }
+
   let incoming;
   try {
     incoming = JSON.parse(readFileSync(itemsPath, 'utf8'));

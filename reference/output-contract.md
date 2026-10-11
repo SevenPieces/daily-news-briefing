@@ -91,6 +91,16 @@ stays as written. A comparison against the first URL in document order would
 refuse that accepted shape, so the rule compares against the set of URLs the
 briefing cites for the label.
 
+"Site" is the registrable domain, not the exact host: the comparison is
+suffix-aware, so `m.gmw.cn` and `www.gmw.cn`, `sc.news.gov.hk` and
+`www.news.gov.hk`, and `www.fj.chinanews.com.cn` and `www.chinanews.com.cn`
+are one site each, whichever of the pair the stories cite and whatever the
+Sources line writes. An outlet's own sibling national domain (`bbc.com` /
+`bbc.co.uk`) counts as one site too. Two organisations that merely share a
+registry suffix are not one site: `www.fmprc.gov.cn` and
+`china-embassy.gov.cn`, or `m.gmw.cn` and a host that only appends the cited
+host's name (the suffix-spoofing `m.gmw.cn.evil.test`), stay refused.
+
 ## Headings
 
 A `## ` section heading, a `### ` aspect heading and the document's `# ` title
@@ -465,13 +475,18 @@ verdict the gates read (`refusalProblems()` in `scripts/lib/sections.mjs`), so
 the whole verdict stops them - a refusal about the section contract exactly as a
 refusal about `## Sources`.
 
-`update` finds the briefing in the run's own layout, "briefing-<date>.md"
-beside the `--items` file, and `--doc FILE` names it instead when a caller
-keeps the two apart; a briefing it cannot find beside the index is not this
-guard's business (a missing input is `md-to-items.mjs`'s refusal). The
-renderer's refusal is scoped to the deliverable this file names,
-"briefing-YYYY-MM-DD.html": a render to any other path is a preview of a draft
-and is written as asked. The documented Step-6 block runs both consumers after
+`update` finds the briefing from the directories the run names - the ones
+holding `--items`, `--state` and `--run-start`, each read at its own level and
+one level below - and `--doc FILE` names it instead when a caller keeps it
+apart. The verdict is re-read on the document that is actually there: a refused
+briefing is not recorded because it was moved, renamed, or its `--date` does not
+match its own name, since none of those changes what the document says. A
+briefing the guard cannot find at all is not this guard's business: a missing
+input is `md-to-items.mjs`'s refusal, and a run whose directories carry no
+briefing is recorded as it always was. The renderer's refusal is scoped to the
+deliverable the output contract names, "briefing-YYYY-MM-DD.html", wherever that
+file is written and whatever the source document is called: a render to any
+other path is a preview of a draft and is written as asked. The documented Step-6 block runs both consumers after
 both gates inside one `&&` statement, so on that route the refusal is the
 gate's own exit status; the guard is what closes the routes the block does not
 cover - a direct invocation, or the block written as separate statements.

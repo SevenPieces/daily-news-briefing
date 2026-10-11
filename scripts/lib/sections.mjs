@@ -762,16 +762,148 @@ export function citedOutletUrls(md) {
 }
 
 /**
- * The site a URL belongs to, for the Sources URL clause: its lower-case host
- * without a leading "www.". "https://www.bbc.co.uk/x" and "http://bbc.co.uk/y"
- * are the same site; an unreadable URL has no site and matches nothing.
+ * The label-only suffixes the site comparison may treat as a public suffix. The
+ * corpus' hosts are Chinese and Taiwanese, so the two-label registry suffixes
+ * ("com.cn", "gov.cn", "com.tw", ...) are the ones a bare "last two labels"
+ * rule would mis-read as a domain: without this list "www.news.gov.hk" would
+ * reduce to "gov.hk" and "www.gmw.cn" to "cn", which match each other and every
+ * other Chinese host.
  */
-function urlSite(url) {
+const MULTI_LABEL_SUFFIX = new Set([
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'net.uk', 'sch.uk',
+  'com.cn', 'net.cn', 'org.cn', 'gov.cn', 'edu.cn', 'ac.cn',
+  'com.hk', 'org.hk', 'net.hk', 'edu.hk', 'gov.hk',
+  'com.tw', 'org.tw', 'net.tw', 'edu.tw', 'gov.tw',
+  'com.au', 'org.au', 'net.au', 'edu.au', 'gov.au',
+  'co.jp', 'or.jp', 'ne.jp', 'go.jp', 'ac.jp',
+  'com.sg', 'org.sg', 'net.sg', 'edu.sg', 'gov.sg',
+  'com.my', 'org.my', 'net.my', 'edu.my', 'gov.my',
+  'co.kr', 'or.kr', 'go.kr', 'ne.kr',
+  'co.nz', 'org.nz', 'net.nz', 'govt.nz',
+  'com.br', 'org.br', 'net.br', 'gov.br',
+  'co.in', 'org.in', 'net.in', 'gov.in', 'ac.in',
+  'com.mx', 'org.mx', 'net.mx', 'gob.mx',
+  'com.ru', 'org.ru', 'net.ru', 'gov.ru',
+]);
+
+/** Every label of a host is a host label this comparison may read. */
+function isLabelOnly(host) {
+  return host.split('.').every((label) => /^[a-z0-9-]+$/.test(label));
+}
+
+/**
+ * Every suffix a host carries, most specific first: "www.fj.chinanews.com.cn"
+ * gives "www.fj.chinanews.com.cn", "fj.chinanews.com.cn", "chinanews.com.cn",
+ * "com.cn", "cn". This is the reading of "suffix-aware" the Sources URL clause
+ * needs - the answer to "is this URL on the site the outlet was cited on?"
+ * written as "do the two hosts share a suffix that names a site rather than a
+ * registry?" - and it needs no public-suffix table to be safe, because the
+ * intersection test below only ever accepts a shared suffix that is a WHOLE
+ * registrable name of at least two labels.
+ *
+ * An empty array means the host is not readable as a host at all and it matches
+ * nothing.
+ *
+ * @returns {string[]}
+ */
+function hostSuffixes(host) {
+  const h = String(host).toLowerCase();
+  if (!h || !h.includes('.') || !isLabelOnly(h)) return [];
+  const labels = h.split('.');
+  const out = [];
+  for (let i = 0; i < labels.length; i++) out.push(labels.slice(i).join('.'));
+  return out;
+}
+
+/**
+ * Whether two URLs' hosts are the same SITE, for the Sources URL clause: whether
+ * the two hosts share a suffix that is a site in its own right, not a registry
+ * suffix shared by unrelated organisations.
+ *
+ * A shared suffix counts as a site when it is a whole name of at least two
+ * labels and is not a two-label registry suffix ("gov.cn", "com.cn", "co.uk",
+ * "com.tw"). That accepts the shapes a legitimate producer writes -
+ * "m.gmw.cn" / "www.gmw.cn", "sc.news.gov.hk" / "www.news.gov.hk",
+ * "www.fj.chinanews.com.cn" / "www.chinanews.com.cn", "news.cnr.cn" /
+ * "finance.cnr.cn" - because in each pair one host is the other with a leading
+ * label added, so the shorter host IS the shared suffix and it is a site.
+ *
+ * It refuses what the clause exists for: "m.gmw.cn" / "m.gmw.cn.evil.test"
+ * shares no multi-label suffix but "gmw.cn" (the spoof's "gmw.cn.evil.test"
+ * does not host it as a suffix), "m.gmw.cn" / "totally.example" shares nothing
+ * but "example", and "www.fmprc.gov.cn" / "china-embassy.gov.cn" shares nothing
+ * but the registry suffix "gov.cn" - two different organisations under one
+ * registry are not one site.
+ *
+ * The one same-outlet shape the suffix test alone cannot see is the outlet's
+ * own sibling national domain, "www.bbc.com" / "www.bbc.co.uk": no shared
+ * suffix, but the same registrable LABEL under two different registry suffixes.
+ * It is accepted by the second clause, which requires both suffixes to be real
+ * registry suffixes this list records, the labels to be equal, and the
+ * top-level domains to differ - so "www.bbc.com" / "www.bbc.co.uk" is one site
+ * while "www.bbc.com" / "bbc.co.jp" (a different company under a different
+ * country) is not, and "gmw.cn" / "gmw.net" (one label, one unknown registry) is
+ * not either.
+ *
+ * A scheme, a port and a path are never part of the site. An unreadable URL has
+ * no site and matches nothing.
+ */
+function sameSite(a, b) {
+  let hostA, hostB;
   try {
-    return new URL(String(url)).host.toLowerCase().replace(/^www\./, '');
+    hostA = new URL(String(a)).host.toLowerCase();
+    hostB = new URL(String(b)).host.toLowerCase();
   } catch {
-    return '';
+    return false;
   }
+  const A = hostSuffixes(hostA);
+  const B = hostSuffixes(hostB);
+  if (!A.length || !B.length) return false;
+  const shared = A.filter((suffix) => B.includes(suffix));
+  for (const suffix of shared) {
+    // "gmw.cn" is a site; "gov.cn" and "com.tw" are registries two unrelated
+    // organisations may share, and a single label ("com", "cn") is a TLD, never
+    // a site of its own.
+    if (suffix.split('.').length >= 2 && !MULTI_LABEL_SUFFIX.has(suffix)) return true;
+  }
+  return sameOrganisationLabel(hostA, hostB);
+}
+
+/**
+ * A host's registrable label and its registry suffix, read from the right: the
+ * suffix is two labels when those two are a registry suffix this list records
+ * ("co.uk", "gov.cn"), otherwise the last label alone; the label is the one
+ * before it. "www.bbc.co.uk" -> {label: "bbc", suffix: "co.uk"}; "bbc.com" ->
+ * {label: "bbc", suffix: "com"}; "m.gmw.cn" -> {label: "gmw", suffix: "cn"}.
+ *
+ * @returns {{label: string, suffix: string}}
+ */
+function registrableLabel(host) {
+  const labels = host.toLowerCase().split('.');
+  if (labels.length < 2) return { label: '', suffix: '' };
+  const twoLabel = labels.length >= 3 ? labels.slice(-2).join('.') : '';
+  if (twoLabel && MULTI_LABEL_SUFFIX.has(twoLabel)) {
+    return { label: labels[labels.length - 3], suffix: twoLabel };
+  }
+  return { label: labels[labels.length - 2], suffix: labels[labels.length - 1] };
+}
+
+/**
+ * Whether two hosts are the same outlet's own sibling national domains: one
+ * equal registrable label under two different suffixes, the outlet's site under
+ * a different country's registry ("bbc.com" / "bbc.co.uk", the shape the
+ * delivered corpus shows for BBC). A suffix that is not in the registry list is
+ * never a sibling of anything - "gmw.cn" / "gmw.xyz" is one label under one
+ * unknown TLD and an unrelated host under a false one.
+ */
+function sameOrganisationLabel(hostA, hostB) {
+  const A = registrableLabel(hostA);
+  const B = registrableLabel(hostB);
+  if (!A.label || !B.label) return false;
+  const known = (suffix) => suffix && (MULTI_LABEL_SUFFIX.has(suffix) || /^[a-z]{2,}$/.test(suffix));
+  return A.label === B.label && A.suffix !== B.suffix
+    && known(A.suffix) && known(B.suffix)
+    && A.suffix.split('.')[0] !== B.suffix.split('.')[0];
 }
 
 /**
@@ -879,7 +1011,7 @@ export function sourcesProblems(md) {
   for (const e of entries) {
     const known = citedUrls.get(e.label);
     if (!known || !known.size || !e.url || known.has(e.url)) continue;
-    if ([...known].some((u) => urlSite(u) === urlSite(e.url))) continue;
+    if ([...known].some((u) => sameSite(u, e.url))) continue;
     problems.push({
       line: e.line, kind: 'sources-url-mismatch', text: e.label, url: e.url,
       known: [...known].join(', '), section,
@@ -902,9 +1034,15 @@ export function describeSourcesProblems(problems) {
         + ' ("- Label - URL"), in first-appearance order';
     }
     if (p.kind === 'sources-url-mismatch') {
+      // The wording never claims more than the comparison established. A line
+      // whose host IS a host of a site the outlet was cited on is not refused
+      // any more, so the claim "a site this briefing never cited that outlet on"
+      // is now true for every line this clause refuses - and it is still the
+      // clause's own reading: the cited hosts are printed, so a reader can see
+      // the line points at a different site than the stories do.
       return 'the "' + p.section + '" section lists the outlet "' + p.text + '" with the URL ' + p.url
-        + ', which is a site this briefing never cited that outlet on - every URL it was cited with for that'
-        + ' label is ' + p.known + ', so the line points at a different outlet\'s site than the stories cite';
+        + ', which is on a site this briefing never cited that outlet on - every host it was cited with for'
+        + ' that label is ' + p.known + ', so the line points at a different outlet\'s site than the stories cite';
     }
     if (p.kind === 'sources-duplicate-outlet') {
       return 'the outlet label "' + p.text + '" appears ' + p.count + ' times in the "' + p.section

@@ -202,15 +202,19 @@ try {
 // invocation used to publish a briefing both gates refuse. The whole verdict is
 // re-read here, not one rule.
 //
-// The refusal is scoped to the contract's own deliverable: the file the output
-// contract names "briefing-YYYY-MM-DD.html" (reference/output-contract.md). That
-// is the path the documented consumer block writes, and publishing it is the act
-// this tool answers for. A render to any other path is a preview of a draft - so
-// a run can still inspect a refused document - and the existing preview callers
-// (tests and debugging renders to out.html / x.html / premise-render.html) keep
-// working. A refused briefing is never written to a deliverable path.
-const deliverablePath = join(dirname(mdPath), basename(mdPath).replace(/\.md$/, '') + '.html');
-if (/^briefing-\d{4}-\d{2}-\d{2}\.html$/.test(basename(outPath)) && resolve(outPath) === resolve(deliverablePath)) {
+// The refusal answers for the DELIVERABLE NAME, wherever the file is written and
+// whatever the source is called (F11-1). Keying it on the source's own path as
+// well - "the output resolves to the source document's .html" - left the layout
+// in charge: a refused briefing copied to draft.md, or rendered to the same
+// deliverable name in another directory, was published (exit 0) while the
+// documented name/pair was refused. The name is the contract's
+// (reference/output-contract.md: "briefing-YYYY-MM-DD.html"), so the name is
+// what this guard answers for: a refused briefing is never written under it.
+//
+// Every other path stays the preview the contract keeps: a render to out.html,
+// x.html or premise-render.html is a draft a run can still inspect, and that
+// affordance is pinned by tests/hardening-2026-10-11-f9.test.mjs.
+if (/^briefing-\d{4}-\d{2}-\d{2}\.html$/.test(basename(outPath))) {
   const gateRefusals = refusalProblems(md);
   if (gateRefusals.length) {
     process.stderr.write('render-html: refusing to publish the briefing ' + mdPath

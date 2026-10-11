@@ -18,8 +18,8 @@
 // holds the coverage baseline and a seven-day index of recent stories only: it
 // derives nothing about newness.
 
-import { readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { describeRefusals, refusalProblems } from './lib/sections.mjs';
 
 const MAX_WINDOW_HOURS = 72;
@@ -60,6 +60,124 @@ const DAY = 86400000;
 function arg(name, fallback) {
   const i = process.argv.indexOf(name);
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
+}
+
+/**
+ * A directory that belongs to the machine rather than to the run: every
+ * concurrent run keeps its scratch files there, so it is never walked for this
+ * run's document.
+ */
+const TEMP_ROOT = /^(?:\/tmp|\/var\/tmp|\/private\/tmp|\/var\/folders\/[^/]+\/[^/]+\/T)$/;
+
+/**
+ * A document this guard reads for the run's verdict. It is not the contract's
+ * document NAME: keying the guard on "briefing-YYYY-MM-DD.md" was the F11-3
+ * escape - a refused briefing renamed to notes.md beside the items file was
+ * never read, and the run was recorded. What decides is the document's content,
+ * so every Markdown document the run's own directories carry is read and the
+ * answer is the verdict on what is actually there.
+ */
+const BRIEFING_DOC = /\.md$/;
+
+/**
+ * Whether a document is a briefing this guard may rule on: it carries the
+ * contract's "# " title and at least one "## " heading naming a contract
+ * section. The clause is what stops the guard ruling on the run's other
+ * Markdown - a README, a note, a state dump - and refusing a correct run for
+ * it, and it is what keeps a briefing READABLE after a refusal about the
+ * section contract took whole sections away: the title, and the sections that
+ * are still there, are what identify the document. A document with no title at
+ * all is not ruled on by this guard; the gates own that document.
+ */
+function isBriefingDocument(text) {
+  const sections = [];
+  let title = false;
+  for (const line of String(text).split(/\r?\n/)) {
+    if (/^#\s+\S/.test(line)) title = true;
+    else {
+      const heading = /^##\s+\S/.exec(line);
+      if (heading) sections.push(line);
+    }
+  }
+  if (!title) return false;
+  // A contract section name, or the shape of a document that meant to be a
+  // briefing but wrote its headings wrongly: either way this is the run's
+  // document and the gates' verdict on it governs the record.
+  return sections.some((line) => CONTRACT_SECTION_NAMES.has(String(line).replace(/^##\s+/, '').split('/')[0].trim().toLowerCase()))
+    || sections.length >= 2;
+}
+
+/** The contract's section names, lower-cased: the seven sections, either half. */
+const CONTRACT_SECTION_NAMES = new Set([
+  'top stories', '今日要闻', 'global', 'china', '中国', 'watchlist', '持续关注', '观察',
+  'market snapshot', '市场快照', 'coverage note', '覆盖说明', 'sources', '来源',
+]);
+
+/** One directory's briefing documents, at its own level and one below. */
+function briefingsInDir(dir) {
+  const found = [];
+  const walk = (at, depth) => {
+    let entries;
+    try {
+      entries = readdirSync(at, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = join(at, entry.name);
+      if (entry.isFile() && BRIEFING_DOC.test(entry.name)) {
+        try {
+          if (isBriefingDocument(readFileSync(full, 'utf8'))) found.push(full);
+        } catch { /* an unreadable file is not a briefing this guard can rule on */ }
+        continue;
+      }
+      if (entry.isDirectory() && depth > 0) walk(full, depth - 1);
+    }
+  };
+  walk(dir, 1);
+  return found.sort();
+}
+
+/**
+ * The briefing documents the run can see, most specific first. A caller that
+ * named one with --doc is read on its own; otherwise the documents the run's
+ * own layout holds: beside --items and --state, and in the directory of
+ * --run-start, each read at its own level and one level below so a document the
+ * run archived into a subdirectory is still the run's document (F11-3). The
+ * roots are de-duplicated, so one directory is walked once.
+ */
+function briefingCandidates(itemsPath, statePath, runStartPath, dateArg) {
+  // The scope is the run's own directories - never a parent of them. A run's
+  // scratch files share a parent directory with every other run on the machine
+  // (a scratch root, /tmp), so walking up from --items would read a DIFFERENT
+  // run's briefing and refuse a correct run for it. The directories the caller
+  // named are the ones that belong to this run.
+  const roots = [];
+  const add = (path) => {
+    if (!path) return;
+    const dir = resolve(dirname(path));
+    if (!roots.includes(dir)) roots.push(dir);
+    // The run's own directory, so a document the run MOVED one level out of
+    // --items' directory is still this run's document (F11-3). A shared scratch
+    // parent - /tmp and the other system temp roots - is explicitly not walked:
+    // every concurrent run on the machine keeps its scratch there, so a walk
+    // would read another run's briefing and refuse a correct run for it.
+    const up = dirname(dir);
+    if (!TEMP_ROOT.test(up) && up !== dir && !roots.includes(up)) roots.push(up);
+  };
+  add(itemsPath);
+  add(statePath);
+  add(runStartPath);
+  const out = [];
+  for (const root of roots) {
+    for (const found of briefingsInDir(root)) if (!out.includes(found)) out.push(found);
+    if (root === resolve(dirname(itemsPath))) continue;   // the --items directory is walked above
+    if (dateArg) {
+      const named = join(root, 'briefing-' + dateArg + '.md');
+      if (!out.includes(named)) out.push(named);
+    }
+  }
+  return out;
 }
 
 // Reading the state is not a lookup with a fallback. A file that exists but
@@ -584,19 +702,32 @@ function main() {
       + 'pass the Asia/Shanghai briefing date or omit --date.\n');
     process.exit(2);
   }
-  // F10-2: a gate refusal governs the record as well as the artifact. The
+  // F10-2/F11-3: a gate refusal governs the record as well as the artifact. The
   // documented chain reaches `update` only after both gates accepted the
   // briefing, but a direct invocation - or the documented block written as
   // separate statements - used to append the run anyway: the state changed for
-  // a briefing both gates refuse. The briefing this index was parsed from is the
-  // run's own "briefing-<date>.md" beside --items (the documented layout pairs
-  // "$OUT/.items.json" with "$OUT/briefing-$DATE.md"), or --doc when the caller
-  // names it. The WHOLE gate verdict is re-read here, not one rule: a refusal
-  // about the section contract stops the record exactly as a Sources refusal
-  // does. A briefing found absent is not this guard's business - md-to-items owns
-  // a missing input, and the documented layout always has the two side by side.
-  const docPath = arg('--doc', dateArg === null ? null : join(dirname(itemsPath), 'briefing-' + dateArg + '.md'));
-  if (docPath) {
+  // a briefing both gates refuse.
+  //
+  // The guard used to derive ONE path from --items plus --date (the documented
+  // layout pairs "$OUT/.items.json" with "$OUT/briefing-$DATE.md") and read only
+  // that, so moving the document one directory over, renaming it, or shifting
+  // --date past its own name left it unread and the run was recorded (F11-3).
+  // The verdict is re-evaluated on the DOCUMENTS the run can see, never inferred
+  // from the layout: --doc when the caller names one, and otherwise every
+  // briefing the run's own directories carry under the contract's document name
+  // ("briefing-<date>.md" - the shape md-to-items names in its error) in the
+  // directory holding --items, that directory's parent, and the directories of
+  // --state and --run-start.
+  //
+  // A run with no briefing anywhere is still recorded: md-to-items owns a
+  // missing input, the synthetic invocations a caller makes without a document
+  // predate this guard, and refusing them would refuse a correct run. What is
+  // refused is a run whose own document the gates refuse.
+  const namedDoc = arg('--doc', null);
+  const candidates = namedDoc
+    ? [namedDoc]
+    : briefingCandidates(itemsPath, statePath, arg('--run-start', null), dateArg);
+  for (const docPath of candidates) {
     let briefing = null;
     try {
       briefing = readFileSync(docPath, 'utf8');
@@ -606,15 +737,14 @@ function main() {
           + String((err && err.message) || err) + '. Nothing was written.\n');
         process.exit(2);
       }
+      continue;
     }
-    if (briefing !== null) {
-      const refusals = refusalProblems(briefing);
-      if (refusals.length) {
-        process.stderr.write('update-state: refusing to record the run: the briefing ' + docPath
-          + ' does not match the output contract, so nothing is written to ' + arg('--out', statePath) + ':\n');
-        for (const line of describeRefusals(refusals)) process.stderr.write('  ' + line + '\n');
-        process.exit(2);
-      }
+    const refusals = refusalProblems(briefing);
+    if (refusals.length) {
+      process.stderr.write('update-state: refusing to record the run: the briefing ' + docPath
+        + ' does not match the output contract, so nothing is written to ' + arg('--out', statePath) + ':\n');
+      for (const line of describeRefusals(refusals)) process.stderr.write('  ' + line + '\n');
+      process.exit(2);
     }
   }
 

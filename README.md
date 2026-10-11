@@ -184,8 +184,14 @@ argument.
   gates refuse an empty list, a cited outlet with no line, and a label listed
   twice, naming the outlet. `scripts/check-diversity.mjs` and
   `scripts/check-provenance.mjs` run **before** `update-state.mjs` and
-  `render-html.mjs` in one `&&` chain, so a refusal records nothing and publishes
-  nothing.
+  `render-html.mjs` in one `&&` chain, so on the documented route a refusal
+  records nothing and publishes nothing. Each consumer also re-reads the whole
+  verdict itself, so a refusal holds on the routes the chain does not cover,
+  within the two limits `reference/output-contract.md` states: the renderer
+  refuses the deliverable it names, `briefing-YYYY-MM-DD.html` - any other
+  `--out` path is a preview of a draft and is written as asked - and
+  `update-state update` rules on the documents the run's own directories carry
+  (`--doc` names one instead).
 - Quiet aspects are noted as quiet. Nothing is padded to hit the item count.
 
 ## Limitations

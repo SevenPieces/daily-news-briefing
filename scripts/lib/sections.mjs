@@ -816,6 +816,22 @@ function hostSuffixes(host) {
 }
 
 /**
+ * A URL's host as the site's own name: lower-cased, without the port the
+ * authority may carry, and without the terminal dot of a fully-qualified name.
+ * "https://example.com:8443/a" -> "example.com"; "https://example.com./a" ->
+ * "example.com"; "https://sub.example.co.uk/a" -> "sub.example.co.uk".
+ *
+ * Everything else is kept as the WHATWG parser produced it. A host that is not
+ * a name (an IP literal, an empty authority) is passed through and hostSuffixes()
+ * refuses it, which is the same answer as before this normalisation.
+ *
+ * @returns {string}
+ */
+function normalHost(url) {
+  return url.hostname.toLowerCase().replace(/\.+$/, '');
+}
+
+/**
  * Whether two URLs' hosts are the same SITE, for the Sources URL clause: whether
  * the two hosts share a suffix that is a site in its own right, not a registry
  * suffix shared by unrelated organisations.
@@ -848,12 +864,21 @@ function hostSuffixes(host) {
  *
  * A scheme, a port and a path are never part of the site. An unreadable URL has
  * no site and matches nothing.
+ *
+ * The host is read through normalHost() for exactly that reason: the authority
+ * a caller writes is not the site's name. "new URL(u).host" carries an explicit
+ * port verbatim ("example.com:8443") and a fully-qualified host's terminal dot
+ * ("example.com."), and isLabelOnly() refuses both label sets, so a legal URL on
+ * a site the briefing cited for that outlet was refused - the clause reported a
+ * never-cited site for a spelling that names the cited one (F12-3). A trailing
+ * dot is the root label, not a different host, and the port is not part of the
+ * site at all.
  */
 function sameSite(a, b) {
   let hostA, hostB;
   try {
-    hostA = new URL(String(a)).host.toLowerCase();
-    hostB = new URL(String(b)).host.toLowerCase();
+    hostA = normalHost(new URL(String(a)));
+    hostB = normalHost(new URL(String(b)));
   } catch {
     return false;
   }

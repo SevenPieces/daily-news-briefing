@@ -20,7 +20,7 @@
 
 import { readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { describeRefusals, gateVerdict, titleHeading } from './lib/sections.mjs';
+import { describeRefusals, gateVerdict, readHeading, titleHeading } from './lib/sections.mjs';
 
 const MAX_WINDOW_HOURS = 72;
 const FIRST_RUN_HOURS = 24;
@@ -102,15 +102,23 @@ function isBriefingDocument(text) {
     // was not seen as a briefing and was RECORDED (V1).
     if (!title && titleHeading(line) !== null) title = true;
     else {
-      const heading = /^##\s+\S/.exec(line);
-      if (heading) sections.push(line);
+      // THE section reader (lib/sections.mjs readHeading) and nothing private.
+      // The private /^##\s+\S/ test this replaced saw only a column-zero "##",
+      // so a refused briefing whose sections sat behind two columns of
+      // indentation was not seen as a briefing at all: the guard read nothing,
+      // the run was RECORDED (exit 0, state changed) while render-html refused
+      // the very same document (F13-2). It also had to be told apart from the
+      // shared reader by hand, and a "###" heading enters the count here
+      // exactly as the gates read it.
+      const heading = readHeading(line);
+      if (heading && heading.level === 2) sections.push(heading.text);
     }
   }
   if (!title) return false;
   // A contract section name, or the shape of a document that meant to be a
   // briefing but wrote its headings wrongly: either way this is the run's
   // document and the gates' verdict on it governs the record.
-  return sections.some((line) => CONTRACT_SECTION_NAMES.has(String(line).replace(/^##\s+/, '').split('/')[0].trim().toLowerCase()))
+  return sections.some((text) => CONTRACT_SECTION_NAMES.has(text.split('/')[0].trim().toLowerCase()))
     || sections.length >= 2;
 }
 
@@ -119,6 +127,20 @@ const CONTRACT_SECTION_NAMES = new Set([
   'top stories', '今日要闻', 'global', 'china', '中国', 'watchlist', '持续关注', '观察',
   'market snapshot', '市场快照', 'coverage note', '覆盖说明', 'sources', '来源',
 ]);
+
+/**
+ * The date a document's own contract name carries, or null: "briefing-2026-09-10.md"
+ * -> "2026-09-10", "notes.md" -> null. The name is the only clue a directory
+ * offers about which run wrote a briefing, and it is what tells this run's
+ * document from the delivered history beside it.
+ */
+const DATED_BRIEFING_NAME = /^briefing-(\d{4}-\d{2}-\d{2})\.md$/;
+
+/** The date one file name carries, or null when the name is not a contract briefing name. */
+function dateInName(name) {
+  const m = DATED_BRIEFING_NAME.exec(name);
+  return m ? m[1] : null;
+}
 
 /** Whether a document a path names is a briefing this guard may rule on. */
 function readsAsBriefing(path) {
@@ -131,8 +153,35 @@ function readsAsBriefing(path) {
   }
 }
 
-/** One directory's own briefing documents, at its own level only, never below. */
-function briefingsAt(dir) {
+/**
+ * One directory's own briefing documents, at its own level only, never below.
+ *
+ * DELIVERED HISTORY IS NOT RULED ON HERE. A document that already existed when
+ * this update started was not written by this run: it is an earlier run's
+ * delivered briefing sitting in the output directory, and a run never inherits
+ * the verdict of its history (reference/output-contract.md, "Refusals stop the
+ * record and the artifact"). Reading it made a clean run with no document of its
+ * own exit 2 naming the earlier briefing-2026-09-10.md beside it (F13-1).
+ *
+ * The scope is two facts the run itself carries - the name's date is EARLIER
+ * than this run's own date, and it is at or before the state's lastBriefingDate.
+ * A document that satisfies both was written by an earlier run and is already
+ * recorded, so this run never inherits its verdict
+ * (reference/output-contract.md, "Refusals stop the record and the artifact").
+ * Both are required: the smaller date alone would refuse a run whose own
+ * document carries an earlier date because --date stepped on, and the delivered
+ * date alone would refuse a run whose own document is dated ahead of it.
+ *
+ * The name and the state are what decide it, so no file time is consulted: the
+ * run start mark, the document and the state share one mtime on this host, to
+ * the millisecond, so there is nothing there to compare.
+ *
+ * Everything else is read: a name carrying no date at all (the "renamed the
+ * briefing beside the items file" shape), the run's own date and any date after
+ * the last delivered one (the F11-3 shapes this fallback exists to close), and
+ * every dated name when the state records no delivery yet.
+ */
+function briefingsAt(dir, runDate, deliveredDate) {
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
@@ -141,12 +190,21 @@ function briefingsAt(dir) {
   }
   const found = [];
   for (const entry of entries) {
-    // A hidden Markdown file is a run artifact, never the run's briefing: the
-    // contract's own home for the run's process reporting, "$OUT/.run-report.md",
-    // is hidden and "never a deliverable", and it is not this guard's business
-    // even when it happens to carry a title and two section headings.
-    if (!entry.isFile() || entry.name.startsWith('.') || !BRIEFING_DOC.test(entry.name)) continue;
+    // The contract's own hidden run artifact is never the run's briefing:
+    // "$OUT/.run-report.md" is the run's process reporting, "never a
+    // deliverable". Any other hidden Markdown document IS read when its content
+    // is briefing-shaped: a refused briefing renamed ".notes.md" or
+    // ".briefing-<date>.md" is the same document, and skipping every hidden name
+    // let the whole refusal be escaped by a rename (F13-3).
+    if (!entry.isFile() || !BRIEFING_DOC.test(entry.name) || entry.name === '.run-report.md') continue;
     const full = join(dir, entry.name);
+    // A dated name that is both before this run's own date and already
+    // delivered is history, not this run's document. A name carrying no date
+    // cannot be told from the run's own by date, so it is read; the shape test
+    // below is what keeps the guard off a README or a note.
+    const named = dateInName(entry.name);
+    if (named !== null && runDate !== null && deliveredDate !== null
+        && named < runDate && named <= deliveredDate) continue;
     if (readsAsBriefing(full)) found.push(full);
   }
   return found.sort();
@@ -195,11 +253,19 @@ function subdirectories(dir) {
  *      run's own name but does hold briefing-shaped Markdown is treated as the
  *      run's own, never silently ignored.
  *
+ *      Delivered history is the one thing this fallback must never rule on, so
+ *      it is scoped by the run's own delivered record: a document named for a
+ *      date the state already delivered - "briefing-2026-09-10.md" beside a
+ *      2026-10-11 run whose state stands at 2026-09-29 - was written by an
+ *      earlier run that is already recorded, and it is not this run's document
+ *      (F13-1). A name with no date, or one dated after the last delivery, is
+ *      still read.
+ *
  * A shared scratch parent (/tmp and the other system temp roots) is not walked
  * even for the run's own name: every concurrent run keeps its scratch there, so
  * a document under that parent belongs to some other run.
  */
-function briefingCandidates(itemsPath, statePath, runStartPath, dateArg) {
+function briefingCandidates(itemsPath, statePath, runStartPath, dateArg, deliveredDate) {
   const ownDirs = [];
   const addDir = (path) => {
     if (!path) return;
@@ -224,9 +290,31 @@ function briefingCandidates(itemsPath, statePath, runStartPath, dateArg) {
     const present = paths.filter(readsAsBriefing);
     if (present.length) return present;
   }
+  // The fallback's scope is the run's own delivered history: a document dated
+  // before this run AND already delivered by the state is history, not this
+  // run's document (F13-1). No date, the run's own date, and any date after the
+  // last delivery are still read - the F11-3 escapes this fallback exists for.
+  //
+  // The run's date is --date when the caller gave one, otherwise the same
+  // Shanghai day the run keys its items with (the --run-start mark's day when
+  // the run has one, this command's day when it does not), so the scope holds
+  // on the routes a caller reaches without --date too.
+  let runDate = dateArg;
+  if (runDate === null) {
+    // Read quietly: --run-start has its own refusal (a missing or non-file mark
+    // exits 2) on the route that actually consumes it, and the scope here only
+    // needs a date. A mark that cannot be read falls back to this command's own
+    // day, which reads MORE of the directory, never less.
+    let mark = null;
+    try {
+      const st = runStartPath === null ? null : statSync(runStartPath);
+      mark = st && st.isFile() ? new Date(Math.round(st.mtimeMs)) : null;
+    } catch { /* no mark to read */ }
+    runDate = dateKey(mark || new Date());
+  }
   const fallback = [];
   for (const dir of ownDirs) {
-    for (const found of briefingsAt(dir)) if (!fallback.includes(found)) fallback.push(found);
+    for (const found of briefingsAt(dir, runDate, deliveredDate)) if (!fallback.includes(found)) fallback.push(found);
   }
   return fallback;
 }
@@ -776,10 +864,17 @@ function main() {
   // missing input, the synthetic invocations a caller makes without a document
   // predate this guard, and refusing them would refuse a correct run. What is
   // refused is a run whose own document the gates refuse.
+  // What this state records as already delivered: the anchor the fallback uses
+  // to tell the delivered history in the run's directory from the run's own
+  // document (F13-1). Only the date is read; a state that records none - a
+  // first run, or a v1 state - delivers nothing, so every dated name is read.
+  const deliveredDate = raw && typeof raw === 'object' && typeof raw.lastBriefingDate === 'string'
+    ? raw.lastBriefingDate
+    : null;
   const namedDoc = arg('--doc', null);
   const candidates = namedDoc
     ? [namedDoc]
-    : briefingCandidates(itemsPath, statePath, arg('--run-start', null), dateArg);
+    : briefingCandidates(itemsPath, statePath, arg('--run-start', null), dateArg, deliveredDate);
   for (const docPath of candidates) {
     let briefing = null;
     try {

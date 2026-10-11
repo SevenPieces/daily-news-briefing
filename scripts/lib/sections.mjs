@@ -604,6 +604,45 @@ export function missingAspectProblems(md) {
   return problems;
 }
 
+/**
+ * The other four of the contract's seven sections are required in their own
+ * right (NEW-1): Top stories, Market snapshot, Watchlist and Sources. The
+ * completeness rule above covers Global and China; coverageNoteHeadingProblems()
+ * covers the Coverage note; no rule covered these four, so deleting any ONE of
+ * them - its heading line alone, or the heading and the whole section - left a
+ * document both gates accepted 0/0 and the renderer published without it. Two
+ * delivered briefings (2026-10-04 and 2026-10-06) carry no "## Watchlist"
+ * heading and no rule said so: the Watchlist flag then comes from nowhere, and a
+ * deleted Market snapshot or Sources list reads as a shorter briefing rather
+ * than as the missing section it is.
+ *
+ * Armed by isBriefingDocument() AND by a declared section outside the story half
+ * and the note: naming any ONE of the four is the commitment. isBriefingDocument()
+ * alone is not enough, because a document that declares only Global, China and a
+ * Coverage note is also the shape a story-half fragment under test has
+ * (tests/check-provenance.test.mjs builds exactly it to test the marker rules),
+ * and holding that shape to all four would refuse documents no rule ever called
+ * a briefing. The section is named once, by its contract label, whichever half a
+ * writer writes.
+ *
+ * @returns {{line: number, kind: string, text: string, section: string}[]}
+ */
+export function missingSectionProblems(md) {
+  const scan = fenceScan(md);
+  if (!isBriefingDocument(scan)) return [];
+  const keys = declaredSections(scan);
+  const own = [['top', 'Top stories / 今日要闻'], ['market', 'Market snapshot / 市场快照'],
+    ['watch', 'Watchlist / 持续关注'], ['sources', 'Sources / 来源']];
+  // The arming rule the doc comment above states: one declared section from
+  // this list commits the document to all four.
+  if (!own.some(([key]) => keys.has(key))) return [];
+  const problems = [];
+  for (const [key, label] of own) {
+    if (!keys.has(key)) problems.push({ line: 0, kind: 'missing-section', text: label, section: label });
+  }
+  return problems;
+}
+
 // ---------------------------------------------------------------------------
 // The Coverage note's shape (F40 gate half + F14). Every non-blank line in the
 // note is a plain '- ' bullet and none exceeds 200 characters. The positive half
@@ -848,7 +887,7 @@ export function describeAspectProblems(problems) {
   return problems.map((p) => {
     if (p.kind === 'missing-section') {
       return 'the "' + p.text + '" section is missing from this briefing - a briefing carries'
-        + ' both Global and China, and this one never appears as a "## " section heading';
+        + ' all seven contract sections, and this one never appears as a "## " section heading';
     }
     if (p.kind === 'missing-aspect') {
       return 'the declared aspect heading "' + p.text + '" is missing from ' + p.section
@@ -920,7 +959,8 @@ export function refusalProblems(md) {
     .concat(coverageNoteProblems(md))
     .concat(coverageNoteHeadingProblems(md))
     .concat(aspectProblems(md))
-    .concat(missingAspectProblems(md));
+    .concat(missingAspectProblems(md))
+    .concat(missingSectionProblems(md));
 }
 
 /** One human-readable line per refusal problem, for a tool's stderr. */

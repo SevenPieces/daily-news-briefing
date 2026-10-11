@@ -69,14 +69,20 @@ block, so the marker is what marks it; a run has written
 ## Headings
 
 A `## ` section heading and a `### ` aspect heading are read the same way by both
-gates and by `scripts/render-html.mjs`, through one reader in
-`scripts/lib/sections.mjs`: a UTF-8 BOM (U+FEFF) before the heading, and up to
-three spaces or a tab of indentation, are not content. An indented or
-BOM-prefixed `## Coverage note / 覆盖说明` therefore opens the note exactly as the
-unindented one does - every note rule applies under it, and the renderer
-publishes the section instead of dropping it from the artifact. Four or more
-columns of indentation is CommonMark's indented code block: it is not a heading,
-and both gates refuse it by name.
+gates, by `scripts/md-to-items.mjs` and by `scripts/render-html.mjs`, through one
+reader in `scripts/lib/sections.mjs`: the whole ECMAScript WhiteSpace set that
+`String.prototype.trim()` strips - TAB, VT, FF, NBSP, the Zs separators U+1680
+and U+2000-U+200A, U+202F, U+205F and U+3000, the line separators U+2028 and
+U+2029, and a UTF-8 BOM (U+FEFF) - is removed from the front of the line before
+the marks are read, so a heading written behind any of those characters is the
+heading it was meant to be. None of them is content, and none of them consumes an
+indentation column. Up to three columns of indentation are also removed, where a
+space or a tab counts one column; four or more columns is CommonMark's indented
+code block, which is not a heading and which both gates refuse by name. An
+indented or BOM-prefixed `## Coverage note / 覆盖说明` therefore opens the note
+exactly as the unindented one does - every note rule applies under it, the indexer
+files its stories under it, and the renderer publishes the section instead of
+dropping it from the artifact.
 
 Each mapped section heading appears **exactly once**. A second `## Top stories`,
 `## Market snapshot`, `## Global`, `## China`, `## Watchlist`,
@@ -85,17 +91,26 @@ repeats: the artifact would otherwise carry the section twice - two market
 tables, two Sources lists - and splitting a section in two used to satisfy the
 aspect rules while the duplicate reached the reader.
 
-Both gates hold a **briefing** to the whole contract: both story sections, every
-declared aspect heading under each, and the mandatory Coverage-note heading. The
-rules are armed on the document's own content, never on the set of section
-headings it happens to keep. A document carries a briefing's content when it
-declares a section outside the two story sections, when one of the two story
-sections is absent - or when it carries lines (story lines, note bullets,
-Sources entries, market rows) that no section heading claims at all, which is
-the state a deleted heading leaves behind. Deleting the Coverage-note heading,
-or the other structural headings, therefore refuses the document rather than
-shrinking it to a shorter briefing. Only a story-half fragment whose every line
-belongs to `## Global` or `## China` is read for the sections it declares.
+Both gates hold a **briefing** to the whole contract: all seven of its sections -
+`## Top stories`, `## Market snapshot`, `## Global`, `## China`,
+`## Watchlist`, `## Coverage note` and `## Sources` - every declared aspect
+heading under each story section, and the mandatory Coverage-note heading. Each
+of the seven is required in its own right: a briefing missing any one of them is
+refused by both gates, naming the missing section. The rules are armed on the
+document's own content, never on the set of section headings it happens to keep.
+A document carries a briefing's content when it declares a section outside the
+two story sections, when one of the two story sections is absent - or when it
+carries lines (story lines, note bullets, Sources entries, market rows) that no
+section heading claims at all, which is the state a deleted heading leaves
+behind. The four sections no other rule requires - Top stories, Market snapshot,
+Watchlist and Sources - are required together: naming any one of them commits
+the document to all four, so deleting any one is refused and the missing section
+is named. A document that names none of the four - only `## Global`, `## China`
+and possibly the Coverage note - is read for the sections it declares; that is
+the story-half fragment the note and aspect rules already exempt, with or
+without a note. Deleting the Coverage-note heading, or the other structural
+headings, therefore refuses a briefing rather than shrinking it to a shorter
+one.
 
 ## Fenced blocks
 

@@ -2874,3 +2874,221 @@ test('U5: an indented sub-note that quotes marker syntax is refused, not exempte
   assert.equal(c.div, 0, 'the genuine no-marker sub-note must stay accepted: ' + dump);
 });
 
+// ===========================================================================
+// One-reader round 2 (NEW-4): the indexer is still a third reader.
+//
+// scripts/md-to-items.mjs computes its "indented" line by stripping only ' ' and
+// '\t' and then asks isHeading()/headingText() on the raw line, while both gates
+// and scripts/render-html.mjs ask readHeading(), which strips the whole
+// ECMAScript WhiteSpace set. A story heading written behind any of those 20 code
+// points is therefore a real heading to the gates and to the renderer - the
+// document is accepted by both gates and the section is published - but not to
+// the indexer: it drops every story under the heading, or files them under the
+// previous section with the wrong aspect and without the watch flag. The index
+// drives update-state's #new/#follow-up classification, so the stories leave
+// run-to-run tracking with no error at all.
+//
+// Each test below FAILS at 5856a80 for the reason its name gives. The property
+// is the one question every reader must ask: a heading behind any whitespace the
+// ECMAScript trim() strips is the heading it was meant to be, so the index a
+// document produces must not depend on that prefix.
+// ===========================================================================
+
+/** The 20 ECMAScript WhiteSpace code points other than space, tab, CR, LF and the BOM. */
+const OR2_WS_PREFIXES = [
+  ['U+000B LINE TABULATION', '\u000B'],
+  ['U+000C FORM FEED', '\u000C'],
+  ['U+00A0 NO-BREAK SPACE', '\u00A0'],
+  ['U+1680 OGHAM SPACE MARK', '\u1680'],
+  ['U+2000 EN QUAD', '\u2000'],
+  ['U+2001 EM QUAD', '\u2001'],
+  ['U+2002 EN SPACE', '\u2002'],
+  ['U+2003 EM SPACE', '\u2003'],
+  ['U+2004 THREE-PER-EM SPACE', '\u2004'],
+  ['U+2005 FOUR-PER-EM SPACE', '\u2005'],
+  ['U+2006 SIX-PER-EM SPACE', '\u2006'],
+  ['U+2007 FIGURE SPACE', '\u2007'],
+  ['U+2008 PUNCTUATION SPACE', '\u2008'],
+  ['U+2009 THIN SPACE', '\u2009'],
+  ['U+200A HAIR SPACE', '\u200A'],
+  ['U+2028 LINE SEPARATOR', '\u2028'],
+  ['U+2029 PARAGRAPH SEPARATOR', '\u2029'],
+  ['U+202F NARROW NO-BREAK SPACE', '\u202F'],
+  ['U+205F MEDIUM MATHEMATICAL SPACE', '\u205F'],
+  ['U+3000 IDEOGRAPHIC SPACE', '\u3000'],
+];
+
+/** The four headings whose prefix changes what the index records. */
+const OR2_STORY_HEADINGS = [
+  ['Global', RC.global],
+  ['Top stories', RC.top],
+  ['China', RC.china],
+  ['Watchlist', RC.watch],
+];
+
+/** The prefix family is what it claims to be, or every case below compares nothing. */
+function or2PrefixGuard() {
+  assert.equal(OR2_WS_PREFIXES.length, 20,
+    'the family is the 20 ECMAScript WhiteSpace code points other than space, tab, CR, LF and the BOM');
+  for (const [label, prefix] of OR2_WS_PREFIXES) {
+    assert.ok(prefix !== ' ' && prefix !== '\t', label + ' must not be space or tab');
+    assert.equal((prefix + 'x').trim(), 'x', label + ' must be stripped by String.prototype.trim()');
+  }
+}
+
+/** Write a fixture, run both gates, the indexer and the renderer over it; never asserts. */
+function or2Run(t, md, name) {
+  const f = writeFixture(t, md, name);
+  const g = runGates(f.path, f.dir);
+  return {
+    dir: f.dir,
+    path: f.path,
+    g,
+    items: g.items.status === 0 ? JSON.parse(readText(join(f.dir, 'items.json'))) : null,
+    storyLines: g.render.status === 0 ? jsonOf(g.render.stdout).storyLines : null,
+  };
+}
+
+/** The index's own shape, one cell per item, for a failure message. */
+const or2Shape = (items) => (items
+  ? items.map((i) => i.section + '/' + (i.aspect || '-') + (i.watch ? ' watch' : '')).join(' ')
+  : '(no index)');
+
+for (const [headingLabel, heading] of OR2_STORY_HEADINGS) {
+  test('NEW-4: a "' + headingLabel + '" heading behind any ECMAScript whitespace prefix reaches the index as it reaches the gates and the renderer', (t) => {
+    or2PrefixGuard();
+
+    const reference = or2Run(t, fixtureMd(), 'or2-ref.md');
+    assert.equal(reference.g.provenance.status, 0,
+      'the control fixture must pass check-provenance: ' + gateReason(reference.g.provenance));
+    assert.equal(reference.g.diversity.status, 0,
+      'the control fixture must pass check-diversity: ' + gateReason(reference.g.diversity));
+    assert.equal(reference.g.items.status, 0,
+      'the control fixture must be indexed: ' + gateReason(reference.g.items));
+    assert.equal(reference.items.length, 10, 'the control fixture must index its ten story lines');
+    assert.equal(reference.items.length, reference.storyLines,
+      'the control index must carry one item per rendered story line');
+    const expected = JSON.stringify(reference.items);
+
+    const observed = [];
+    for (const [prefixLabel, prefix] of OR2_WS_PREFIXES) {
+      const md = fixtureMd({ inject: (line) => (line === heading ? prefix + line : null) });
+      assert.ok(md.includes(prefix + heading),
+        'the fixture must carry the "' + headingLabel + '" heading behind ' + prefixLabel);
+      const r = or2Run(t, md, 'or2.md');
+      observed.push({
+        prefixLabel,
+        prov: r.g.provenance.status, div: r.g.diversity.status, render: r.g.render.status,
+        items: r.items, storyLines: r.storyLines,
+        same: r.items ? JSON.stringify(r.items) === expected : false,
+      });
+    }
+    const dump = observed.map((o) => o.prefixLabel + ' -> prov ' + o.prov + ', div ' + o.div
+      + ', render ' + o.render + ' | index ' + (o.items ? o.items.length : 'none') + ' items vs '
+      + o.storyLines + ' rendered story lines | ' + or2Shape(o.items)).join('\n');
+
+    for (const o of observed) {
+      assert.equal(o.prov, 0, 'check-provenance must accept a "' + headingLabel
+        + '" heading behind ' + o.prefixLabel + ': the one reader strips that prefix, so the document is '
+        + 'the contract-shaped one and the gates must say so; observed:\n' + dump);
+      assert.equal(o.div, 0, 'check-diversity must accept a "' + headingLabel
+        + '" heading behind ' + o.prefixLabel + '; observed:\n' + dump);
+    }
+    for (const o of observed) {
+      assert.equal(o.items ? o.items.length : null, o.storyLines,
+        'the index must carry one item per story line the renderer publishes when the "' + headingLabel
+        + '" heading sits behind ' + o.prefixLabel + ' - the indexer must not drop the section while the '
+        + 'gates accept it; observed:\n' + dump);
+    }
+    for (const o of observed) {
+      assert.ok(o.same, 'the index of the document whose "' + headingLabel + '" heading sits behind '
+        + o.prefixLabel + ' must be identical to the unprefixed document index, section, aspect and '
+        + 'watch flag included; observed:\n' + dump);
+    }
+  });
+}
+
+// ===========================================================================
+// NEW-1 [MEDIUM]: four of the seven contract sections are required by nothing.
+//
+// Deleting the Top stories, Market snapshot, Watchlist or Sources section -
+// either its heading line alone or the whole section - leaves a document both
+// gates accept 0/0 and the renderer publishes without that section. Two shipped
+// briefings (2026-10-04 and 2026-10-06) carry no "## Watchlist" heading and no
+// rule said so.
+//
+// The contract calls all seven sections the briefing's structure; the property
+// pinned here is that each one is required, so a briefing missing any one is
+// refused by both gates, and the refusal names it. Control: the contract-shaped
+// fixture carrying all seven passes.
+//
+// The tests for Top stories, Market snapshot, Watchlist and Sources FAIL at
+// 5856a80; Global, China / 中国 and the Coverage note are already required (the
+// last three tests are the regression pins for the rules that carry them).
+// ===========================================================================
+
+const OR2_SECTIONS = [
+  ['Top stories', RC.top, /Top stories|今日要闻/],
+  ['Market snapshot', RC.market, /Market snapshot|市场快照/],
+  ['Global', RC.global, /Global/],
+  ['China / 中国', RC.china, /China|中国/],
+  ['Watchlist', RC.watch, /Watchlist|持续关注/],
+  ['Coverage note', RC.note, /Coverage note|覆盖说明/],
+  ['Sources', RC.sources, /Sources|来源/],
+];
+
+/** fixtureMd() with a whole section removed: its "## " heading line and every
+ * line up to the next "## " heading. */
+function or2DropWholeSection(md, heading) {
+  const lines = md.split('\n');
+  const start = lines.indexOf(heading);
+  assert.notEqual(start, -1, 'the fixture must carry the section heading "' + heading + '" to drop it');
+  let end = start + 1;
+  while (end < lines.length && !/^## /.test(lines[end])) end++;
+  return lines.slice(0, start).concat(lines.slice(end)).join('\n');
+}
+
+const OR2_MISSING_WORD = /missing|absent|never appears|appears nowhere|not present|not found|required/i;
+
+for (const [label, heading, named] of OR2_SECTIONS) {
+  test('NEW-1: a briefing missing its "' + label + '" section is refused by both gates, naming it', (t) => {
+    const routes = [
+      ['the heading line deleted, its content left unclaimed', (md) => dropSectionHeadings(md, [heading])],
+      ['the heading and the whole section deleted', (md) => or2DropWholeSection(md, heading)],
+    ];
+    const observed = [];
+    for (const [routeLabel, route] of routes) {
+      const md = route(fixtureMd());
+      const r = rcRun(t, md, 'or2-section.md');
+      observed.push({
+        routeLabel, prov: r.g.provenance.status, div: r.g.diversity.status, said: ruBoth(r.g),
+        // Both gates' output in full: the section-naming problem can sit after
+        // rcSaid()'s 400-character slice on a document carrying many other problems.
+        full: (gateReason(r.g.provenance) + ' ' + gateReason(r.g.diversity)).replace(/\s+/g, ' ').trim(),
+      });
+    }
+    const dump = observed.map((o) => o.routeLabel + ' -> prov ' + o.prov + ', div ' + o.div
+      + ' | ' + o.said).join('\n');
+
+    for (const o of observed) {
+      assert.notEqual(o.prov, 0, 'check-provenance must refuse a briefing missing its "' + label
+        + '" section (' + o.routeLabel + '); observed:\n' + dump);
+      assert.notEqual(o.div, 0, 'check-diversity must refuse a briefing missing its "' + label
+        + '" section (' + o.routeLabel + '); observed:\n' + dump);
+      assert.match(o.full, named, 'a gate must name the "' + label
+        + '" section it could not find (' + o.routeLabel + '); observed:\n' + dump);
+    }
+    const whole = observed[observed.length - 1];
+    assert.match(whole.full, OR2_MISSING_WORD, 'a document whose whole "' + label
+      + '" section is gone must be refused for that missing section, not merely mention the name; observed:\n'
+      + dump);
+  });
+}
+
+test('NEW-1 control: a contract-shaped briefing that carries all seven sections still passes both gates', (t) => {
+  const r = rcRun(t, fixtureMd(), 'or2-control.md');
+  assert.equal(r.g.provenance.status, 0, ruBoth(r.g));
+  assert.equal(r.g.diversity.status, 0, ruBoth(r.g));
+});
+
+

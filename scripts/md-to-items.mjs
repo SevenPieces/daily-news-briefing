@@ -12,7 +12,7 @@
 
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { describeRefusals, fenceProblems, fenceScan, headingText, isHeading, isStoryLine, looksLikeStory, sectionOf, structureProblems, unknownHeadings } from './lib/sections.mjs';
+import { describeRefusals, fenceProblems, fenceScan, isStoryLine, looksLikeStory, readHeading, sectionOf, structureProblems, unknownHeadings } from './lib/sections.mjs';
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(name);
@@ -162,13 +162,21 @@ function main() {
     // F2: a fenced line is inert - it is indexed from nowhere.
     if (scan.inert[lineNo - 1]) continue;
     const rawLine = raw.replace(/\s+$/, '');
-    // F31: an INDENTED HEADING is read here as the structure it was meant to be
-    // - indexing nothing is the silent drop this module exists to prevent. An
-    // indented bullet stays an indented bullet: it is a sub-note, never a story.
-    const indented = /^[ \t]+/.test(rawLine) ? rawLine.replace(/^[ \t]+/, '') : rawLine;
-    const line = isHeading(indented, 2) || isHeading(indented, 3) ? indented : rawLine;
-    if (isHeading(line, 2)) {
-      const mapped = sectionOf(headingText(line));
+    // F31/NEW-4: THE heading reader, the one both gates and the renderer ask,
+    // and the only reader in this module. It strips the whole ECMAScript
+    // WhiteSpace set and up to three columns of indentation before it reads the
+    // marks, so a heading written behind an NBSP, a U+3000 or any other prefix
+    // trim() removes is read here as the section it was meant to be. Reading the
+    // raw line instead dropped the section from the index - or filed its stories
+    // under the previous section with the wrong aspect, without the watch flag -
+    // while both gates accepted the document and the renderer published it: a
+    // silent loss from the index that feeds #new/#follow-up classification and
+    // the watchlist. An indented bullet stays an indented bullet: it is a
+    // sub-note, never a story.
+    const line = rawLine;
+    const heading = readHeading(rawLine);
+    if (heading && heading.level === 2) {
+      const mapped = sectionOf(heading.text);
       if (mapped === 'top') { section = 'global'; aspect = 'top'; }
       else if (mapped === 'global') { section = 'global'; aspect = ''; }
       else if (mapped === 'china') { section = 'china'; aspect = ''; }
@@ -176,10 +184,10 @@ function main() {
       else { section = ''; aspect = ''; }
       continue;
     }
-    if (isHeading(line, 3)) {
+    if (heading && heading.level === 3) {
       // A '### ' under '## Top stories' must not overwrite the 'top' aspect:
       // only the Global/China aspect headings re-point it.
-      if ((section === 'global' || section === 'china') && aspect !== 'top') aspect = headingText(line);
+      if ((section === 'global' || section === 'china') && aspect !== 'top') aspect = heading.text;
       continue;
     }
     // A story line opens with a bold headline. A bullet that only carries a

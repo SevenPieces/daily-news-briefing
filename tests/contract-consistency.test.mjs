@@ -172,3 +172,41 @@ test('the additional-notes block is for any note worth noting (F10)', () => {
   assert.match(contract, /any note worth noting/,
     'the block must be for any note worth noting');
 });
+
+test('the heading-prefix rule names the whitespace set the reader strips, not only a BOM, spaces and a tab (VF-RU-3)', () => {
+  const contract = doc('reference/output-contract.md');
+  const start = contract.indexOf('\n## Headings');
+  assert.notEqual(start, -1, 'the contract must keep its "## Headings" section');
+  const rest = contract.slice(start + 1);
+  const next = rest.indexOf('\n## ', 1);
+  const section = next >= 0 ? rest.slice(0, next) : rest;
+  assert.ok(section.length > 0, 'the Headings section must have a body');
+
+  // scripts/lib/sections.mjs contentLine() strips the whole ECMAScript
+  // WhiteSpace set before it reads a heading: TAB, VT, FF, NBSP, U+1680,
+  // U+2000-U+200A, LS, PS, U+202F, U+205F, U+3000 and the BOM. The contract's
+  // prefix rule is the definition a reader implements, and it names a BOM plus
+  // up to three spaces or a tab - an enumeration the code left behind, which
+  // makes an NBSP-prefixed heading a paragraph to a reader who follows it, the
+  // exact pre-fix behaviour the one reader removed.
+  const namesTheSet = /ECMAScript\s*White\s?Space|Whitespace set|white\s?space set|\bZs\b|U\+00A0|U\+1680|U\+2000|U\+2009|U\+202F|U\+205F|U\+3000|NO-BREAK SPACE|IDEOGRAPHIC SPACE|NBSP/i;
+  assert.ok(namesTheSet.test(section),
+    'the Headings section must name the whitespace set its reader strips - the ECMAScript WhiteSpace '
+    + 'set, or the code points it contains - not only a BOM, spaces and a tab; it read: '
+    + JSON.stringify(section.slice(0, 400)));
+
+  // The prefix must be defined by a paragraph that names that set: a sentence
+  // added elsewhere leaves the enumerating definition in place.
+  const defining = section.split(/\n\s*\n/).filter((p) => /BOM|U\+FEFF|indentation/i.test(p));
+  assert.ok(defining.length > 0, 'the Headings section must state the heading prefix it reads');
+  assert.ok(defining.some((p) => namesTheSet.test(p)),
+    'the paragraph that defines the heading prefix must name the whitespace set the reader strips; it read: '
+    + JSON.stringify(defining));
+
+  assert.ok(!/a UTF-8 BOM \(U\+FEFF\) before the heading, and up to\s+three spaces or a tab of indentation, are not content/
+    .test(section),
+    'the closed enumeration - a UTF-8 BOM before the heading and up to three spaces or a tab - must be '
+    + 'gone: it claims the prefix is only a BOM, spaces or a tab while the code strips the whole '
+    + 'ECMAScript WhiteSpace set');
+});
+

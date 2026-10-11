@@ -488,10 +488,14 @@ the run moved it aside. A document under any other name in those directories is
 read only when no document under the run's own name exists there; then the
 briefing-shaped Markdown directly inside those directories is the run's
 document, which is what closes the "renamed the briefing beside the items file"
-escape. That fallback is scoped so it never rules on the delivered history it
-sits beside: a document named for a delivery date the state already records -
-its own `lastBriefingDate` - carries an earlier run's briefing and is not read.
-The document the run moved, renamed or re-dated is, so the escape stays closed.
+escape. That fallback rules on exactly two dated
+documents: the one named for this run's own date, `briefing-<--date>.md`, and the
+one named for the date the state records as already delivered - its own
+`lastBriefingDate`, the document belonging to the immediately preceding run.
+Every other dated name is delivered history the run did not write, so it is not
+read; the document the run moved, renamed or re-dated is, so the escape stays
+closed. When the state records no delivery - there is no state file, or it
+carries no `lastBriefingDate` - only the run's own date is read.
 Every other hidden Markdown file is a run artifact and never the run's briefing,
 and the one the contract names - the hidden `$OUT/.run-report.md` - is never
 read at all: it is the run's process reporting and never a deliverable.

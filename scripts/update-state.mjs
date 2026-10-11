@@ -163,23 +163,28 @@ function readsAsBriefing(path) {
  * record and the artifact"). Reading it made a clean run with no document of its
  * own exit 2 naming the earlier briefing-2026-09-10.md beside it (F13-1).
  *
- * The scope is two facts the run itself carries - the name's date is EARLIER
- * than this run's own date, and it is at or before the state's lastBriefingDate.
- * A document that satisfies both was written by an earlier run and is already
- * recorded, so this run never inherits its verdict
+ * THE scope admits exactly two dated names, and both come from the run itself:
+ * the one carrying this run's own date (briefing-<--date>.md) and the one
+ * carrying the date the state records as already delivered - its
+ * lastBriefingDate, which is the document belonging to the immediately preceding
+ * run. Every other dated name was written by an earlier run the state already
+ * records, so this run never inherits its verdict
  * (reference/output-contract.md, "Refusals stop the record and the artifact").
- * Both are required: the smaller date alone would refuse a run whose own
- * document carries an earlier date because --date stepped on, and the delivered
- * date alone would refuse a run whose own document is dated ahead of it.
+ * Both dates are needed and neither is redundant: the run's own date keeps the
+ * run's own refused document caught when the caller shifted --date past its name
+ * (F11-3), and the delivered date rules on that same document when it is the
+ * preceding run's, which the state carries at that date (F11-3 leg 4), while
+ * neither admits the delivered history a clean run sits in (F13-1).
  *
  * The name and the state are what decide it, so no file time is consulted: the
  * run start mark, the document and the state share one mtime on this host, to
  * the millisecond, so there is nothing there to compare.
  *
- * Everything else is read: a name carrying no date at all (the "renamed the
- * briefing beside the items file" shape), the run's own date and any date after
- * the last delivered one (the F11-3 shapes this fallback exists to close), and
- * every dated name when the state records no delivery yet.
+ * A name carrying no date at all is still read: the "renamed the briefing
+ * beside the items file" shape (F11-3) gives no date to scope it by, and the
+ * shape test below is what keeps the guard off a README or a note. When the
+ * state records no delivery - a first run, or a v1 state - only the run's own
+ * date is read.
  */
 function briefingsAt(dir, runDate, deliveredDate) {
   let entries;
@@ -198,13 +203,22 @@ function briefingsAt(dir, runDate, deliveredDate) {
     // let the whole refusal be escaped by a rename (F13-3).
     if (!entry.isFile() || !BRIEFING_DOC.test(entry.name) || entry.name === '.run-report.md') continue;
     const full = join(dir, entry.name);
-    // A dated name that is both before this run's own date and already
-    // delivered is history, not this run's document. A name carrying no date
-    // cannot be told from the run's own by date, so it is read; the shape test
-    // below is what keeps the guard off a README or a note.
+    // THE scope, and it admits exactly two dated names: the one carrying this
+    // run's own date (briefing-<--date>.md), and the one carrying the date the
+    // state records as already delivered (briefing-<lastBriefingDate>.md), which
+    // is the document belonging to the immediately preceding run. Every other
+    // dated name was written by an earlier run the state already records: it is
+    // delivered history, not this run's document, and it is never ruled on. Both
+    // dates are needed - the run's own date catches the run's own refused
+    // document when the caller shifted --date past its name, and the delivered
+    // date catches the immediately preceding run's refused document beside it
+    // (F11-3), while neither admits the history a clean run sits in (F13-1).
+    // When the state records no delivery at all, only the run's own date is
+    // read. A name carrying no date cannot be told from the run's own by date,
+    // so it is read; the shape test below is what keeps the guard off a README
+    // or a note.
     const named = dateInName(entry.name);
-    if (named !== null && runDate !== null && deliveredDate !== null
-        && named < runDate && named <= deliveredDate) continue;
+    if (named !== null && named !== runDate && named !== deliveredDate) continue;
     if (readsAsBriefing(full)) found.push(full);
   }
   return found.sort();
@@ -247,18 +261,20 @@ function subdirectories(dir) {
  *   3. When no document under this run's own name exists, the briefing-shaped
  *      documents directly inside the run's own directories: the F11-3 shapes
  *      where the run's document was RENAMED (notes.md beside the items file) or
- *      carries a date other than --date. The shape test (isBriefingDocument) is
+ *      carries the date the state already delivered (the --date-shifted shape).
+ *      The shape test (isBriefingDocument) is
  *      what keeps this from ruling on the run's other Markdown, and the
  *      fallback is fail-closed: a directory that holds no document under the
  *      run's own name but does hold briefing-shaped Markdown is treated as the
  *      run's own, never silently ignored.
  *
- *      Delivered history is the one thing this fallback must never rule on, so
- *      it is scoped by the run's own delivered record: a document named for a
- *      date the state already delivered - "briefing-2026-09-10.md" beside a
- *      2026-10-11 run whose state stands at 2026-09-29 - was written by an
- *      earlier run that is already recorded, and it is not this run's document
- *      (F13-1). A name with no date, or one dated after the last delivery, is
+ *      The fallback rules on exactly two dated documents: the one named for the
+ *      run's own date and the one named for the state's lastBriefingDate, the
+ *      document belonging to the immediately preceding run. Every other dated
+ *      name is delivered history, written by an earlier run the state already
+ *      records; a document named for a date the state does not carry -
+ *      "briefing-2026-09-10.md" beside a 2026-10-11 run whose state stands at
+ *      2026-09-29 - is not this run's document (F13-1). A name with no date is
  *      still read.
  *
  * A shared scratch parent (/tmp and the other system temp roots) is not walked
@@ -290,10 +306,12 @@ function briefingCandidates(itemsPath, statePath, runStartPath, dateArg, deliver
     const present = paths.filter(readsAsBriefing);
     if (present.length) return present;
   }
-  // The fallback's scope is the run's own delivered history: a document dated
-  // before this run AND already delivered by the state is history, not this
-  // run's document (F13-1). No date, the run's own date, and any date after the
-  // last delivery are still read - the F11-3 escapes this fallback exists for.
+  // The fallback's scope is the run's own document and the document belonging
+  // to the immediately preceding run: a dated name is read when it carries the
+  // run's own date or the state's lastBriefingDate, and every other dated name
+  // is delivered history this run never inherits a verdict from (F13-1). A name
+  // carrying no date is still read - the "renamed the briefing beside the items
+  // file" escape this fallback exists for (F11-3).
   //
   // The run's date is --date when the caller gave one, otherwise the same
   // Shanghai day the run keys its items with (the --run-start mark's day when
@@ -866,8 +884,9 @@ function main() {
   // refused is a run whose own document the gates refuse.
   // What this state records as already delivered: the anchor the fallback uses
   // to tell the delivered history in the run's directory from the run's own
-  // document (F13-1). Only the date is read; a state that records none - a
-  // first run, or a v1 state - delivers nothing, so every dated name is read.
+  // document (F13-1). Only the date is read, and it is one of the two dates the
+  // fallback rules on; a state that records none - a first run, or a v1 state -
+  // leaves the run's own date as the only one, so only it is read.
   const deliveredDate = raw && typeof raw === 'object' && typeof raw.lastBriefingDate === 'string'
     ? raw.lastBriefingDate
     : null;

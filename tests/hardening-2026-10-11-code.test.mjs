@@ -3407,3 +3407,528 @@ test('D3 control: a section whose body is emptied but whose heading is kept is s
 
 
 
+
+
+// ===========================================================================
+// F12 batch - adversarial-sweep-7 F1 (section order, positional arming) and F2
+// (the second heading reader), plus verify-d12 D12-V-1 (a whitespace-only
+// heading line lost its refusal) and D12-V-2 (the fragment-with-unclaimed-line
+// refusal, pinned deliberately).
+//
+// F1 [MED]. missingSectionProblems() decides whether a document carries a
+// briefing's content by POSITION: carriesUnclaimedContent() calls every line
+// under the most recent mapped '## ' heading "claimed". Nothing enforces the
+// order of the seven contract sections, so a complete briefing reordered is
+// accepted 0/0, and the four "own" heading LINES can then be deleted with every
+// byte of their content kept, as long as the kept content is relocated under a
+// mapped heading - the document passes 0/0 with three '## ' headings while the
+// delivered artifact loses Top stories, the market table, the Watchlist and the
+// Sources list. Two properties are pinned here and nowhere else:
+//   (a) the seven mapped section headings appear in the contract order, and a
+//       briefing with them reordered is refused naming the out-of-order section
+//       (the D6 test "a section whose aspect headings are out of the contract
+//       order is refused" covers ASPECT order only, inside one section);
+//   (b) the four non-story sections are required in a way that does not depend
+//       on where their content sits: a document whose four headings are deleted
+//       and whose content has been moved under a mapped section is refused.
+//   Control: a contract-shaped briefing passes.
+//
+// F2 [LOW]. headingText() (scripts/lib/sections.mjs:143) is a second heading
+// reader with eight divergences from readHeading(): a 4-column-indented section
+// heading is refused 2/2 while the same line plus U+2028 is accepted 0/0. The
+// matrix below pins the readers' agreement observably: for each of the seven
+// mapped section headings the gates' verdict (both exit codes and the refusal
+// causes) must be identical with and without a trailing space, tab, U+2028 or
+// U+2029, at every indent from 0 to 4 and behind a tab or a BOM, and the two
+// gates must agree on every cell. A trailing terminator is not content, so it
+// cannot be the difference between a refusal and an acceptance - whichever
+// reader reads the line.
+//
+// D12-V-1 [LOW]. readHeading() strips trailing whitespace before matching, so a
+// heading line whose text is ONLY whitespace ('## ' + W) no longer matches at
+// all: 23 ECMAScript-whitespace code points lost the unmapped-section refusal
+// the parent revision gave them, and the stray line is silently absorbed into
+// the previous section. Fail closed again.
+//
+// D12-V-2 [LOW] pin. A clean Global+China+Coverage-note fragment carrying one
+// unclaimed line is refused 2/2 where the parent accepted it; that matches the
+// contract's "carries nothing unclaimed" wording and is intended, so it is
+// pinned here rather than left to drift, together with the clean-fragment
+// control that keeps the fix from over-refusing the story half.
+//
+// Every test below FAILS at 7663710 for the reason its name gives, except the
+// tests named "control" or "pin", which pass at 7663710 and exist so the fix
+// cannot buy the failing properties by over-refusing. The durable fixture
+// generator and the probe log of the recorded verdicts are in
+// .hardening/batches/fixtures-f12/.
+// ===========================================================================
+
+/** The seven contract sections in the order the contract's structure block fixes. */
+const F12_SECTION_ORDER = [RC.top, RC.market, RC.global, RC.china, RC.watch, RC.note, RC.sources];
+
+/** The four sections missingSectionProblems() requires together, with the name a refusal uses. */
+const F12_OWN = [
+  ['Top stories', RC.top, /Top stories|今日要闻/],
+  ['Market snapshot', RC.market, /Market snapshot|市场快照/],
+  ['Watchlist', RC.watch, /Watchlist|持续关注/],
+  ['Sources', RC.sources, /Sources|来源/],
+];
+
+/** Every byte of the four "own" sections' content, for the relocation fixtures. */
+const F12_OWN_CONTENT = [
+  TOP_A,
+  '| S&P 500 | 7670.84 | -0.167% | 2026-10-11 04:38 |',
+  '- **Top story alpha** - whether the synthetic fixture stays in one piece. [src:BBC 2026-10-10 09:00](https://www.bbc.co.uk/news/alpha) #new [prov:full]',
+  '- BBC - https://www.bbc.co.uk/news/alpha',
+];
+
+const f12Bare = (heading) => heading.replace(/^## /, '');
+
+/** Split a document into its preamble and one block per '## ' section heading. */
+function f12Split(md) {
+  const pre = [];
+  const blocks = [];
+  let cur = null;
+  for (const line of md.split('\n')) {
+    if (/^## /.test(line)) { cur = { heading: line, lines: [line] }; blocks.push(cur); continue; }
+    if (cur) cur.lines.push(line); else pre.push(line);
+  }
+  return { pre, blocks };
+}
+
+const f12Join = (split) => split.pre.concat(split.blocks.flatMap((b) => b.lines)).join('\n');
+
+function f12BlockAt(split, heading) {
+  const i = split.blocks.findIndex((b) => b.heading === heading);
+  assert.notEqual(i, -1, 'the fixture must carry the "' + heading + '" section block');
+  return i;
+}
+
+/** Swap two whole '## ' section blocks. */
+function f12SwapSections(md, a, b) {
+  const split = f12Split(md);
+  const ia = f12BlockAt(split, a);
+  const ib = f12BlockAt(split, b);
+  const held = split.blocks[ia];
+  split.blocks[ia] = split.blocks[ib];
+  split.blocks[ib] = held;
+  return f12Join(split);
+}
+
+/**
+ * Delete the four "own" heading LINES and move every byte of their content under
+ * a mapped section. routes is an array of [ownHeading, targetHeading]: the body
+ * of ownHeading is inserted directly under targetHeading.
+ */
+function f12RelocateOwn(md, routes) {
+  const split = f12Split(md);
+  const bodies = {};
+  for (const [, heading] of F12_OWN) {
+    const i = f12BlockAt(split, heading);
+    bodies[heading] = split.blocks[i].lines.slice(1).filter((line) => line !== '');
+    split.blocks.splice(i, 1);
+  }
+  for (const [ownHeading, targetHeading] of routes) {
+    const at = f12BlockAt(split, targetHeading);
+    split.blocks[at].lines.splice(1, 0, ...bodies[ownHeading]);
+  }
+  return f12Join(split);
+}
+
+/** Write a fixture and run both gates; never asserts. */
+function f12Gates(t, md, name) {
+  const f = writeFixture(t, md, name);
+  const g = ruGates(f.path, f.dir);
+  return { g, both: d12Both(g) };
+}
+
+const f12Exits = (g) => 'prov exit ' + g.provenance.status + ' | div exit ' + g.diversity.status;
+
+/** A document with "only whitespace after the marks" inserted after a heading; returns the line number. */
+function f12InsertAfter(md, heading, inserted) {
+  const lines = md.split('\n');
+  const at = lines.indexOf(heading);
+  assert.notEqual(at, -1, 'the fixture must carry "' + heading + '" to insert after it');
+  return { md: lines.slice(0, at + 1).concat([inserted], lines.slice(at + 1)).join('\n'), line: at + 2 };
+}
+
+// ---------------------------------------------------------------------------
+// F12 premises: the order these tests use is the contract's own order, and the
+// contract-shaped fixture in that order still passes (the F1 control).
+// ---------------------------------------------------------------------------
+
+test('F12 control: reference/output-contract.md fixes the seven sections in the order these tests use', (t) => {
+  const contract = readFileSync(join(SKILL_ROOT, 'reference', 'output-contract.md'), 'utf8');
+  const block = contract.split(/\r?\n/).filter((line) => /^ {4}## /.test(line)).map((line) => line.trim());
+  assert.deepEqual(block, F12_SECTION_ORDER,
+    'the Markdown-structure block of reference/output-contract.md must fix the seven sections in this order,'
+    + ' so the section-order tests below pin the contract and not the test author\'s preference');
+});
+
+test('F12 control: the contract-shaped fixture in contract section order passes both gates', (t) => {
+  const md = fixtureMd();
+  assert.deepEqual(f12Split(md).blocks.map((b) => b.heading), F12_SECTION_ORDER,
+    'the fixture must be written in the contract order');
+  const r = d12Run(t, md, 'f12-control.md');
+  const dump = f12Exits(r.g) + ' | <h2>: ' + JSON.stringify(r.h2);
+  assert.equal(r.g.provenance.status, 0, 'check-provenance must accept the control; observed: ' + dump);
+  assert.equal(r.g.diversity.status, 0, 'check-diversity must accept the control; observed: ' + dump);
+  assert.equal(r.h2 && r.h2.length, 7, 'the control must publish all seven sections; observed: ' + dump);
+});
+
+// ---------------------------------------------------------------------------
+// F1 (a) [MED] - the seven section headings appear in the contract order. A
+// section moved out of order is a structural refusal that names it. SECTION
+// order is a property no test asserted: the D6 test refuses out-of-order
+// ASPECTS inside one section, and every one of these swaps passes 0/0 today.
+// ---------------------------------------------------------------------------
+
+for (let i = 0; i < F12_SECTION_ORDER.length - 1; i++) {
+  const first = F12_SECTION_ORDER[i];
+  const second = F12_SECTION_ORDER[i + 1];
+  test('F12 F1a: "' + f12Bare(first) + '" after "' + f12Bare(second) + '" breaks the contract section order and is refused', (t) => {
+    const md = f12SwapSections(fixtureMd(), first, second);
+    const swapped = F12_SECTION_ORDER.map((h) => (h === first ? second : (h === second ? first : h)));
+    assert.deepEqual(f12Split(md).blocks.map((b) => b.heading), swapped,
+      'the fixture must swap exactly these two adjacent sections and keep every other heading in place');
+    const r = f12Gates(t, md, 'f12-f1a-swap.md');
+    const dump = f12Exits(r.g) + ' | section order now ' + JSON.stringify(swapped.map(f12Bare))
+      + '\n  refusals: ' + r.both;
+    for (const [name, res] of [['check-provenance', r.g.provenance], ['check-diversity', r.g.diversity]]) {
+      assert.notEqual(res.status, 0, name + ' must refuse a briefing whose section headings are not in the'
+        + ' contract order: "' + f12Bare(first) + '" and "' + f12Bare(second) + '" are swapped, so every'
+        + ' other contract rule is satisfied and only the order is wrong; observed:\n' + dump);
+    }
+    assert.match(r.both, /order/i, 'the refusal must say the section order is wrong; observed:\n' + dump);
+    assert.match(r.both, new RegExp(f12Bare(first) + '|' + f12Bare(second)),
+      'the refusal must name the out-of-order section; observed:\n' + dump);
+  });
+}
+
+test('F12 F1a: a fully reversed section order is refused, naming the out-of-order section', (t) => {
+  const split = f12Split(fixtureMd());
+  split.blocks.reverse();
+  const md = f12Join(split);
+  assert.deepEqual(split.blocks.map((b) => b.heading), F12_SECTION_ORDER.slice().reverse(),
+    'the fixture must carry the seven sections in reverse contract order');
+  const r = f12Gates(t, md, 'f12-f1a-reverse.md');
+  const dump = f12Exits(r.g) + ' | section order now ' + JSON.stringify(split.blocks.map((b) => f12Bare(b.heading)))
+    + '\n  refusals: ' + r.both;
+  for (const [name, res] of [['check-provenance', r.g.provenance], ['check-diversity', r.g.diversity]]) {
+    assert.notEqual(res.status, 0, name + ' must refuse the reversed section order; observed:\n' + dump);
+  }
+  assert.match(r.both, /order/i, 'the refusal must say the section order is wrong; observed:\n' + dump);
+  assert.match(r.both, /Top stories|今日要闻|Market snapshot|市场快照|Global|China|中国|Watchlist|持续关注|Coverage note|覆盖说明|Sources|来源/,
+    'the refusal must name the out-of-order section; observed:\n' + dump);
+});
+
+// ---------------------------------------------------------------------------
+// F1 (b) [MED] - the four non-story sections are required in a way that does
+// not depend on where their content sits. The canonical deletion (content in
+// place) is already refused; the same deletion with the content relocated under
+// a mapped heading passes 0/0 today, because "claimed" is positional.
+// ---------------------------------------------------------------------------
+
+test('F12 F1b control: deleting the four "own" heading LINES with their content in place is refused, naming each one', (t) => {
+  const md = dropSectionHeadings(fixtureMd(), [RC.top, RC.market, RC.watch, RC.sources]);
+  for (const [name, heading] of F12_OWN) {
+    assert.ok(!md.split('\n').includes(heading), 'the fixture must delete the "' + name + '" heading line');
+  }
+  for (const content of F12_OWN_CONTENT) {
+    assert.ok(md.includes(content), 'the fixture must keep every byte of the four sections\' content');
+  }
+  const r = f12Gates(t, md, 'f12-f1b-control.md');
+  const dump = f12Exits(r.g) + '\n  refusals: ' + r.both;
+  for (const [name, res] of [['check-provenance', r.g.provenance], ['check-diversity', r.g.diversity]]) {
+    assert.notEqual(res.status, 0, name + ' must refuse the four-heading deletion whose content stays in'
+      + ' place; observed:\n' + dump);
+  }
+  for (const [name, , named] of F12_OWN) {
+    assert.match(r.both, named, 'the refusal must name the missing "' + name + '" section; observed:\n' + dump);
+  }
+});
+
+const F12_RELOCATIONS = [
+  {
+    label: 'every byte relocated under "## Global"',
+    routes: [[RC.top, RC.global], [RC.market, RC.global], [RC.watch, RC.global], [RC.sources, RC.global]],
+  },
+  {
+    label: 'content relocated across Global, China and the Coverage note',
+    routes: [[RC.top, RC.global], [RC.market, RC.china], [RC.watch, RC.china], [RC.sources, RC.note]],
+  },
+];
+
+for (const c of F12_RELOCATIONS) {
+  test('F12 F1b: the four "own" headings deleted with their content relocated (' + c.label + ') is refused, naming each one', (t) => {
+    const md = f12RelocateOwn(fixtureMd(), c.routes);
+    for (const [name, heading] of F12_OWN) {
+      assert.ok(!md.split('\n').includes(heading), 'the fixture must delete the "' + name + '" heading line');
+    }
+    for (const content of F12_OWN_CONTENT) {
+      assert.ok(md.includes(content), 'the fixture must keep every byte of the four sections\' content');
+    }
+    assert.equal(f12Split(md).blocks.length, 3,
+      'the relocated document declares only Global, China and the Coverage note');
+    const r = f12Gates(t, md, 'f12-f1b-reloc.md');
+    const dump = f12Exits(r.g) + ' | headings ' + JSON.stringify(f12Split(md).blocks.map((b) => f12Bare(b.heading)))
+      + '\n  refusals: ' + r.both;
+    for (const [name, res] of [['check-provenance', r.g.provenance], ['check-diversity', r.g.diversity]]) {
+      assert.notEqual(res.status, 0, name + ' must refuse a document that keeps every byte of a briefing\'s'
+        + ' content (' + c.label + ') after deleting the four "own" heading lines: requiring the four'
+        + ' sections must not depend on where their content sits; observed:\n' + dump);
+    }
+    for (const [name, , named] of F12_OWN) {
+      assert.match(r.both, named, 'the refusal must name the missing "' + name + '" section; observed:\n' + dump);
+    }
+  });
+}
+
+test('F12 F1b: a minimally reordered briefing with the four headings deleted and the content relocated is refused', (t) => {
+  const split = f12Split(fixtureMd());
+  const at = f12BlockAt(split, RC.global);
+  split.blocks.unshift(split.blocks.splice(at, 1)[0]);
+  const reordered = f12Join(split);
+  assert.equal(f12Split(reordered).blocks[0].heading, RC.global,
+    'the fixture must move "## Global" to the top: the minimal reorder that makes the kept content claimed');
+  const md = f12RelocateOwn(reordered,
+    [[RC.top, RC.global], [RC.market, RC.global], [RC.watch, RC.global], [RC.sources, RC.global]]);
+  for (const [name, heading] of F12_OWN) {
+    assert.ok(!md.split('\n').includes(heading), 'the fixture must delete the "' + name + '" heading line');
+  }
+  for (const content of F12_OWN_CONTENT) {
+    assert.ok(md.includes(content), 'the fixture must keep every byte of the four sections\' content');
+  }
+  const r = f12Gates(t, md, 'f12-f1b-minimal.md');
+  const dump = f12Exits(r.g) + ' | headings ' + JSON.stringify(f12Split(md).blocks.map((b) => f12Bare(b.heading)))
+    + '\n  refusals: ' + r.both;
+  for (const [name, res] of [['check-provenance', r.g.provenance], ['check-diversity', r.g.diversity]]) {
+    assert.notEqual(res.status, 0, name + ' must refuse the minimal-reorder escape: moving one mapped'
+      + ' heading above the kept content must not turn a briefing missing four sections into a shorter'
+      + ' one; observed:\n' + dump);
+  }
+  for (const [name, , named] of F12_OWN) {
+    assert.match(r.both, named, 'the refusal must name the missing "' + name + '" section; observed:\n' + dump);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// F2 [LOW] - the heading readers agree. For each mapped section heading, one
+// stray line of that heading is appended to a valid briefing; the form of the
+// line varies over the indent (0-4), a leading tab and a leading BOM, crossed
+// with a trailing space, tab, U+2028 and U+2029. Every cell must be refused by
+// both gates, the two gates must agree, and the trailer must change neither the
+// verdict nor the refusal cause. Today the four-column-indent cells with a
+// trailing U+2028/U+2029 are ACCEPTED 0/0 while the same line without the
+// terminator is refused - headingText() reads the stripped line and readHeading()
+// cannot see a four-column code block, so the gates' verdict depends on which
+// reader answered.
+// ---------------------------------------------------------------------------
+
+const F12_PREFIXES = [
+  ['no indent', ''],
+  ['one space', ' '],
+  ['two spaces', '  '],
+  ['three spaces', '   '],
+  ['four spaces (a CommonMark code block)', '    '],
+  ['a leading tab', '\t'],
+  ['a leading BOM', '\uFEFF'],
+];
+
+const F12_TRAILERS = [
+  ['no terminator', ''],
+  ['a trailing space', ' '],
+  ['a trailing tab', '\t'],
+  ['U+2028 LINE SEPARATOR', '\u2028'],
+  ['U+2029 PARAGRAPH SEPARATOR', '\u2029'],
+];
+
+/** The refusal causes this batch knows how to name: a signature of the verdict. */
+const F12_CAUSES = [
+  [/appears \d+ times/, 'duplicate-section'],
+  [/indented heading or story line/, 'indented-heading'],
+  [/four spaces is a code block/, 'indented-structure'],
+  [/unrecognised "## " section heading/, 'unmapped-section'],
+  [/section is missing from this briefing/, 'missing-section'],
+  [/not in the contract order/, 'out-of-order'],
+  [/aspect heading .* is missing/, 'missing-aspect'],
+];
+
+function f12Causes(res) {
+  const text = gateReason(res).replace(/\s+/g, ' ');
+  return F12_CAUSES.filter(([re]) => re.test(text)).map(([, name]) => name);
+}
+
+for (const [label, heading] of D12_SECTIONS) {
+  test('F12 F2: the "' + label + '" heading reads the same with and without a trailing terminator, at every indent', (t) => {
+    const cells = [];
+    for (const [prefixLabel, prefix] of F12_PREFIXES) {
+      const baseLine = prefix + heading;
+      const baseRun = ruRun(t, fixtureMd() + baseLine + '\n', 'f12-f2-base.md');
+      const base = {
+        prefixLabel, trailerLabel: 'no terminator', line: baseLine,
+        prov: baseRun.g.provenance.status, div: baseRun.g.diversity.status,
+        provCauses: f12Causes(baseRun.g.provenance), divCauses: f12Causes(baseRun.g.diversity),
+      };
+      cells.push(base);
+      for (const [trailerLabel, trailer] of F12_TRAILERS) {
+        if (trailer === '') continue;
+        const line = baseLine + trailer;
+        const run = ruRun(t, fixtureMd() + line + '\n', 'f12-f2.md');
+        cells.push({
+          prefixLabel, trailerLabel, line, base,
+          prov: run.g.provenance.status, div: run.g.diversity.status,
+          provCauses: f12Causes(run.g.provenance), divCauses: f12Causes(run.g.diversity),
+        });
+      }
+    }
+    const cellLine = (c) => '  ' + c.prefixLabel + ' + ' + c.trailerLabel + ': prov ' + c.prov
+      + ' [' + c.provCauses.join('+') + '], div ' + c.div + ' [' + c.divCauses.join('+') + '] -> '
+      + JSON.stringify(c.line);
+    const dump = cells.map(cellLine).join('\n');
+
+    for (const c of cells) {
+      assert.notEqual(c.prov, 0, 'check-provenance must refuse a stray "' + label + '" heading line ('
+        + c.prefixLabel + ', ' + c.trailerLabel + '): the line is a second occurrence of a mapped section'
+        + ' heading (or a four-column code block), and a trailing terminator is not content, so it cannot'
+        + ' make the line disappear; observed cells:\n' + dump);
+      assert.notEqual(c.div, 0, 'check-diversity must refuse the same line (' + c.prefixLabel + ', '
+        + c.trailerLabel + '); observed cells:\n' + dump);
+    }
+    for (const c of cells) {
+      assert.equal(c.prov, c.div, 'the two gates must give the same verdict on the "' + label + '" heading'
+        + ' line (' + c.prefixLabel + ', ' + c.trailerLabel + '); observed cells:\n' + dump);
+    }
+    for (const c of cells) {
+      if (!c.base) continue;
+      assert.equal(c.prov, c.base.prov, 'the "' + label + '" heading line must read the same with and'
+        + ' without ' + c.trailerLabel + ' (' + c.prefixLabel + '): the plain line is prov '
+        + c.base.prov + ', the terminated line is prov ' + c.prov + ' - one reader sees a heading and the'
+        + ' other does not; observed cells:\n' + dump);
+      assert.equal(c.div, c.base.div, 'the "' + label + '" heading line must read the same with and'
+        + ' without ' + c.trailerLabel + ' to check-diversity too (' + c.prefixLabel + ');'
+        + ' observed cells:\n' + dump);
+      assert.deepEqual(c.provCauses, c.base.provCauses, 'the "' + label + '" heading line must be refused'
+        + ' for the same cause with and without ' + c.trailerLabel + ' (' + c.prefixLabel + ');'
+        + ' observed cells:\n' + dump);
+      assert.deepEqual(c.divCauses, c.base.divCauses, 'the "' + label + '" heading line must be refused'
+        + ' for the same cause by check-diversity with and without ' + c.trailerLabel + ' ('
+        + c.prefixLabel + '); observed cells:\n' + dump);
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// D12-V-1 [LOW] - a heading line whose text is only whitespace is refused
+// again. readHeading() strips trailing whitespace before matching, so
+// '## ' + W became '##' and matched nothing: the empty-text heading the parent
+// read (and refused as an unmapped section) is now absorbed into the previous
+// section in silence. Fail closed.
+// ---------------------------------------------------------------------------
+
+const F12_WS_TEXTS = [
+  ['U+0020 SPACE', ' '],
+  ['U+0009 TAB', '\t'],
+  ['U+000B LINE TABULATION', '\u000B'],
+  ['U+000C FORM FEED', '\u000C'],
+  ['U+00A0 NO-BREAK SPACE', '\u00A0'],
+  ['U+1680 OGHAM SPACE MARK', '\u1680'],
+  ['U+2000 EN QUAD', '\u2000'],
+  ['U+2001 EM QUAD', '\u2001'],
+  ['U+2002 EN SPACE', '\u2002'],
+  ['U+2003 EM SPACE', '\u2003'],
+  ['U+2004 THREE-PER-EM SPACE', '\u2004'],
+  ['U+2005 FOUR-PER-EM SPACE', '\u2005'],
+  ['U+2006 SIX-PER-EM SPACE', '\u2006'],
+  ['U+2007 FIGURE SPACE', '\u2007'],
+  ['U+2008 PUNCTUATION SPACE', '\u2008'],
+  ['U+2009 THIN SPACE', '\u2009'],
+  ['U+200A HAIR SPACE', '\u200A'],
+  ['U+2028 LINE SEPARATOR', '\u2028'],
+  ['U+2029 PARAGRAPH SEPARATOR', '\u2029'],
+  ['U+202F NARROW NO-BREAK SPACE', '\u202F'],
+  ['U+205F MEDIUM MATHEMATICAL SPACE', '\u205F'],
+  ['U+3000 IDEOGRAPHIC SPACE', '\u3000'],
+  ['U+FEFF ZERO WIDTH NO-BREAK SPACE (BOM)', '\uFEFF'],
+];
+
+test('F12 D12-V-1: a "## " heading line whose text is only whitespace is refused again (fail closed)', (t) => {
+  const observed = [];
+  for (const [label, ws] of F12_WS_TEXTS) {
+    const injection = f12InsertAfter(fixtureMd(), RC.global, '## ' + ws);
+    const f = writeFixture(t, injection.md, 'f12-wsonly.md');
+    const g = ruGates(f.path, f.dir);
+    observed.push({
+      label, line: injection.line, prov: g.provenance.status, div: g.diversity.status,
+      said: (gateReason(g.provenance) + ' | ' + gateReason(g.diversity)).replace(/\s+/g, ' ').trim(),
+    });
+  }
+  const dump = observed.map((o) => '"## " + ' + o.label + ' (line ' + o.line + ') -> prov ' + o.prov
+    + ', div ' + o.div + ' | ' + o.said.slice(0, 150)).join('\n');
+  for (const o of observed) {
+    assert.notEqual(o.prov, 0, 'check-provenance must refuse a "## " line whose text is only ' + o.label
+      + ': it is an empty-text section heading the contract cannot map to a section, and absorbing it'
+      + ' into the previous section is the silent loss this grammar refuses; observed:\n' + dump);
+    assert.notEqual(o.div, 0, 'check-diversity must refuse the same line (' + o.label
+      + '); observed:\n' + dump);
+  }
+  for (const o of observed) {
+    const names = new RegExp('line\\s+' + o.line + '\\b');
+    assert.ok(names.test(o.said), 'the refusal for ' + o.label + ' must name the offending line '
+      + o.line + ', as every other structure refusal does; observed:\n' + dump);
+  }
+});
+
+test('F12 D12-V-1 control: the same fixture without the marks-only line is still accepted', (t) => {
+  const r = f12Gates(t, fixtureMd(), 'f12-wsonly-control.md');
+  const dump = f12Exits(r.g) + '\n  refusals: ' + r.both;
+  assert.equal(r.g.provenance.status, 0, 'the fixture must stay accepted; observed:\n' + dump);
+  assert.equal(r.g.diversity.status, 0, 'the fixture must stay accepted; observed:\n' + dump);
+});
+
+// ---------------------------------------------------------------------------
+// D12-V-2 [LOW] pin - the intended fragment refusal, pinned so it cannot drift.
+// A clean Global+China+Coverage-note fragment passes 0/0 and must keep passing
+// (the story-half carve-out). The same fragment carrying one line no section
+// claims is refused 2/2 naming all four "own" sections; that matches the
+// contract's "names none of the four AND carries nothing unclaimed" wording, so
+// it is a deliberate pin, not a defect to close.
+// ---------------------------------------------------------------------------
+
+function f12Fragment(extra) {
+  const split = f12Split(fixtureMd());
+  for (const [, heading] of F12_OWN) {
+    split.blocks.splice(f12BlockAt(split, heading), 1);
+  }
+  let md = f12Join(split);
+  if (extra) md = md.replace(RC.global, extra + '\n' + RC.global);
+  return md;
+}
+
+test('F12 D12-V-2 pin: the clean Global+China+note fragment stays accepted, and the same fragment with one unclaimed line stays refused', (t) => {
+  const clean = f12Fragment(null);
+  assert.deepEqual(f12Split(clean).blocks.map((b) => b.heading), [RC.global, RC.china, RC.note],
+    'the fragment must declare only Global, China and the Coverage note');
+  const c = f12Gates(t, clean, 'f12-fragment-clean.md');
+  const cleanDump = f12Exits(c.g) + '\n  refusals: ' + c.both;
+  assert.equal(c.g.provenance.status, 0, 'a fragment every one of whose lines a declared section claims'
+    + ' must stay accepted: the contract keeps the story-half carve-out, so the F1 fix must not buy its'
+    + ' property by refusing this shape; observed:\n' + cleanDump);
+  assert.equal(c.g.diversity.status, 0, 'check-diversity must keep accepting the clean fragment;'
+    + ' observed:\n' + cleanDump);
+
+  const dirty = f12Fragment('A stray prose line no section claims.');
+  assert.ok(dirty.split('\n').includes('A stray prose line no section claims.'),
+    'the fragment must carry the unclaimed line');
+  const d = f12Gates(t, dirty, 'f12-fragment-unclaimed.md');
+  const dirtyDump = f12Exits(d.g) + '\n  refusals: ' + d.both;
+  for (const [name, res] of [['check-provenance', d.g.provenance], ['check-diversity', d.g.diversity]]) {
+    assert.notEqual(res.status, 0, name + ' must KEEP refusing a fragment that carries a line no section'
+      + ' claims: D12-V-2 is intended and matches the contract\'s "carries nothing unclaimed" wording, so'
+      + ' it is pinned rather than left to drift; observed:\n' + dirtyDump);
+  }
+  for (const [name, , named] of F12_OWN) {
+    assert.match(d.both, named, 'the fragment refusal must name the missing "' + name + '" section;'
+      + ' observed:\n' + dirtyDump);
+  }
+});

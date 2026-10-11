@@ -91,6 +91,20 @@ repeats: the artifact would otherwise carry the section twice - two market
 tables, two Sources lists - and splitting a section in two used to satisfy the
 aspect rules while the duplicate reached the reader.
 
+A heading line whose text is only whitespace - `## ` followed by one or more of
+the characters above and nothing else - is an empty-text section heading. No
+section maps it, so both gates refuse it by name and name the line: stripping
+the trailing run to tell a terminator from content must not turn the line into a
+paragraph the section above it absorbs.
+
+The seven section headings also appear in the order the Markdown-structure block
+fixes. A briefing whose sections are reordered - two adjacent sections swapped,
+or the whole list reversed - is refused by both gates, naming the out-of-order
+section; the rule is the aspect-order rule one level up. A section the document
+legitimately does not carry is not an order problem: the declared section
+headings, in the order they first appear, must be the contract order restricted
+to the sections the document declares.
+
 Both gates hold a **briefing** to the whole contract: all seven of its sections -
 `## Top stories`, `## Market snapshot`, `## Global`, `## China`,
 `## Watchlist`, `## Coverage note` and `## Sources` - every declared aspect
@@ -100,16 +114,23 @@ refused by both gates, naming the missing section. The rules are armed on the
 document's own content, never on the set of section headings it happens to keep.
 A document carries a briefing's content when it declares a section outside the
 two story sections, when one of the two story sections is absent - or when it
-carries lines (story lines, note bullets, Sources entries, market rows) that no
-section heading claims at all, which is the state a deleted heading leaves
-behind. The four sections no other rule requires - Top stories, Market snapshot,
-Watchlist and Sources - are required together: naming any one of them commits
-the document to all four, and so does carrying content no section heading claims
-- the state left behind by deleting all four heading LINES while every byte of
-their content stays - so deleting any one of them, or all four, is refused and
-each missing section is named. A document that names none of the four and
-carries nothing unclaimed - only `## Global`, `## China` and possibly the
-Coverage note - is read for the sections it declares; that is the story-half
+carries lines a declared section does not claim. Those are lines no section
+heading claims at all (a story line, a note bullet, a Sources entry or a market
+row before any section heading - the state a deleted heading leaves behind), and
+lines whose shape belongs to a section the document does not declare: a market
+row outside `## Market snapshot` or a Sources entry outside `## Sources`, the
+two shapes the contract gives to exactly one section each and that no story
+section may hold. Claiming is read from the content, never from position, so
+pasting the market table and the Sources list under `## Global` does not make
+them claimed. The four sections no other rule requires - Top stories, Market
+snapshot, Watchlist and Sources - are required together: naming any one of them
+commits the document to all four, and so does carrying content a declared
+section does not claim - the state left behind by deleting all four heading
+LINES while every byte of their content stays, wherever it was moved to - so
+deleting any one of them, or all four, is refused and each missing section is
+named. A document that names none of the four and carries nothing unclaimed -
+only `## Global`, `## China` and possibly the Coverage note, with every line one
+of them claims - is read for the sections it declares; that is the story-half
 fragment the note and aspect rules already exempt, with or without a note.
 Deleting the Coverage-note heading, or the other structural headings, therefore
 refuses a briefing rather than shrinking it to a shorter one.

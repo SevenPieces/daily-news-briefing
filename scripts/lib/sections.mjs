@@ -139,20 +139,19 @@ export function lineEndingProblems(md) {
     : []));
 }
 
-/** The heading text of a '## ' or '### ' line, or null if the line is neither. */
-export function headingText(line) {
-  const m = /^(#{2,3})\s+(.*)$/.exec(line);
-  return m ? m[2].trim() : null;
-}
-
 /**
- * Whether a line is a '## ' or '### ' heading, accepting any run of whitespace
- * after the marks. A literal '## ' test missed a tab-separated heading, and a
- * heading no parser recognises is exactly the silent-drop case this module
- * exists to refuse.
+ * The legacy spelling of a heading's text, retained ONLY because
+ * tests/sections.test.mjs imports it; no script under scripts/ calls it, and it
+ * is no longer a reader of its own. Its answer is readHeading()'s - the single
+ * reader every gate, the indexer and the renderer ask - restricted to the
+ * column-zero spelling that test pins, so the divergences the old
+ * implementation carried (a trailing U+2028/U+2029, an NBSP prefix, an indented
+ * run) cannot come from this function any more. structureProblems(), its last
+ * consumer in a gate, asks readHeading() directly (F2).
  */
-export function isHeading(line, level) {
-  return new RegExp('^' + '#'.repeat(level) + '\\s+').test(line);
+export function headingText(line) {
+  const heading = readHeading(line);
+  return heading !== null && /^#{2,3}[^\S\n]/.test(String(line)) ? heading.text : null;
 }
 
 /**
@@ -228,7 +227,17 @@ export function readHeading(line) {
   const bare = contentLine(line);
   if (bare === null) return null;
   const m = /^(#{2,3})\s+(.*)$/.exec(bare.replace(/\s+$/, ''));
-  return m ? { level: m[1].length, text: m[2].trim() } : null;
+  if (m) return { level: m[1].length, text: m[2].trim() };
+  // A heading whose text is ONLY whitespace ('## ' followed by one or more
+  // ECMAScript white-space code points and nothing else, D12-V-1). Stripping
+  // the trailing run - which this reader does to tell a trailing line
+  // terminator from content - left the bare marks, which match nothing above,
+  // so the line read as a paragraph and was absorbed into the section above it
+  // in silence. It is an empty-text section heading: no section maps it, so
+  // structureProblems() refuses it by name like any other heading this grammar
+  // cannot map, and the reader that answers is still this one.
+  const marksOnly = /^(#{2,3})\s+$/.exec(bare);
+  return marksOnly ? { level: marksOnly[1].length, text: '' } : null;
 }
 
 /**
@@ -338,6 +347,60 @@ export function contractAspects(section) {
   if (section === 'global') return GLOBAL_ASPECTS;
   if (section === 'china') return CHINA_ASPECTS;
   return null;
+}
+
+/**
+ * The seven contract sections in the order reference/output-contract.md fixes
+ * them (its Markdown-structure block): Top stories, Market snapshot, Global,
+ * China, Watchlist, Coverage note, Sources.
+ */
+export const SECTION_ORDER = ['top', 'market', 'global', 'china', 'watch', 'coverage', 'sources'];
+
+/** The contract label a section is named by, whichever half of it a writer writes. */
+const SECTION_LABEL = {
+  top: 'Top stories / 今日要闻',
+  market: 'Market snapshot / 市场快照',
+  global: 'Global',
+  china: 'China / 中国',
+  watch: 'Watchlist / 持续关注',
+  coverage: 'Coverage note / 覆盖说明',
+  sources: 'Sources / 来源',
+};
+
+/**
+ * The declared section headings, in the contract order (F1a). Nothing enforced
+ * the ORDER of the seven '## ' sections: every adjacent swap, and the whole
+ * list reversed, passed both gates 0/0 while the reader got the market table
+ * before the stories it explains and the Coverage note before the sections it
+ * covers. The rule is the aspect-order rule one level up, and it reads the same
+ * way: the sections a document declares, in the order their headings first
+ * appear, must be the contract order restricted to that set, so a briefing that
+ * is legitimately missing a section (2026-10-04 and 2026-10-06 carry no
+ * Watchlist) is still refused only for the missing section, never for order.
+ *
+ * @returns {{line: number, kind: string, text: string, expected: string}[]}
+ */
+export function sectionOrderProblems(md) {
+  const scan = fenceScan(md);
+  const found = [];
+  scan.lines.forEach((line, i) => {
+    if (scan.inert[i]) return;
+    // THE heading reader, so a section written behind a BOM, a tab or up to
+    // three columns is ordered by the section it names.
+    const heading = readHeading(line);
+    if (!heading || heading.level !== 2) return;
+    const key = sectionOf(heading.text);
+    if (key === null || found.includes(key)) return;   // a repeat is the duplicate rule's business
+    found.push(key);
+  });
+  const expected = SECTION_ORDER.filter((key) => found.includes(key));
+  if (found.join('\u0000') === expected.join('\u0000')) return [];
+  return [{
+    line: 0,
+    kind: 'section-out-of-order',
+    text: found.map((key) => SECTION_LABEL[key]).join(', '),
+    expected: expected.map((key) => SECTION_LABEL[key]).join(', '),
+  }];
 }
 
 /**
@@ -460,15 +523,40 @@ function declaredSections(scan) {
 }
 
 /**
- * Whether any non-blank line of the document's BODY sits under no mapped '## '
- * section: a story line, a note bullet, a Sources entry or a Market snapshot row
- * that no declared section accounts for. The title line and the italic metadata
- * line are the document's header, not body content, so they do not count.
+ * The two content shapes the contract gives a NON-story section: a Market
+ * snapshot row, and a Sources-list entry ('- Label - URL'). Both are
+ * unmistakable - no story line is either, and the contract gives each shape to
+ * exactly one section - so a line of that shape sitting under a different
+ * heading is content that heading cannot account for (F1b).
+ */
+function isMarketRow(line) {
+  return /^\s*\|.*\|\s*$/.test(line);
+}
+
+function isSourcesEntry(line) {
+  return /^-\s+\S.*\s+-\s+https?:\/\/\S+\s*$/.test(line);
+}
+
+/**
+ * Whether any non-blank line of the document's BODY is content no declared
+ * section accounts for: a story line, a note bullet, a Sources entry or a
+ * Market snapshot row that no declared section claims. The title line and the
+ * italic metadata line are the document's header, not body content, so they do
+ * not count.
  *
  * This is the fingerprint a removed heading leaves behind. Deleting
  * "## Top stories" does not delete the Top stories; the bullets stay, and now
  * nothing claims them. A document whose own content is larger than the sections
  * it declares is carrying a briefing's content, whoever wrote its headings.
+ *
+ * "Claims" is read from the CONTENT, not from position (F1b). A line under some
+ * mapped heading used to count as claimed whatever it was - so deleting the
+ * four "own" heading LINES and pasting every byte of their content under
+ * "## Global" (or across Global, China and the note) left a document that
+ * declares three sections and carries a market table and a Sources list, and
+ * the rule that requires all four stayed disarmed. A Market snapshot row under
+ * another heading, or a Sources entry under another heading, is claimed by no
+ * declared section: the shapes belong to those sections and to no others.
  */
 function carriesUnclaimedContent(scan) {
   let sectionKey = null;
@@ -484,6 +572,10 @@ function carriesUnclaimedContent(scan) {
     if (titleLine(line) !== null) continue;        // the document's own title line
     if (/^_.*_$/.test(line.trim())) continue;      // the italic metadata line
     if (sectionKey === null) return true;          // body content no section claims
+    // The section this line sits under cannot hold it: the shape belongs to
+    // Market snapshot / Sources, which this document does not declare.
+    if (sectionKey !== 'market' && isMarketRow(line)) return true;
+    if (sectionKey !== 'sources' && isSourcesEntry(line)) return true;
   }
   return false;
 }
@@ -784,7 +876,7 @@ export function coverageNoteProblems(md) {
     if (scan.inert[i]) return;
     // The heading is read through the SHARED reader, so an indented or
     // BOM-prefixed "## Coverage note / 覆盖说明" opens the note exactly as the
-    // unindented one does. Testing the raw line with isHeading() was the evasion:
+    // unindented one does. Testing the raw line against the marks was the evasion:
     // a heading one space to the left of column zero was no heading here, so
     // every rule below - the bullet shape, the 200 bound, the marker rule and the
     // empty-note rule - was skipped for the whole section while the structural
@@ -922,6 +1014,10 @@ export function describeAspectProblems(problems) {
       return 'the aspect headings under ' + p.section + ' are not in the contract order: found '
         + p.text + '; the contract order is ' + p.expected;
     }
+    if (p.kind === 'section-out-of-order') {
+      return 'the section headings are not in the contract order: found ' + p.text
+        + '; the contract order is ' + p.expected;
+    }
     if (p.kind === 'duplicate-section') {
       return 'the "' + p.text + '" section heading appears ' + p.count + ' times - each section has exactly'
         + ' one "## " heading, and a split section is published twice';
@@ -977,6 +1073,7 @@ export function refusalProblems(md) {
   return fenceProblems(md)
     .concat(lineEndingProblems(md))
     .concat(structureProblems(md))
+    .concat(sectionOrderProblems(md))
     .concat(coverageNoteProblems(md))
     .concat(coverageNoteHeadingProblems(md))
     .concat(aspectProblems(md))
@@ -989,7 +1086,7 @@ export function describeRefusals(problems) {
   const shape = problems.filter((p) => p.kind.startsWith('coverage-note-'));
   const aspect = problems.filter((p) => p.kind === 'unknown-aspect' || p.kind === 'missing-aspect'
     || p.kind === 'missing-section' || p.kind === 'duplicate-aspect' || p.kind === 'aspect-out-of-order'
-    || p.kind === 'duplicate-section');
+    || p.kind === 'section-out-of-order' || p.kind === 'duplicate-section');
   const rest = problems.filter((p) => !shape.includes(p) && !aspect.includes(p));
   return describeProblems(rest)
     .concat(describeCoverageNoteProblems(shape))
@@ -1067,7 +1164,12 @@ export function structureProblems(md) {
     // name instead of reaching the reader as a paragraph no rule saw.
     const heading = readHeading(line);
     if (indented) {
-      const looksLikeHeading = headingText(stripped) !== null;
+      // The same reader answers for the de-indented line, so the two readings
+      // cannot disagree: a four-column line is a code block because
+      // readHeading() reads no heading there - with or without a trailing
+      // U+2028/U+2029 - and a heading behind a tab or up to three columns is
+      // the heading it was meant to be (F2).
+      const looksLikeHeading = readHeading(stripped) !== null;
       if (looksLikeHeading && indentColumns(bare) >= 4) {
         problems.push({ line: i + 1, kind: 'indented-structure', text: stripped.slice(0, 72) });
         return;

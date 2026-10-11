@@ -4,9 +4,10 @@
 // Inline CSS and JS only; the result opens correctly from file:// offline.
 //
 // Exit: 0 the HTML was written; 2 usage, an unreadable briefing, or an
-// unwritable --out (a refusal to evaluate - the same convention every sibling
-// script uses). There is no exit 1: this tool does not rule on the briefing's
-// content, the gates do.
+// unwritable --out (a refusal to evaluate - the convention the gate scripts
+// keep: md-to-items, check-diversity, check-provenance and check-research).
+// There is no exit 1: this tool does not rule on the briefing's content, the
+// gates do.
 
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { STORY_SECTIONS, closesFence, fenceAt, headingText, isHeading, isStoryLine, sectionOf } from './lib/sections.mjs';
@@ -263,8 +264,8 @@ for (const raw of lines) {
     // F53: the closing question is the one lib/sections.mjs asks, so the renderer
     // and the gates cannot disagree. Testing the closing line with fenceAt() - the
     // OPENER predicate - accepted an info string, so a crafted closing line
-    // carrying one ended the block here while every gate still read it as content.
-    // then published a section and story cards no gate counted.
+    // carrying one ended the block here while every gate still read it as content,
+    // and the renderer then published a section and story cards no gate counted.
     if (closesFence(fenceOpen, line)) closeFence();
     else fenceBody.push(line);
     continue;

@@ -59,9 +59,8 @@ export function fenceAt(line) {
  * Exported so the renderer asks the same question: it used to test the closing
  * line with fenceAt(), which accepts an info string, so a crafted closing line
  * (three backticks followed by an info string, inside a fence) ended the block
- * for the renderer while every
- * gate still read it as content - the delivered HTML then published a section
- * and story cards no gate counted.
+ * for the renderer while every gate still read it as content - the delivered
+ * HTML then published a section and story cards no gate counted.
  */
 export function closesFence(open, line) {
   const m = /^( {0,3})(\x60{3,}|~{3,})\s*$/.exec(line);
@@ -314,8 +313,23 @@ export const NOTE_LINE_LIMIT = 200;
  * "[prov:...]", "[src:]", "[alt:]", "[find:]". Quoting it over-counts a naive
  * marker grep and reads as a story-shaped bullet, so the note names what a line
  * stands on in words.
+ *
+ * The rule refuses the spellings a reader still calls marker syntax, not only the
+ * exact lowercase form: the keyword is case-insensitive, whitespace or an
+ * inline-code backtick may sit between the bracket and the keyword and between
+ * the keyword and the separator, the separator may be a fullwidth colon or the
+ * semicolon that replaced the colon, and a zero-width character inside the word
+ * hides nothing (stripInvisible).
  */
-export const NOTE_MARKER_SYNTAX = /\[(?:prov|src|alt|find):/;
+export const NOTE_MARKER_SYNTAX = /\[[\s\x60]*(?:prov|src|alt|find)[\s\x60]*[:：;]/i;
+
+/** Zero-width and other invisible characters, removed so they hide no marker. */
+const INVISIBLE = /[\u200b-\u200f\u2060\ufeff]/g;
+
+/** The line with invisible characters removed, so they cannot hide a marker. */
+export function stripInvisible(line) {
+  return String(line).replace(INVISIBLE, '');
+}
 
 /**
  * Shape problems inside the Coverage note, each naming the offending line.
@@ -332,20 +346,34 @@ export function coverageNoteProblems(md) {
     if (isHeading(line, 3)) return;      // the one blessed sub-heading is checked elsewhere
     if (!inNote) return;
     if (!line.trim()) return;
-    // An indented line is inert wherever it sits: an indented bullet is a
-    // sub-note, never a note line, so the note's shape rule does not reach it.
-    if (/^[ \t]/.test(line)) return;
-    if (!line.startsWith('- ')) {
+    const indented = /^[ \t]/.test(line);
+    const stripped = line.replace(/^[ \t]+/, '');
+    // A flush line that is not a bullet is refused as that, whatever it quotes:
+    // the bullet rule keeps its precedence, so the refusal cause of a note line
+    // that was never a bullet does not change with the marker rule.
+    if (!indented && !line.startsWith('- ')) {
       problems.push({ line: i + 1, kind: 'coverage-note-not-bullet', text: line.trim().slice(0, 72) });
       return;
     }
-    // The note's prose never quotes marker syntax (F56): quoting it over-counts
-    // a naive marker grep and reads as a story-shaped bullet, so the gate
-    // refuses the line by name rather than leaving the rule to prose alone.
-    if (NOTE_MARKER_SYNTAX.test(line)) {
-      problems.push({ line: i + 1, kind: 'coverage-note-marker-syntax', text: line.trim().slice(0, 72) });
+    // The note's prose never quotes marker syntax (F56/F58), and the rule reaches
+    // the marker wherever the line sits: an INDENTED note line used to be skipped
+    // before the marker test, and that skip was the evasion. The spellings are
+    // read the way a naive marker grep reads them (see NOTE_MARKER_SYNTAX), so the
+    // line is refused by name whatever case, spacing or colon it used.
+    //
+    // The one indented line the rule leaves alone is a story-shaped bullet: an
+    // indented bullet is an inert sub-note, and the [src:]/[prov:] it carries are
+    // its own real references, not the note's prose quoting marker syntax (that is
+    // the reading the regression that keeps an indented bullet out of every count
+    // pins). Prose - indented or flush - that quotes a marker is still refused.
+    const inertSubNote = indented && looksLikeStory(stripped);
+    if (!inertSubNote && NOTE_MARKER_SYNTAX.test(stripInvisible(stripped))) {
+      problems.push({ line: i + 1, kind: 'coverage-note-marker-syntax', text: stripped.trim().slice(0, 72) });
       return;
     }
+    // An indented line is a sub-note, never a note line: no other shape rule
+    // reaches it.
+    if (indented) return;
     if (line.length > NOTE_LINE_LIMIT) {
       problems.push({
         line: i + 1,

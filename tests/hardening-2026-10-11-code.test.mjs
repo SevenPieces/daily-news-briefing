@@ -1051,3 +1051,184 @@ test('update collapses a stored (date,title) duplicate on write, keeping the new
   assert.ok(after.items.some((it) => it.title === 'Unrelated stored'), 'unrelated stored entries must survive');
   assert.ok(after.items.some((it) => it.title === 'Fresh story'), 'the batch must still be appended');
 });
+
+// ---------------------------------------------------------------------------
+// Final fix round - F58, F59, F60. Every test in this section FAILS on the
+// tree as it stands (005ba40) for the finding its name states, and PASSES once
+// the final round carries the ruling. F58's positive controls sit behind their
+// own failing premise in the same test, so a fix that over-widens the rule is
+// caught by the same assertion that demands the widening.
+// ---------------------------------------------------------------------------
+
+const NOTE_ZWSP = '\u200b';
+const NOTE_FULLWIDTH_COLON = '\uff1a';
+const NOTE_INLINE_CODE = String.fromCharCode(96);
+
+// F58 - the Coverage-note marker rule (sections.mjs NOTE_MARKER_SYNTAX,
+// /\[(?:prov|src|alt|find):/) refuses only the exact lowercase form. On an
+// otherwise contract-clean briefing (fixtureMd() is asserted clean by the base
+// test above) every spelling below still passes BOTH gates with exit 0, while
+// a reader - and the naive marker grep the rule exists to keep honest - calls
+// each of them marker syntax.
+const MARKER_EVASIONS = [
+  ['upper case', '[PROV:link]'],
+  ['mixed case', '[Prov:link]'],
+  ['spaces inside the brackets', '[ prov:link ]'],
+  ['a space before the colon', '[prov :link]'],
+  ['a semicolon in place of the colon', '[prov;link]'],
+  ['a fullwidth colon', '[prov' + NOTE_FULLWIDTH_COLON + 'link]'],
+  ['a zero-width space inside the word', '[pro' + NOTE_ZWSP + 'v:link]'],
+  ['inline-code backticks inside the brackets', '[' + NOTE_INLINE_CODE + 'prov:link' + NOTE_INLINE_CODE + ']'],
+];
+
+/** The standing note plus one marker line, indented by prefix ('' or '  ' or a tab). */
+const noteWithMarker = (prefix, form) => noteText(7) + '\n' + prefix
+  + '- Provenance: the ' + form + ' form is quoted here.';
+
+/** The 1-based line the fixture puts the added note bullet on. */
+function markerLine(md, form) {
+  return md.split(/\r?\n/).findIndex((line) => line.includes('- Provenance: the ')
+    && line.includes(form)) + 1;
+}
+
+for (const [label, form] of MARKER_EVASIONS) {
+  test('the note marker rule refuses marker syntax written with ' + label + ' (F58)', (t) => {
+    const md = fixtureMd({ note: noteWithMarker('', form) });
+    const expected = markerLine(md, form);
+    assert.ok(expected > 0, 'the fixture must place the marker line: ' + JSON.stringify(form));
+    const f = writeFixture(t, md, 'marker-evasion.md');
+    const g = runGates(f.path, f.dir);
+    for (const [name, gate] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+      assert.notEqual(gate.status, 0,
+        name + ' must refuse a Coverage-note line quoting ' + JSON.stringify(form) + ': ' + gateReason(gate));
+      // The refusal must name the note line, so the operator can find it.
+      const named = /line\s+(\d+)/i.exec(gateReason(gate));
+      assert.ok(named && Number(named[1]) === expected,
+        name + ' must name the note line (' + expected + ') it refuses: ' + gateReason(gate));
+    }
+  });
+}
+
+// The same rule must reach a marker the run tucked one indent deep: the note's
+// shape rules skip an indented line, and that skip is the evasion.
+for (const [label, prefix] of [['two spaces', '  '], ['a tab', '\t']]) {
+  test('the note marker rule reaches a note line indented with ' + label + ' (F58)', (t) => {
+    const md = fixtureMd({ note: noteWithMarker(prefix, '[prov:link]') });
+    const expected = markerLine(md, '[prov:link]');
+    assert.ok(expected > 0, 'the fixture must place the indented marker line');
+    const f = writeFixture(t, md, 'marker-indented.md');
+    const g = runGates(f.path, f.dir);
+    for (const [name, gate] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+      assert.notEqual(gate.status, 0,
+        name + ' must refuse an indented Coverage-note line quoting [prov:link]: ' + gateReason(gate));
+      const named = /line\s+(\d+)/i.exec(gateReason(gate));
+      assert.ok(named && Number(named[1]) === expected,
+        name + ' must name the note line (' + expected + ') it refuses: ' + gateReason(gate));
+    }
+  });
+}
+
+// F58 boundary - the rule stops at the note. The premise row is first, so this
+// test fails on the current tree exactly as the per-spelling tests do; the two
+// guard rows are what a widened rule must NOT break: the note's ordinary prose
+// (the words provenance and source, no bracket-marker form) and a STORY line
+// that legitimately carries its own [src:]/[prov:] markers - a story line is
+// not the note.
+test('the marker rule draws its boundary at the note, not at ordinary prose or a story line (F58)', (t) => {
+  const evasion = writeFixture(t, fixtureMd({ note: noteWithMarker('', '[PROV:link]') }), 'marker-boundary.md');
+  const e = runGates(evasion.path, evasion.dir);
+  assert.notEqual(e.provenance.status, 0,
+    'check-provenance must refuse the uppercased marker: ' + gateReason(e.provenance));
+
+  const words = writeFixture(t, fixtureMd({
+    note: noteText(7) + '\n- Provenance: every line names the source it stands on in words, with no bracketed marker form.',
+  }), 'marker-words.md');
+  const w = runGates(words.path, words.dir);
+  assert.equal(w.provenance.status, 0,
+    'the note may use the words provenance and source: ' + gateReason(w.provenance));
+  assert.equal(w.diversity.status, 0,
+    'the note may use the words provenance and source: ' + gateReason(w.diversity));
+
+  const story = writeFixture(t, fixtureMd(), 'marker-story.md');
+  const s = runGates(story.path, story.dir);
+  assert.equal(s.provenance.status, 0,
+    'a story line carrying [src:] and [prov:] is not the note: ' + gateReason(s.provenance));
+  assert.equal(s.diversity.status, 0,
+    'a story line carrying [src:] and [prov:] is not the note: ' + gateReason(s.diversity));
+  assert.match(s.provenance.stdout, /^story lines: 10 /m,
+    'a widened note rule must not move the story-line count: ' + s.provenance.stdout);
+});
+
+// F59 - render-html.mjs's header claims an unwritable --out exits 2 "the same
+// convention every sibling script uses". Measured, that is true of the gate
+// scripts (md-to-items, check-diversity, check-provenance, check-research all
+// exit 2) and false of the family: update-state.mjs exits 1 (pinned by
+// tests/update-state.test.mjs) and collect-markets.mjs / fetch-feeds.mjs exit 0
+// because they have defaults. The claim must be narrowed to the scripts that
+// keep it - the gate siblings - or removed; what it must not do is assert a
+// uniform convention the script family does not have. The substance is asserted,
+// not a private wording: the header may say nothing at all about siblings.
+test("render-html's header does not claim a script-family exit convention it does not keep (F59)", () => {
+  const lines = doc('scripts/render-html.mjs').split('\n');
+  const header = [];
+  for (let i = lines[0].startsWith('#!') ? 1 : 0; i < lines.length; i++) {
+    if (lines[i].startsWith('//')) { header.push(lines[i].replace(/^\/\/ ?/, '')); continue; }
+    if (lines[i].trim() === '') { header.push(''); continue; }
+    break;
+  }
+  const text = header.join('\n').trim();
+  const GATE_SCOPE = /\b(?:gate|gates|check-[a-z-]+|md-to-items)\b/i;
+  const complaints = [];
+  for (const sentence of text.split(/[.;]\s+/)) {
+    if (!/convention/i.test(sentence)) continue;
+    const universal = /\b(?:every|all|each|any)\s+(?:[A-Za-z-]+\s+){0,3}(?:sibling|script)s?\b/i.exec(sentence);
+    if (universal && !GATE_SCOPE.test(sentence)) {
+      complaints.push('the header claims the exit convention for "' + universal[0]
+        + '" while the script family does not share it: "' + sentence.trim() + '"');
+      continue;
+    }
+    if (/\bsiblings?\b/i.test(sentence) && !GATE_SCOPE.test(sentence)) {
+      complaints.push('the header calls the exit convention the siblings\' convention without naming the gate scope: "'
+        + sentence.trim() + '"');
+    }
+  }
+  let message = "render-html.mjs's header must not claim a script-family exit convention it does not keep";
+  if (complaints.length) {
+    const safe = ['render-html.mjs', 'md-to-items.mjs', 'check-diversity.mjs', 'check-provenance.mjs',
+      'check-research.mjs', 'update-state.mjs'].map((name) => name + ' exit ' + runScript(name, []).status).join(', ');
+    message += '\n' + complaints.join('\n')
+      + '\nno-argument exit codes measured now: ' + safe
+      + '; collect-markets.mjs exit 0 and fetch-feeds.mjs exit 0 (documented measurement: they have defaults)';
+  }
+  assert.deepEqual(complaints, [], message);
+});
+
+// F60 - reference/research-input.md states of the fetch ledger's failures[]:
+// "Every entry carries kind, either article or probe." The ledger is written by
+// the RUN, not by a script, so nothing enforces that shape - the delivered
+// briefings/.fetch-ledger.json carries no kind key on any entry. The ruling is
+// to KEEP the requirement and name its writer, so the sentence no longer reads
+// as a script-enforced schema. Removing the requirement is not a fix: the first
+// assertion below refuses that too.
+test('research-input.md keeps the ledger failures[] kind requirement and names its writer (F60)', () => {
+  const research = doc('reference/research-input.md');
+  const start = research.indexOf('- **Fetch ledger**');
+  assert.ok(start >= 0, 'research-input.md must keep its Fetch ledger bullet');
+  const rest = research.slice(start);
+  const next = rest.indexOf('\n- **', 1);
+  const bullet = next < 0 ? rest : rest.slice(0, next);
+
+  // (a) The requirement survives: failures[] entries carry kind, article or probe.
+  const requirement = /failures\[\][\s\S]{0,400}?\bkind\b[\s\S]{0,300}?(?:\barticle\b[\s\S]{0,60}?\bprobe\b|\bprobe\b[\s\S]{0,60}?\barticle\b)/i;
+  assert.match(bullet, requirement,
+    'the Fetch ledger section must keep the failures[] kind requirement (kind, either article or probe)');
+
+  // (b) The writer is named: the run writes the ledger, so a reader does not
+  // take the sentence for a schema a script validates.
+  const writer = /\b(?:the\s+)?(?:run|agent|agents|orchestrator)\b(?:\s+\w+)?\s+(?:writes|records|produces|authors|maintains|keeps|fills|logs|creates|owns)\b/i;
+  const passive = /\bwritten by\s+(?:the\s+)?(?:run|agent|agents|orchestrator)\b/i;
+  const unenforced = /\bno\s+(?:script|tool|gate|validator)\b[^.\n]{0,80}?\b(?:writes|enforces|produces|validates|checks)\b/i;
+  assert.ok(writer.test(bullet) || passive.test(bullet) || unenforced.test(bullet),
+    'the Fetch ledger section must say who writes the ledger - the run - so the kind sentence '
+    + 'does not read as a script-enforced schema');
+});

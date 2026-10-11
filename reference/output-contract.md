@@ -104,13 +104,15 @@ carries lines (story lines, note bullets, Sources entries, market rows) that no
 section heading claims at all, which is the state a deleted heading leaves
 behind. The four sections no other rule requires - Top stories, Market snapshot,
 Watchlist and Sources - are required together: naming any one of them commits
-the document to all four, so deleting any one is refused and the missing section
-is named. A document that names none of the four - only `## Global`, `## China`
-and possibly the Coverage note - is read for the sections it declares; that is
-the story-half fragment the note and aspect rules already exempt, with or
-without a note. Deleting the Coverage-note heading, or the other structural
-headings, therefore refuses a briefing rather than shrinking it to a shorter
-one.
+the document to all four, and so does carrying content no section heading claims
+- the state left behind by deleting all four heading LINES while every byte of
+their content stays - so deleting any one of them, or all four, is refused and
+each missing section is named. A document that names none of the four and
+carries nothing unclaimed - only `## Global`, `## China` and possibly the
+Coverage note - is read for the sections it declares; that is the story-half
+fragment the note and aspect rules already exempt, with or without a note.
+Deleting the Coverage-note heading, or the other structural headings, therefore
+refuses a briefing rather than shrinking it to a shorter one.
 
 ## Fenced blocks
 

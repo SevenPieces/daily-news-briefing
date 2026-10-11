@@ -203,6 +203,18 @@ function contentLine(line) {
  * written behind a BOM or one to three spaces of indentation is the heading it
  * was meant to be to every one of them.
  *
+ * A trailing line terminator is not part of the heading line. A heading whose
+ * last character is U+2028 or U+2029 matched neither this reader nor the gates'
+ * raw-line read, while scripts/md-to-items.mjs and scripts/render-html.mjs each
+ * stripped trailing whitespace before asking - so one document read as a
+ * doubled section to the indexer and the renderer (published twice) and as no
+ * heading at all to both gates, and a moved heading read as the section it
+ * names to two consumers and as a missing section to the gates. The reader
+ * normalises the trailing whitespace itself, so every consumer asks one
+ * question. Only the terminators '.', this pattern's '.*' cannot cross are
+ * affected ('\n', '\r', U+2028, U+2029); every other trailing run is inside
+ * the match and already trimmed below.
+ *
  * Two readings used to disagree about what a heading is, and the gap was a
  * route. coverageNoteProblems() tested the RAW line, so an indented or
  * BOM-prefixed "## Coverage note / 覆盖说明" opened no note: every note rule -
@@ -215,7 +227,7 @@ function contentLine(line) {
 export function readHeading(line) {
   const bare = contentLine(line);
   if (bare === null) return null;
-  const m = /^(#{2,3})\s+(.*)$/.exec(bare);
+  const m = /^(#{2,3})\s+(.*)$/.exec(bare.replace(/\s+$/, ''));
   return m ? { level: m[1].length, text: m[2].trim() } : null;
 }
 
@@ -617,7 +629,15 @@ export function missingAspectProblems(md) {
  * than as the missing section it is.
  *
  * Armed by isBriefingDocument() AND by a declared section outside the story half
- * and the note: naming any ONE of the four is the commitment. isBriefingDocument()
+ * and the note, or by content no section claims: naming any ONE of the four is
+ * the commitment, and so is carrying content the document's own headings do not
+ * account for - the state left behind by deleting all four heading LINES while
+ * every byte of their content stays. Both arming routes are required together:
+ * the declared-headings route alone was the route, and deleting exactly those
+ * four lines disarmed this rule while carriesUnclaimedContent() was true and
+ * read by nothing here, so both gates accepted 0/0 on a document that still
+ * carried its Top stories, market rows, Watchlist entry and Sources list, the
+ * renderer published three sections, and the index lost the stories. isBriefingDocument()
  * alone is not enough, because a document that declares only Global, China and a
  * Coverage note is also the shape a story-half fragment under test has
  * (tests/check-provenance.test.mjs builds exactly it to test the marker rules),
@@ -634,8 +654,9 @@ export function missingSectionProblems(md) {
   const own = [['top', 'Top stories / 今日要闻'], ['market', 'Market snapshot / 市场快照'],
     ['watch', 'Watchlist / 持续关注'], ['sources', 'Sources / 来源']];
   // The arming rule the doc comment above states: one declared section from
-  // this list commits the document to all four.
-  if (!own.some(([key]) => keys.has(key))) return [];
+  // this list commits the document to all four - and so does content no section
+  // heading claims, which is what deleting all four heading LINES leaves behind.
+  if (!own.some(([key]) => keys.has(key)) && !carriesUnclaimedContent(scan)) return [];
   const problems = [];
   for (const [key, label] of own) {
     if (!keys.has(key)) problems.push({ line: 0, kind: 'missing-section', text: label, section: label });

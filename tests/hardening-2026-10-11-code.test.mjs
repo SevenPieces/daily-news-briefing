@@ -3091,4 +3091,319 @@ test('NEW-1 control: a contract-shaped briefing that carries all seven sections 
   assert.equal(r.g.diversity.status, 0, ruBoth(r.g));
 });
 
+// ===========================================================================
+// D1/D2 test batch (d12) - the two MEDIUMs the 5aef9d1 round left open.
+//
+// D1: missingSectionProblems() arms on own.some(...) - at least ONE of Top
+// stories / Market snapshot / Watchlist / Sources must be NAMED before the rule
+// looks for all four. Deleting those four heading LINES while keeping every byte
+// of their content therefore disarms the rule: both gates exit 0/0,
+// carriesUnclaimedContent() is true and is never consulted, the artifact ships
+// with three "## " sections (the market table and the Sources list absorbed into
+// the Coverage note, the Watchlist bullet into China) and md-to-items indexes 7
+// of the document's 10 story-shaped bullets.
+//
+// D2: scripts/md-to-items.mjs:164 and scripts/render-html.mjs:260 strip trailing
+// whitespace (raw.replace(/\s+$/, '')) before calling readHeading(); the gates
+// hand the RAW line to the same reader. A heading line whose last character is
+// U+2028 or U+2029 is therefore a real heading to the indexer and the renderer
+// and null to both gates: a doubled section passes 0/0 while the renderer
+// publishes it twice, and a heading the other two consumers read is refused by
+// the gates as a missing section. The two readings must be one reading.
+//
+// Every test below FAILS on the tree as it stands, for the reason its name
+// gives. The tests named "control" are the pins that keep the fix from
+// over-refusing; they pass on the tree as it stands.
+// ===========================================================================
+
+/** The line terminators the gates' raw-line reader is blind to. */
+const D12_TERMINATORS = [
+  ['U+2028 LINE SEPARATOR', '\u2028'],
+  ['U+2029 PARAGRAPH SEPARATOR', '\u2029'],
+];
+
+/** The seven contract sections, their fixture heading and the name a refusal uses. */
+const D12_SECTIONS = [
+  ['Top stories', RC.top, /Top stories|今日要闻/],
+  ['Market snapshot', RC.market, /Market snapshot|市场快照/],
+  ['Global', RC.global, /Global/],
+  ['China / 中国', RC.china, /China|中国/],
+  ['Watchlist', RC.watch, /Watchlist|持续关注/],
+  ['Coverage note', RC.note, /Coverage note|覆盖说明/],
+  ['Sources', RC.sources, /Sources|来源/],
+];
+
+/** The four sections missingSectionProblems() requires together. */
+const D12_OWN = [
+  ['Top stories', /Top stories|今日要闻/],
+  ['Market snapshot', /Market snapshot|市场快照/],
+  ['Watchlist', /Watchlist|持续关注/],
+  ['Sources', /Sources|来源/],
+];
+
+/**
+ * The story-shaped bullets the document itself carries: an independent count,
+ * read straight from the markdown, of what an index must not silently lose.
+ */
+function d12StoryBullets(md) {
+  return md.split('\n').filter((l) => /^-\s+\*\*/.test(l) && l.includes('[src:')).length;
+}
+
+/** All four consumers over one document; never asserts. */
+function d12Run(t, md, name) {
+  const f = writeFixture(t, md, name);
+  const g = runGates(f.path, f.dir);
+  const html = g.render.status === 0 ? readText(join(f.dir, 'out.html')) : null;
+  return {
+    dir: f.dir, path: f.path, g,
+    h2: html ? renderedH2(html) : null,
+    items: g.items.status === 0 ? JSON.parse(readText(join(f.dir, 'items.json'))) : null,
+    storyLines: g.render.status === 0 ? jsonOf(g.render.stdout).storyLines : null,
+  };
+}
+
+/** Both gates' refusals in full, whitespace-normalised. */
+const d12Both = (g) => (gateReason(g.provenance) + ' ' + gateReason(g.diversity))
+  .replace(/\s+/g, ' ').trim();
+
+/** fixtureMd() with the body of one section emptied and its heading kept. */
+function d12EmptyBody(md, heading) {
+  const lines = md.split('\n');
+  const start = lines.indexOf(heading);
+  assert.notEqual(start, -1, 'the fixture must carry the section heading "' + heading + '" to empty it');
+  let end = start + 1;
+  while (end < lines.length && !/^## /.test(lines[end])) end++;
+  return lines.slice(0, start + 1).concat([''], lines.slice(end)).join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// D1 - the four-heading deletion.
+// ---------------------------------------------------------------------------
+
+test('D1: a briefing whose four "own" section headings are deleted while their content stays is refused, naming each one', (t) => {
+  const headings = [RC.top, RC.market, RC.watch, RC.sources];
+  const md = dropSectionHeadings(fixtureMd(), headings);
+  for (const heading of headings) {
+    assert.ok(!md.split('\n').includes(heading),
+      'the fixture must delete the "' + heading + '" heading line');
+  }
+  const carried = d12StoryBullets(md);
+  assert.equal(carried, d12StoryBullets(fixtureMd()),
+    'the fixture must delete heading LINES only, leaving every story bullet in place');
+
+  const r = d12Run(t, md, 'd12-d1.md');
+  const full = d12Both(r.g);
+  const dump = 'prov exit ' + r.g.provenance.status + ' | div exit ' + r.g.diversity.status
+    + ' | index ' + (r.items ? r.items.length : 'none') + ' items for ' + carried
+    + ' story-shaped bullets in the document'
+    + ' | render exit ' + r.g.render.status + ' storyLines ' + r.storyLines
+    + ' | rendered <h2>: ' + JSON.stringify(r.h2) + '\n  refusals: ' + full;
+
+  for (const [name, res] of [['check-provenance', r.g.provenance], ['check-diversity', r.g.diversity]]) {
+    assert.notEqual(res.status, 0, name + ' must refuse a briefing that deleted all four of its'
+      + ' Top stories / Market snapshot / Watchlist / Sources heading LINES while keeping their content:'
+      + ' the document still carries that content - carriesUnclaimedContent() is true - so it is a'
+      + ' briefing missing four sections, not a shorter briefing; observed:\n' + dump);
+  }
+  for (const [label, named] of D12_OWN) {
+    assert.match(full, named, 'the refusal must name the missing "' + label + '" section, so a reader'
+      + ' can see which of the four is gone; observed:\n' + dump);
+  }
+  const accepted = r.g.provenance.status === 0 && r.g.diversity.status === 0;
+  assert.ok(!accepted || (r.items !== null && r.items.length === carried),
+    'while both gates call the document acceptable, the index must not silently lose stories:'
+    + ' it indexed ' + (r.items ? r.items.length : 'none') + ' of the ' + carried
+    + ' story-shaped bullets the document carries; observed:\n' + dump);
+});
+
+test('D1 control: deleting three of the four "own" sections keeps the rule armed and names the missing three', (t) => {
+  const all = [RC.top, RC.market, RC.watch, RC.sources];
+  const observed = [];
+  for (const kept of all) {
+    const dropped = all.filter((heading) => heading !== kept);
+    const md = dropSectionHeadings(fixtureMd(), dropped);
+    const f = writeFixture(t, md, 'd12-d1-control.md');
+    const g = ruGates(f.path, f.dir);
+    observed.push({
+      kept, prov: g.provenance.status, div: g.diversity.status,
+      full: (gateReason(g.provenance) + ' ' + gateReason(g.diversity)).replace(/\s+/g, ' ').trim(),
+    });
+  }
+  const dump = observed.map((o) => 'kept ' + o.kept + ' -> prov ' + o.prov + ', div ' + o.div
+    + ' | refusals: ' + o.full).join('\n');
+  for (const o of observed) {
+    assert.notEqual(o.prov, 0, 'check-provenance must refuse a document that names only one of the'
+      + ' four "own" sections; observed:\n' + dump);
+    assert.notEqual(o.div, 0, 'check-diversity must refuse it too; observed:\n' + dump);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// D2 case (a) - a doubled heading whose second copy ends in a line terminator.
+// The duplicate is invisible to both gates, so the duplicate-section rule never
+// fires and the renderer publishes the section a second time.
+// ---------------------------------------------------------------------------
+
+for (const [label, heading, named] of D12_SECTIONS) {
+  test('D2: a second "' + label + '" heading ending in a line terminator is refused as a duplicate, and the section is not published twice', (t) => {
+    const bare = heading.replace(/^##\s+/, '');
+    const observed = [];
+    for (const [termLabel, term] of D12_TERMINATORS) {
+      const md = fixtureMd().replace(heading, heading + '\n' + heading + term);
+      assert.equal(md.split('\n').filter((l) => l === heading).length, 1,
+        'the fixture must keep one unmarked "' + label + '" heading');
+      assert.equal(md.split('\n').filter((l) => l === heading + term).length, 1,
+        'the fixture must carry the second "' + label + '" heading ending in ' + termLabel);
+      const r = d12Run(t, md, 'd12-dup.md');
+      observed.push({
+        termLabel,
+        prov: r.g.provenance.status, div: r.g.diversity.status,
+        published: r.h2 ? r.h2.filter((n) => n.trim() === bare).length : 0,
+        h2: r.h2, full: d12Both(r.g),
+      });
+    }
+    const dump = observed.map((o) => o.termLabel + ' -> prov ' + o.prov + ', div ' + o.div
+      + ', rendered "' + bare + '" <h2> x' + o.published + ' | <h2>: ' + JSON.stringify(o.h2)
+      + '\n  refusals: ' + o.full).join('\n');
+
+    for (const o of observed) {
+      assert.notEqual(o.prov, 0, 'check-provenance must refuse a doubled "' + label + '" heading whose'
+        + ' second copy ends in ' + o.termLabel + ': that line is the heading it names to the indexer and'
+        + ' the renderer, so it is a second occurrence of a mapped section and the duplicate rule must'
+        + ' see it; observed:\n' + dump);
+      assert.notEqual(o.div, 0, 'check-diversity must refuse the same doubled "' + label + '" heading'
+        + ' ending in ' + o.termLabel + '; observed:\n' + dump);
+      assert.match(o.full, /appears\s+2\s+times|duplicat/i, 'the refusal for the doubled "' + label
+        + '" heading ending in ' + o.termLabel + ' must come from the duplicate-section rule (the same'
+        + ' line without the terminator is refused by it), not from a shape rule the invisible heading'
+        + ' happens to trip; observed:\n' + dump);
+    }
+    for (const o of observed) {
+      const accepted = o.prov === 0 && o.div === 0;
+      assert.ok(!accepted || o.published <= 1, 'while both gates accepted the doubled "' + label
+        + '" heading ending in ' + o.termLabel + ', the renderer published the section ' + o.published
+        + ' times instead of once: ' + JSON.stringify(o.h2) + '; observed:\n' + dump);
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// D2 case (b) - the mirror: the heading the gates call absent is the section
+// the indexer and the renderer read. All three consumers must read the line as
+// the section it names.
+// ---------------------------------------------------------------------------
+
+for (const [label, heading, named] of D12_SECTIONS) {
+  test('D2 mirror: a "' + label + '" heading ending in a line terminator is the section it names to every consumer', (t) => {
+    const reference = d12Run(t, fixtureMd(), 'd12-mirror-ref.md');
+    assert.equal(reference.g.provenance.status, 0, 'the control fixture must pass check-provenance: '
+      + gateReason(reference.g.provenance));
+    assert.equal(reference.g.diversity.status, 0, 'the control fixture must pass check-diversity: '
+      + gateReason(reference.g.diversity));
+    assert.equal(reference.g.items.status, 0, 'the control fixture must be indexed: '
+      + gateReason(reference.g.items));
+    assert.equal(reference.g.render.status, 0, 'the control fixture must render: '
+      + gateReason(reference.g.render));
+    const refIndex = JSON.stringify(reference.items);
+
+    const observed = [];
+    for (const [termLabel, term] of D12_TERMINATORS) {
+      const md = fixtureMd().replace(heading, heading + term);
+      assert.equal(md.split('\n').filter((l) => l === heading).length, 0,
+        'the fixture must move the "' + label + '" heading, not copy it');
+      assert.equal(md.split('\n').filter((l) => l === heading + term).length, 1,
+        'the fixture must carry the "' + label + '" heading ending in ' + termLabel);
+      const r = d12Run(t, md, 'd12-mirror.md');
+      observed.push({
+        termLabel,
+        prov: r.g.provenance.status, div: r.g.diversity.status,
+        itemStatus: r.g.items.status, items: r.items,
+        sameIndex: r.items ? JSON.stringify(r.items) === refIndex : false,
+        render: r.g.render.status, h2: r.h2, storyLines: r.storyLines, full: d12Both(r.g),
+      });
+    }
+    const dump = observed.map((o) => o.termLabel + ' -> prov ' + o.prov + ', div ' + o.div
+      + ', index exit ' + o.itemStatus + ' (' + (o.items ? o.items.length : 'none') + ' items, same as'
+      + ' the untagged document: ' + o.sameIndex + '), render exit ' + o.render + ' storyLines '
+      + o.storyLines + ' | <h2>: ' + JSON.stringify(o.h2) + '\n  refusals: ' + o.full).join('\n');
+
+    for (const o of observed) {
+      assert.equal(o.itemStatus, 0, 'md-to-items must read a "' + label + '" heading ending in '
+        + o.termLabel + ' as the contract section it names, not as a paragraph that leaves the section'
+        + ' content unclaimed; observed:\n' + dump);
+      assert.equal(o.render, 0, 'the renderer must read it as the section it names; observed:\n' + dump);
+      assert.ok(o.sameIndex, 'the index of the document whose "' + label + '" heading ends in '
+        + o.termLabel + ' must be identical to the index of the same document without the terminator:'
+        + ' the terminator is not content; observed:\n' + dump);
+      assert.deepEqual(o.h2, reference.h2, 'the renderer must publish the same seven sections whether'
+        + ' or not the "' + label + '" heading ends in ' + o.termLabel + '; observed:\n' + dump);
+    }
+    for (const o of observed) {
+      assert.equal(o.prov, 0, 'check-provenance must not refuse a document whose "' + label
+        + '" heading ends in ' + o.termLabel + ' while the indexer and the renderer read that line as the'
+        + ' section it names: the gates must read the same document as the other two consumers;'
+        + ' observed:\n' + dump);
+      assert.equal(o.div, 0, 'check-diversity must not refuse it either; observed:\n' + dump);
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// D2 case (c) - the plain case: no heading carries a trailing line terminator,
+// and all three consumers still agree.
+// ---------------------------------------------------------------------------
+
+test('D2 control: a heading with no trailing line terminator is read the same way by all three consumers', (t) => {
+  const base = fixtureMd();
+  for (const [, heading] of D12_SECTIONS) {
+    assert.ok(!D12_TERMINATORS.some(([, term]) => base.split('\n').includes(heading + term)),
+      'the control fixture must carry the plain "' + heading + '" heading with no trailing terminator');
+  }
+  const r = d12Run(t, base, 'd12-plain.md');
+  const dump = 'prov exit ' + r.g.provenance.status + ' | div exit ' + r.g.diversity.status
+    + ' | index exit ' + r.g.items.status + ' (' + (r.items ? r.items.length : 'none') + ' items)'
+    + ' | render exit ' + r.g.render.status + ' storyLines ' + r.storyLines
+    + ' | <h2>: ' + JSON.stringify(r.h2);
+  assert.equal(r.g.provenance.status, 0, 'the plain document must pass check-provenance; ' + dump);
+  assert.equal(r.g.diversity.status, 0, 'the plain document must pass check-diversity; ' + dump);
+  assert.equal(r.g.items.status, 0, 'the plain document must be indexed; ' + dump);
+  assert.equal(r.g.render.status, 0, 'the plain document must render; ' + dump);
+  assert.equal(r.items && r.items.length, 10, 'the plain document indexes its ten story lines; ' + dump);
+  assert.equal(r.storyLines, 10, 'the plain document renders its ten story lines; ' + dump);
+  assert.equal(r.h2 && r.h2.length, 7, 'the plain document publishes all seven sections; ' + dump);
+});
+
+// ---------------------------------------------------------------------------
+// D3 [LOW] - a section body may be emptied while its heading is kept, and the
+// document passes. The finding's own analysis supports no refusal here: a quiet
+// day legitimately carries an empty Watchlist and an empty Sources list, so
+// "the heading is the declaration" is the documented boundary, not a defect to
+// close. What IS worth pinning is the boundary itself, so that the D1 arming fix
+// does not start refusing an empty-bodied section.
+// ---------------------------------------------------------------------------
+
+test('D3 control: a section whose body is emptied but whose heading is kept is still accepted (no over-refusal)', (t) => {
+  const headings = [RC.market, RC.watch, RC.sources];
+  const observed = [];
+  for (const heading of headings) {
+    const md = d12EmptyBody(fixtureMd(), heading);
+    assert.ok(md.split('\n').includes(heading), 'the fixture must keep the "' + heading + '" heading');
+    const r = d12Run(t, md, 'd12-d3.md');
+    observed.push({
+      heading, prov: r.g.provenance.status, div: r.g.diversity.status,
+      render: r.g.render.status,
+      published: r.h2 ? r.h2.filter((n) => n.trim() === heading.replace(/^##\s+/, '')).length : 0,
+      full: d12Both(r.g),
+    });
+  }
+  const dump = observed.map((o) => 'empty ' + o.heading + ' -> prov ' + o.prov + ', div ' + o.div
+    + ', render ' + o.render + ' (' + o.published + ' <h2>) | refusals: ' + o.full).join('\n');
+  for (const o of observed) {
+    assert.equal(o.prov, 0, 'check-provenance must keep accepting an emptied "' + o.heading
+      + '" body: a quiet day is not a contract violation; observed:\n' + dump);
+    assert.equal(o.div, 0, 'check-diversity must keep accepting it; observed:\n' + dump);
+  }
+});
+
+
 

@@ -318,7 +318,11 @@ test('a story-shaped bullet in Market snapshot, the Coverage note or the Sources
 
 test('an indented bullet is never a story, in any bucket', (t) => {
   const dir = tempDir(t);
-  const indented = (label, url) => '  - **' + label + '** - [src:BBC 2026-09-29 12:10](' + url + ') [prov:full]';
+  // Corrected: a bullet carrying a summary and [src:]/[prov:] markers is
+  // story-shaped, and the contract refuses a story-shaped bullet in the
+  // Coverage note. The inert sub-note this control is about carries a label and
+  // plain text only, so the same property is proved in all four buckets.
+  const indented = (label) => '  - ' + label + ': an indented sub-note, not a story.';
   const md = briefing()
     .replace('| S&P 500 |', indented('Indented market', 'https://example.com/i1') + '\n| S&P 500 |')
     .replace('- Quiet aspects: none.', '- Quiet aspects: none.\n' + indented('Indented coverage', 'https://example.com/i2'))

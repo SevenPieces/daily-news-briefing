@@ -314,7 +314,88 @@ export function aspectProblems(md) {
       });
     }
   }
+  // A section heading appears exactly once (A2). 'opened[key]' was a boolean and
+  // 'seen[key]' accumulated across every occurrence, so splitting a section in
+  // two - each half carrying part of the aspect list - satisfied completeness
+  // and order while the renderer published the section twice, cards and all.
+  const opened = { global: 0, china: 0 };
+  scan.lines.forEach((line, i) => {
+    if (scan.inert[i]) return;
+    const text = line.trim();
+    if (!isHeading(text, 2)) return;
+    const key = sectionOf(headingText(text));
+    if (key === 'global' || key === 'china') opened[key]++;
+  });
+  for (const [key, label] of [['global', 'Global'], ['china', 'China / 中国']]) {
+    if (opened[key] > 1) {
+      problems.push({ line: 0, kind: 'duplicate-section', text: label, section: label, count: opened[key] });
+    }
+  }
   return problems;
+}
+
+/**
+ * The mapped sections the document declares, ignoring fenced lines.
+ *
+ * @returns {Set<string>}
+ */
+function declaredSections(scan) {
+  const keys = new Set();
+  scan.lines.forEach((line, i) => {
+    if (scan.inert[i]) return;
+    const text = line.trim();
+    if (!isHeading(text, 2)) return;
+    const key = sectionOf(headingText(text));
+    if (key) keys.add(key);
+  });
+  return keys;
+}
+
+/**
+ * Whether the document is a briefing rather than a fragment under construction.
+ * The ONE fragment shape is the two story sections and nothing else: that is
+ * what a partial draft of the story half looks like, and it is read for the
+ * sections it declares. Anything else is a briefing and is held to all of it -
+ * a single story section (the other is missing), or a document that opens Top
+ * stories, Market snapshot, Watchlist, the Coverage note or Sources, which has
+ * committed to the briefing's full shape. The boundary is the document's own
+ * content, so it cannot be disarmed by editing one heading.
+ */
+function isBriefingDocument(scan) {
+  const keys = declaredSections(scan);
+  const other = [...keys].some((key) => key !== 'global' && key !== 'china');
+  const bothStorySections = keys.has('global') && keys.has('china');
+  return other || !bothStorySections;
+}
+
+/**
+ * The Coverage note's heading is mandatory in a briefing (A1). The note's fixed
+ * part is a deliverable the contract requires, and no rule required the heading
+ * that opened it: fencing or deleting "## Coverage note / 覆盖说明" left the
+ * note's line grammar unenforced, and - before missingAspectProblems() stopped
+ * keying on it - the section-completeness rule disarmed at once. Whether the
+ * note is deleted, fenced, or fenced away with the end of the document, a
+ * briefing that lacks it is refused here.
+ *
+ * The fragment carve-out survives in the narrowest form that keeps it honest: a
+ * document whose ONLY sections are the two story sections is the shape a partial
+ * draft of the story half has, and it is read for the sections it declares. Once
+ * a document opens any other declared section - Top stories, Market snapshot,
+ * Watchlist, Sources - it is a briefing rather than a fragment, and a briefing
+ * carries the Coverage note.
+ *
+ * @returns {{line: number, kind: string, text: string, section: string}[]}
+ */
+export function coverageNoteHeadingProblems(md) {
+  const scan = fenceScan(md);
+  if (declaredSections(scan).has('coverage')) return [];
+  if (!isBriefingDocument(scan)) return [];
+  return [{
+    line: 0,
+    kind: 'coverage-note-missing',
+    text: 'Coverage note / 覆盖说明',
+    section: 'Coverage note / 覆盖说明',
+  }];
 }
 
 /**
@@ -322,21 +403,26 @@ export function aspectProblems(md) {
  * (F1b). A heading the run never wrote is named with its section, so a silent
  * omission cannot pass as a shorter briefing.
  *
- * What the rule does not do is invent an omission in a document that is not a
- * briefing: a fragment with no Coverage note is read for the sections it
- * declares, and a section that never appears at all is named as a missing
- * section rather than as fourteen separate missing headings.
+ * The rule applies to every briefing the gates are asked to read. It used to
+ * return early unless some non-inert line mapped to the Coverage-note section,
+ * so deleting or fencing that ONE heading disarmed it completely: with "##
+ * Global" also gone both gates exited 0 on a section-less briefing, and with
+ * Global intact the mandatory note left the document in silence (A1). The rule
+ * was armed by a line no rule required; it is now armed by the document's own
+ * declared sections, the note's heading is required in its own right
+ * (coverageNoteHeadingProblems), and completeness no longer depends on it.
+ *
+ * A section that never appears at all is named once as a missing section rather
+ * than as fourteen separate missing headings.
  *
  * @returns {{line: number, kind: string, text: string, section: string}[]}
  */
 export function missingAspectProblems(md) {
   const scan = fenceScan(md);
-  // The rule is a rule about a briefing: a document with no Coverage note is a
-  // fragment under construction, not a delivered briefing, and it is read for
-  // the sections it declares.
-  if (!scan.lines.some((line, i) => !scan.inert[i] && sectionOf(headingText(line.trim())) === 'coverage')) {
-    return [];
-  }
+  // A fragment under construction is read for the sections it declares; a
+  // briefing is held to all of them. The boundary is the document's own declared
+  // sections, never the Coverage-note heading - keying on that heading was A1.
+  if (!isBriefingDocument(scan)) return [];
   const seen = { global: [], china: [] };
   const opened = { global: false, china: false };
   let sectionKey = null;
@@ -394,11 +480,21 @@ export const NOTE_LINE_LIMIT = 200;
  * inline-code backtick may sit between the bracket and the keyword and between
  * the keyword and the separator, the separator may be the fullwidth colon, the
  * fullwidth semicolon, the ASCII semicolon or the ideographic full stop that
- * stand in for the colon, the opening bracket may be its fullwidth or CJK
- * analogue, and an invisible character inside the word hides nothing
- * (stripInvisible).
+ * stand in for the colon, and an invisible character inside the word hides
+ * nothing (stripInvisible).
+ *
+ * The opening bracket is the ASCII "[" and nothing else (A4). The rule exists to
+ * stop a note line reading as a story line, and the story grammar the marker
+ * belongs to is ASCII, so the refusal covers the ASCII "[" carrying one of the
+ * four marker families with any separator a writer uses for the colon - the
+ * contract's "[prov:...]", "[src:]", "[alt:]", "[find:]" and their spelling
+ * variants. A fullwidth or CJK bracket is not the marker's bracket: it does not
+ * open a story line and a naive "[src:" grep does not match it, so ordinary CJK
+ * prose ("(alt：...)", "【src：附录】", "［find：见上文］") is accepted rather than
+ * refused. The non-ASCII brackets fail open; the ASCII marker keeps failing
+ * closed.
  */
-export const NOTE_MARKER_SYNTAX = /[[\uFF3B\u3010\u3016\u3018\u301A\u3014\uFF5B\uFF08\u3008][\s\x60]*(?:prov|src|alt|find)[\s\x60]*[:：;；。]/i;
+export const NOTE_MARKER_SYNTAX = /\[[\s\x60]*(?:prov|src|alt|find)[\s\x60]*[:：;；。]/i;
 
 /**
  * Invisible characters, removed so they hide no marker. \p{Cf} is every Unicode
@@ -414,6 +510,20 @@ const INVISIBLE = /[\p{Cf}\u00AD\u034F\u115F\u1160\u180E\u3164\uFFA0]/gu;
 /** The line with invisible characters removed, so they cannot hide a marker. */
 export function stripInvisible(line) {
   return String(line).replace(INVISIBLE, '');
+}
+
+/**
+ * Whether an indented Coverage-note bullet is the contract's full STORY line:
+ * a bold headline, then a summary, then the [src:] reference that makes it a
+ * story. A sub-note is the bullet that carries only its own reference under a
+ * bold label - nothing between the headline and the reference - so it stays
+ * inert, while a bullet carrying a summary sentence is a story wherever it sits.
+ */
+function noteStoryLine(bullet) {
+  const m = /^- \*\*(?!\s*\*\*).+?\*\*[^\S\n]+-[^\S\n]+([\s\S]*)$/.exec(bullet);
+  if (!m) return false;
+  const at = m[1].search(/\[src:[^\]]*\]\(/);
+  return at >= 0 && /[\p{L}\p{N}]/u.test(m[1].slice(0, at));
 }
 
 /**
@@ -456,18 +566,26 @@ export function coverageNoteProblems(md) {
     // read the way a naive marker grep reads them (see NOTE_MARKER_SYNTAX), so the
     // line is refused by name whatever case, spacing or colon it used.
     //
-    // The one indented line the rule leaves alone is a story-shaped bullet: an
-    // indented bullet is an inert sub-note, and the [src:]/[prov:] it carries are
-    // its own real references, not the note's prose quoting marker syntax (that is
-    // the reading the regression that keeps an indented bullet out of every count
-    // pins). Prose - indented or flush - that quotes a marker is still refused.
-    // ... and the reading is the contract's story shape, not looksLikeStory:
-    // looksLikeStory is deliberately WIDER than the grammar (it accepts any
-    // bullet carrying a [src:] link), so using it here exempted exactly the trap
-    // the rule exists for - an indented note line whose prose quotes "[src:...]"
-    // and appends a real link. A sub-note is a bullet with a bold headline.
-    const inertSubNote = indented && isStoryLine(stripped);
-    if (!inertSubNote && NOTE_MARKER_SYNTAX.test(stripInvisible(stripped))) {
+    // The one indented line the rule leaves alone is a sub-note that carries only
+    // its own reference: an indented bullet whose whole payload is the [src:]
+    // reference under a bold label is a labelled reference, not a story line, and
+    // its [src:]/[prov:] are its own real references rather than the note's prose
+    // quoting marker syntax (the pinned reading of tests/check-provenance.test.mjs,
+    // "an indented bullet is never a story, in any bucket").
+    //
+    // A bullet that IS the contract's story line - a bold headline, a summary
+    // sentence and a [src:] reference - is refused wherever it sits, the note
+    // included: the contract says a story-shaped bullet in the note stays refused,
+    // always (A3). Reading looksLikeStory here instead exempted exactly the trap
+    // the rule exists for, and exempting every isStoryLine() bullet exempted the
+    // stripped story line too, which is what the sweep's shape exploited.
+    const inertSubNote = indented && isStoryLine(stripped) && !noteStoryLine(stripped);
+    if (inertSubNote) return;
+    if (indented && isStoryLine(stripped)) {
+      problems.push({ line: i + 1, kind: 'coverage-note-story-shaped', text: stripped.trim().slice(0, 72) });
+      return;
+    }
+    if (NOTE_MARKER_SYNTAX.test(stripInvisible(stripped))) {
       problems.push({ line: i + 1, kind: 'coverage-note-marker-syntax', text: stripped.trim().slice(0, 72) });
       return;
     }
@@ -503,8 +621,21 @@ export function describeCoverageNoteProblems(problems) {
         + ' every note line is a "- Label: value" bullet';
     }
     if (p.kind === 'coverage-note-too-long') {
-      return 'line ' + p.line + '  the Coverage note line is ' + p.length + ' characters; no note line may exceed '
-        + NOTE_LINE_LIMIT + ': "' + p.text + '"';
+      // The unit is named as well as the number (A5): the bound counts code
+      // points, so a line of 101 visible characters carrying a combining mark on
+      // every letter is reported as 201 - a figure its reader could never
+      // reproduce from the word "characters" alone.
+      return 'line ' + p.line + '  the Coverage note line is ' + p.length + ' characters (' + p.length
+        + ' code points); no note line may exceed ' + NOTE_LINE_LIMIT + ' code points: "' + p.text + '"';
+    }
+    if (p.kind === 'coverage-note-story-shaped') {
+      return 'line ' + p.line + '  the Coverage note line is a story-shaped bullet, which the note never carries;'
+        + ' a sub-note is a bold label with its own reference and no summary: "' + p.text + '"';
+    }
+    if (p.kind === 'coverage-note-missing') {
+      return 'the "Coverage note / 覆盖说明" section is missing from this briefing - every briefing carries one,'
+        + ' and this one has no non-inert "## " heading mapping to it (a deleted or fenced heading'
+        + ' disarms the note rules and the section-completeness rule together)';
     }
     if (p.kind === 'coverage-note-marker-syntax') {
       return 'line ' + p.line + '  the Coverage note line quotes marker syntax the contract forbids'
@@ -532,6 +663,10 @@ export function describeAspectProblems(problems) {
     if (p.kind === 'aspect-out-of-order') {
       return 'the aspect headings under ' + p.section + ' are not in the contract order: found '
         + p.text + '; the contract order is ' + p.expected;
+    }
+    if (p.kind === 'duplicate-section') {
+      return 'the "' + p.text + '" section heading appears ' + p.count + ' times - each section has exactly'
+        + ' one "## " heading, and a split section is published twice';
     }
     return 'line ' + p.line + '  aspect heading "' + p.text + '" is not one of ' + p.expected
       + ' under ' + p.section;
@@ -585,6 +720,7 @@ export function refusalProblems(md) {
     .concat(lineEndingProblems(md))
     .concat(structureProblems(md))
     .concat(coverageNoteProblems(md))
+    .concat(coverageNoteHeadingProblems(md))
     .concat(aspectProblems(md))
     .concat(missingAspectProblems(md));
 }
@@ -593,7 +729,8 @@ export function refusalProblems(md) {
 export function describeRefusals(problems) {
   const shape = problems.filter((p) => p.kind.startsWith('coverage-note-'));
   const aspect = problems.filter((p) => p.kind === 'unknown-aspect' || p.kind === 'missing-aspect'
-    || p.kind === 'missing-section' || p.kind === 'duplicate-aspect' || p.kind === 'aspect-out-of-order');
+    || p.kind === 'missing-section' || p.kind === 'duplicate-aspect' || p.kind === 'aspect-out-of-order'
+    || p.kind === 'duplicate-section');
   const rest = problems.filter((p) => !shape.includes(p) && !aspect.includes(p));
   return describeProblems(rest)
     .concat(describeCoverageNoteProblems(shape))

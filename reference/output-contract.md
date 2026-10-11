@@ -302,8 +302,8 @@ Every note line is a plain `- Label: value` bullet: the marker and the indent
 come from the list, never from the writer - never bold, never a flush paragraph,
 never prose. The marker and indent come from the list, so a note line is never
 re-dressed by hand. Countable items use the label-with-number shape, where the label
-and its number carry the meaning alone. No note line exceeds 200 characters, and
-the variable part is at most two sentences. A bold or story-shaped bullet in the note stays refused, always - the note is bullets or it is not the note. The fixed part in that shape is:
+and its number carry the meaning alone. No note line exceeds 200 characters - the bound counts Unicode code points - and
+the variable part is at most two sentences. A story-shaped bullet in the note stays refused, always - a bullet carrying a summary sentence and a [src:] reference is a story line wherever it sits, the note included, so the note never carries one. An indented sub-note under a bold label that carries only its own reference, with nothing between the label and the reference, is not a story line by this grammar: it stays inert, outside every count, and no gate refuses it. The note is bullets or it is not the note. The fixed part in that shape is:
 
     - story lines: 31 | full: 23 | feed: 8 | link: 0.
     - Fetches: 42 URLs / 56 requests (guidance band 20-30, no cap).

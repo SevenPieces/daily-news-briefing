@@ -36,7 +36,7 @@ if (refusals.length) {
     + ' Watchlist, Market snapshot, Coverage note, Sources, in either language);'
     + ' aspects sit under Global and China; every declared aspect heading is present,'
     + ' quiet or not; a fenced line is inert; the Coverage note is "- " bullets of at'
-    + ' most 200 characters plus at most one "### Additional notes / 补充说明"; and only'
+    + ' most 200 code points plus at most one "### Additional notes / 补充说明"; and only'
     + ' Top stories, Global, China and the Watchlist carry story lines.');
   process.exit(2);
 }

@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, readFileSync, statSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { SKILL_ROOT, jsonOf, readText, runScript, tempDir, writeText } from './helpers.mjs';
 
@@ -1389,12 +1389,18 @@ test('an indented Coverage-note line quoting marker syntax is refused, naming th
   }
 });
 
-test('the pinned indented sub-note bullet carrying a real reference is still accepted (D3)', (t) => {
-  const subNote = '  - **Sub note** - a genuine indented sub-note. [src:BBC 2026-09-10 09:30](https://www.bbc.co.uk/x) [prov:full]';
+test('an indented sub-note with no summary and no marker is inert and stays accepted (D3)', (t) => {
+  // Corrected control. A bullet carrying a summary and [src:]/[prov:] markers is
+  // story-shaped, and the contract refuses a story-shaped bullet in the note
+  // (A3). The inert sub-note that stays allowed carries a label and plain text
+  // only. This still proves exactly what the original control was written to
+  // prove: an indented sub-note line in the Coverage note is recognised as a
+  // sub-note and moves no count.
+  const subNote = '  - Sub-note: the rule is explained above.';
   const f = writeFixture(t, fixtureMd({ note: notePlus(subNote) }), 'sub-note.md');
   const g = runGates(f.path, f.dir);
   assert.equal(g.provenance.status, 0,
-    'an indented sub-note bullet with its own real [src:]/[prov:] is not the note quoting marker syntax: ' + gateReason(g.provenance));
+    'an indented sub-note carrying no marker syntax is not the note quoting marker syntax: ' + gateReason(g.provenance));
   assert.equal(g.diversity.status, 0, gateReason(g.diversity));
   assert.match(g.provenance.stdout, /^story lines: 10 /m,
     'the accepted sub-note must not move the story-line count: ' + g.provenance.stdout);
@@ -1792,17 +1798,22 @@ for (const [label, cp] of SR2_INVISIBLE) {
 }
 
 // ---------------------------------------------------------------------------
-// SR-S3 [LOW] - the separator and bracket classes omit their fullwidth and CJK
-// analogues: U+FF1B is the fullwidth semicolon the ASCII semicolon was added
-// for, and no non-ASCII bracket form is matched at all.
+// SR-S3 [LOW] - the separator class omits its fullwidth and CJK analogues:
+// U+FF1B is the fullwidth semicolon the ASCII semicolon was added for, and
+// U+3002 stands in for the colon in CJK prose.
+//
+// RULING (A4): the rule protects the ASCII story grammar, so the bracket that
+// matters is the ASCII "[". The three bracket-pair cases that pinned the
+// U+FF3B/U+3010/U+3016 pairs as refused were retired as over-refusal - a
+// fullwidth or CJK bracket around one of the four words is ordinary CJK prose,
+// which output-contract.md's own examples ("[prov:...]", "[src:]", "[alt:]",
+// "[find:]") never spell that way. The separator cases below keep their ASCII
+// bracket and stay refused.
 // ---------------------------------------------------------------------------
 
 const SR3_FORMS = [
   ['the fullwidth semicolon U+FF1B', '[prov\uFF1Blink]'],
   ['the ideographic full stop U+3002', '[prov\u3002link]'],
-  ['the fullwidth bracket pair U+FF3B/U+FF3D', '\uFF3Bprov:link\uFF3D'],
-  ['the CJK white bracket pair U+3010/U+3011', '\u3010prov:link\u3011'],
-  ['the CJK black bracket pair U+3016/U+3017', '\u3016prov:link\u3017'],
 ];
 
 for (const [label, form] of SR3_FORMS) {
@@ -1927,4 +1938,384 @@ test('a watch-flagged incoming line already held for the day still reaches the w
   assert.ok(after.watchlist.some((w) => w.title === 'Recurring title'),
     "the run's own Watchlist line must produce watchlist membership: "
     + JSON.stringify(after.watchlist.map((w) => w.title)));
+});
+// ===========================================================================
+// Re-sweep batch (adversarial-sweep-2.md), A1-A8.
+//
+// Written by the independent test-design role. Every test below FAILS on
+// revision 4b211bb for the reason its header names, and is expected to PASS
+// once the implementer carries the ruling for that finding.
+//
+// Fixtures are built from the same fixtureMd() shape as the batch above; no
+// test in this section writes outside its own temp dir.
+// ===========================================================================
+
+// Shared spellings for the variants below.
+const TILDE_FENCE = '~~~';
+const COVERAGE_HEADING_TEXT = '## Coverage note / 覆盖说明';
+// The pattern is used BOTH to replace the heading line in a whole document and
+// to test one line, so it must stay unanchored and apply to the line alone:
+// '^'-'$' without 'm' matches only the first and last line of a document and
+// silently replaces nothing.
+const COVERAGE_HEADING_RE = new RegExp('##[ \\t]+Coverage note[ \\t]*/[ \\t]*覆盖说明');
+const isHeadingLine = (line) => COVERAGE_HEADING_RE.test(line);
+
+/** The heading line replaced by a closed fence around it: inert, not structure. */
+function fenceCoverageHeading(md) {
+  let done = false;
+  return md.split('\n').map((line) => {
+    if (!isHeadingLine(line)) return line;
+    assert.ok(!done, 'the fixture carries one Coverage-note heading, not two');
+    done = true;
+    return [TILDE_FENCE, line, TILDE_FENCE].join('\n');
+  }).join('\n');
+}
+
+/** The heading line deleted outright. */
+function dropCoverageHeading(md) {
+  let done = false;
+  return md.split('\n').filter((line) => {
+    if (!isHeadingLine(line)) return true;
+    done = true;
+    return false;
+  }).join('\n');
+}
+const SOURCES_TO_EOF = /\n\n## Sources[\s\S]*$/;
+const INDENTED_MARKET = '  - **Indented market** - not a story. [src:BBC 2026-09-29 12:10](https://example.com/i1) [prov:full]';
+
+// ---------------------------------------------------------------------------
+// A1 [HIGH] - the section-completeness rule is armed by the Coverage-note
+// HEADING, which no gate requires: missingAspectProblems() returns [] unless
+// some non-inert line maps to the coverage section (sections.mjs, its first
+// guard). Delete
+// or fence that one heading and D1 and D2 come back: with the whole
+// "## Global" section also gone both gates exit 0 and a section-less briefing
+// is delivered as a shorter one; with Global intact the mandatory note silently
+// leaves the document. The note's LINES are mandatory (D5); its HEADING is
+// required by nothing, so the whole completeness rule hangs off a line any
+// writer can fence or delete.
+// ---------------------------------------------------------------------------
+
+test('a heading that is only fenced is not the Coverage note, so a note line becomes a refusal (A1)', (t) => {
+  // Control: the fixture the variants are cut from is green, so a green variant
+  // below can only be the fenced heading being read as the note it is not.
+  const ok = writeFixture(t, fixtureMd(), 'control.md');
+  const gok = runGates(ok.path, ok.dir);
+  assert.equal(gok.provenance.status, 0, gateReason(gok.provenance));
+  assert.equal(gok.diversity.status, 0, gateReason(gok.diversity));
+
+  const fenced = (label, md) => {
+    // The fixture must really hide the heading, not merely leave it alone.
+    const lines = md.split('\n');
+    const at = lines.indexOf(COVERAGE_HEADING_TEXT);
+    assert.ok(at > 0, label + ': the fixture must still carry the Coverage-note heading');
+    // The heading must be inert, not at a live column zero. In the tight-fence
+    // variants that means the fence lines immediately bracket it; in the
+    // one-fence-opened-at-###-Economy variant the closing fence is at EOF.
+    const open = lines.indexOf(TILDE_FENCE);
+    const close = lines.lastIndexOf(TILDE_FENCE);
+    assert.ok(open >= 0 && open < at && close > at,
+      label + ': the heading must sit inside a closed fence, not at a live column zero');
+    assert.ok(md.includes('- Window: 2026-10-10'), label + ': the fixture must still carry the note lines');
+    const f = writeFixture(t, md, label + '.md');
+    const g = runGates(f.path, f.dir);
+    for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+      assert.notEqual(res.status, 0, name + ' must refuse a note whose heading is inert (' + label
+        + '); it said: ' + gateReason(res));
+      assert.match(gateReason(res), /Coverage note|覆盖说明|Global/i,
+        name + ' must name what it could not account for (' + label + '): ' + gateReason(res));
+    }
+  };
+
+  // (b) the heading is hidden inside a closed fence. Every note line then reads
+  // as a flush paragraph before any section: the line is whatever it is, and the
+  // gates must say so rather than reading the prose as the note.
+  fenced('fenced-heading-and-global',
+    fenceCoverageHeading(fixtureMd({ missingSectionHeading: true, dropAllAspects: true })));
+  // (c) the heading is fenced with Global intact: the mandatory note silently
+  // leaves the document as ordinary paragraphs and nothing says so.
+  fenced('fenced-heading-global-intact', fenceCoverageHeading(fixtureMd()));
+  // (d) one closed fence opened at "### Economy" and closed at the document's
+  // end, so all seven Global aspect headings AND the note heading read as inert.
+  fenced('fence-economy-to-eof', fixtureMd().replace('### Economy', TILDE_FENCE)
+    .replace(SOURCES_TO_EOF, '\n' + TILDE_FENCE + '\n'));
+});
+
+test('a briefing that deletes the Coverage-note heading AND the Global section is refused (A1)', (t) => {
+  // The exact D1 document, with the note heading deleted as well: nobody then
+  // maps to the coverage section, so the completeness rule is disarmed and both
+  // gates exit 0 with "Global: 0 items".
+  const md = dropCoverageHeading(fixtureMd({ missingSectionHeading: true, dropAllAspects: true }));
+  assert.ok(!md.split('\n').includes(COVERAGE_HEADING_TEXT), 'the fixture must delete the Coverage-note heading');
+  const f = writeFixture(t, md, 'deleted-heading-and-global.md');
+  const g = runGates(f.path, f.dir);
+  for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+    assert.notEqual(res.status, 0, name + ' must refuse a briefing with no Global section and no Coverage-note'
+      + ' heading; it said: ' + gateReason(res));
+    assert.match(gateReason(res), /Coverage note|覆盖说明|Global/i,
+      name + ' must name what it could not account for: ' + gateReason(res));
+  }
+});
+// A2 [MEDIUM] - a section heading may appear twice and the union across the
+// occurrences satisfies completeness and order, while the renderer publishes
+// the section twice. "## Global" is a boolean in sections.mjs (opened[key])
+// and seen[key] accumulates across every occurrence, so splitting a section is
+// invisible to every gate.
+// ---------------------------------------------------------------------------
+
+/** The fixture with a given section's aspect list split across two identical headings. */
+function splitSectionMd(md, sectionHeading, nextHeading) {
+  const lines = md.split('\n');
+  const start = lines.indexOf(sectionHeading);
+  const end = lines.indexOf(nextHeading);
+  assert.ok(start >= 0 && end > start, 'the fixture must carry ' + sectionHeading + ' before ' + nextHeading);
+  const body = lines.slice(start + 1, end);
+  const aspectIndexes = body.map((l, i) => [l, i]).filter(([l]) => /^### /.test(l)).map(([, i]) => i);
+  assert.equal(aspectIndexes.length, 7, 'the fixture must split a seven-aspect section');
+  const mid = aspectIndexes[3];
+  return lines.slice(0, start)
+    .concat([sectionHeading], body.slice(0, mid), [sectionHeading], body.slice(mid), lines.slice(end))
+    .join('\n');
+}
+
+test('a section heading that appears twice is refused, naming the section (A2)', (t) => {
+  const cases = [
+    ['## Global', splitSectionMd(fixtureMd(), '## Global', '## China / 中国')],
+    ['## China / 中国', splitSectionMd(fixtureMd(), '## China / 中国', '## Watchlist / 持续关注')],
+  ];
+  for (const [heading, md] of cases) {
+    assert.equal(md.split('\n').filter((l) => l === heading).length, 2,
+      'the fixture must carry ' + heading + ' twice');
+    const f = writeFixture(t, md, 'twice.md');
+    const g = runGates(f.path, f.dir);
+    for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+      assert.notEqual(res.status, 0, name + ' must refuse a doubled "' + heading
+        + '" section heading; it said: ' + gateReason(res));
+      assert.match(gateReason(res), /Global|China|中国/,
+        name + ' must name the doubled section: ' + gateReason(res));
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// A3 [LOW-MED] - an indented bold/story-shaped bullet inside the Coverage note
+// is accepted, against the contract's note rules ("A bold or story-shaped bullet
+// in the note stays refused, always" and "refuse a story-shaped bullet anywhere
+// in the note"). The implementation exempts it as an inert sub-note
+// (sections.mjs:469 inertSubNote = indented && isStoryLine(stripped)), which is
+// the same shape the rule names.
+//
+// Reading pinned: "a bold or story-shaped bullet in the note stays refused,
+// ALWAYS" - the contract's absolute reading. The narrower reading ("only note
+// PROSE that quotes a marker is refused; a sub-note bullet is exempt") is the
+// one the code takes, and it is what lets the sweep's shape through. The
+// control re-asserts the pinned legitimate case - the same indented bullet
+// shape OUTSIDE the Coverage note - which no reading refuses.
+// ---------------------------------------------------------------------------
+
+test('an indented story-shaped bullet in the Coverage note is refused, not exempted as a sub-note (A3)', (t) => {
+  // The sweep's exact shape: an indented bold bullet with a real [src:] and
+  // [prov:full], i.e. a genuine story line by the contract's own grammar.
+  const hidden = '  - **Hidden story** - summary. [src:BBC 2026-09-29 12:10](https://www.bbc.co.uk/x) [prov:full]';
+  const md = fixtureMd({ note: notePlus(hidden) });
+  const expected = lastLineOf(md, 'Hidden story');
+  assert.ok(expected > 0, 'the fixture must place the indented story bullet in the note');
+  const f = writeFixture(t, md, 'indented-story.md');
+  const g = runGates(f.path, f.dir);
+  for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+    assert.notEqual(res.status, 0, name + ' must refuse a story-shaped bullet in the Coverage note; it said: '
+      + gateReason(res));
+    const named = /line\s+(\d+)/i.exec(gateReason(res));
+    assert.ok(named && Number(named[1]) === expected,
+      name + ' must name line ' + expected + ', the note line it refuses: ' + gateReason(res));
+  }
+  // Control: the same bullet shape outside the note keeps its current
+  // behaviour (tests/check-provenance.test.mjs, "an indented bullet is never a
+  // story, in any bucket"): an indented bullet is never a story in a non-story
+  // section, so it is inert and the briefing stays accepted.
+  const elsewhere = fixtureMd().replace('| S&P 500 |', INDENTED_MARKET + '\n| S&P 500 |');
+  assert.ok(elsewhere.includes('Indented market'), 'the control injection did not apply');
+  const c = writeFixture(t, elsewhere, 'indented-elsewhere.md');
+  const gc = runGates(c.path, c.dir);
+  assert.equal(gc.provenance.status, 0,
+    'an indented bullet outside the note is still inert, never a story: ' + gateReason(gc.provenance));
+  assert.equal(gc.diversity.status, 0, gateReason(gc.diversity));
+});
+// ---------------------------------------------------------------------------
+// A4 [LOW] - NOTE_MARKER_SYNTAX opens on nine brackets (sections.mjs), so
+// ordinary CJK prose around a fullwidth parenthesis, a corner bracket or the
+// fullwidth square bracket is refused as "marker syntax". The rule exists to
+// keep a naive marker grep honest, and a naive grep for the ASCII forms the
+// contract forbids ("[prov:...]", "[src:]", "[alt:]", "[find:]") does not
+// match a fullwidth bracket at all - so the non-ASCII forms must fail OPEN,
+// and the ASCII forms must keep failing closed.
+// ---------------------------------------------------------------------------
+
+test('the marker rule draws its boundary at the ASCII brackets, so CJK prose is accepted (A4)', (t) => {
+  const prose = [
+    ['a fullwidth parenthesis around alt', '- 备注（alt：备选标题见上）。'],
+    ['a CJK corner bracket around src', '- 参见【src：附录】。'],
+    ['the fullwidth square bracket around find', '- 说明［find：见上文］。'],
+  ];
+  for (const [label, line] of prose) {
+    const md = fixtureMd({ note: notePlus(line) });
+    const f = writeFixture(t, md, 'cjk-prose.md');
+    const g = runGates(f.path, f.dir);
+    for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+      assert.equal(res.status, 0, name + ' must accept ordinary CJK prose (' + label + '): '
+        + JSON.stringify(line) + ' -> ' + gateReason(res));
+    }
+  }
+  // Guard: the ASCII forms the contract actually forbids stay refused, so the
+  // boundary above cannot be met by dropping the rule.
+  for (const line of ['- the [src: form is quoted here.', '- the [prov:link] form is quoted here.']) {
+    const md = fixtureMd({ note: notePlus(line) });
+    const f = writeFixture(t, md, 'ascii-marker.md');
+    const g = runGates(f.path, f.dir);
+    for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+      assert.notEqual(res.status, 0, name + ' must still refuse the ASCII marker it exists for: '
+        + JSON.stringify(line) + ' -> ' + gateReason(res));
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// A5 [LOW] - the 200 bound counts code points (sections.mjs, `[...line].length`)
+// while the message says "characters" and the contract does not define the unit. A note line of 101 visible characters built from a
+// combining mark is 201 code points and is refused as "201 characters", a
+// number a reader counting what they see can never reproduce. The unit the code
+// counts, the unit the message names and the unit the document defines must be
+// the same one.
+// ---------------------------------------------------------------------------
+
+test('the note length bound counts a unit it names, and names the unit it counts (A5)', (t) => {
+  // The line is 101 graphemes (what a reader sees) and 201 code points, so the
+  // two units disagree about whether it is over the 200 bound. Each ASCII letter
+  // carries a combining acute accent, which makes the grapheme reading
+  // independent of how a segmenter chooses to group a long mark run.
+  const MARK = String.fromCharCode(0x301);
+  const body = 'a' + MARK + ('b' + MARK).repeat(93) + ' end.';
+  const line = '- ' + MARK.repeat(201 - 2 - [...body].length) + body;
+  const codePoints = [...line].length;
+  const graphemes = [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(line)].length;
+  assert.equal(codePoints, 201, 'the fixture must be 201 code points');
+  assert.equal(graphemes, 101, 'the fixture must be 101 visible characters (graphemes)');
+  const f = writeFixture(t, fixtureMd({ note: notePlus(line) }), 'combining.md');
+  const g = runGates(f.path, f.dir);
+  const contractDoc = doc('reference/output-contract.md');
+  const sentence = /No note line exceeds[^.]*/i.exec(contractDoc);
+  assert.ok(sentence, 'reference/output-contract.md must state the note length bound');
+  const namesGraphemes = /grapheme|visible character/i.test(sentence[0]);
+  const namesCodePoints = /code point/i.test(sentence[0]);
+  assert.ok(namesGraphemes || namesCodePoints,
+    'the note length bound must name the unit it counts; the contract only says: ' + JSON.stringify(sentence[0]));
+  for (const [name, res] of [['check-provenance', g.provenance], ['check-diversity', g.diversity]]) {
+    assert.notEqual(res.status, 0, name + ' must refuse the over-limit note line: ' + gateReason(res));
+    const m = /(\d+)\s*(grapheme|visible character|code point)/i.exec(gateReason(res));
+    const said = /line\s+\d+[^\n]*/i.exec(gateReason(res));
+    assert.ok(m, name + ' must report the count in the unit the document names, not the bare word "characters": '
+      + (said ? said[0] : gateReason(res)));
+    const reported = Number(m[1]);
+    const expected = namesGraphemes ? graphemes : codePoints;
+    assert.equal(reported, expected, name + ' reported ' + reported + ' ' + m[2] + ' but the line is '
+      + expected + ' ' + (namesGraphemes ? 'graphemes' : 'code points') + ' (' + graphemes
+      + ' visible characters, ' + codePoints + ' code points)');
+  }
+});
+
+// ---------------------------------------------------------------------------
+// A6 [LOW] - the D12 class survives in fetch-feeds: "--only" with no "--feeds"
+// names no feed, fetches nothing, writes {"feeds": [], "itemCount": 0} and
+// exits 0 with empty stderr - a discovery run indistinguishable from a quiet
+// news day. The flag pair is legitimate; the empty feed list is not.
+// ---------------------------------------------------------------------------
+
+test('fetch-feeds refuses --only with no --feeds, rather than exiting 0 empty (A6)', (t) => {
+  const dir = tempDir(t);
+  const out = join(dir, '.feeds.json');
+  const res = runScript('fetch-feeds.mjs', ['--only', '--out', out, '--timeout', '1000'],
+    { cwd: dir, timeout: 60000 });
+  assert.notEqual(res.status, 0, 'fetch-feeds --only with no --feeds must be refused, not exit 0 with an empty '
+    + 'payload; it exited ' + res.status + ' with stderr ' + JSON.stringify(res.stderr.slice(0, 200))
+    + ' and stdout ' + JSON.stringify(res.stdout.slice(0, 200)));
+  assert.match(gateReason(res) || (existsSync(out) ? readText(out) : ''), /--feeds|--only|no feeds|feed list/i,
+    'the refusal must name the missing feed selection: stderr ' + JSON.stringify(res.stderr.slice(0, 300))
+    + ' stdout ' + JSON.stringify(res.stdout.slice(0, 300)));
+  // Guard: the legitimate pair is not what the refusal is about. A named feed
+  // that cannot be reached still fails as a fetch, not as a usage error.
+  const legit = runScript('fetch-feeds.mjs',
+    ['--only', '--feeds', 'http://127.0.0.1:1/rss', '--out', join(dir, '.legit.json'), '--timeout', '1000'],
+    { cwd: dir, timeout: 60000 });
+  assert.equal(legit.status, 1, 'the legitimate --only --feeds pair must keep working: it exited ' + legit.status
+    + ' with stderr ' + JSON.stringify(legit.stderr.slice(0, 200)));
+  assert.match(legit.stderr, /feeds failed|itemCount/i,
+    'a named feed that cannot be reached still fails as a fetch: ' + JSON.stringify(legit.stderr.slice(0, 200)));
+});
+
+// ---------------------------------------------------------------------------
+// A7 [LOW] - the two gates still report different causes for the same
+// unreadable document: a lone-CR document is refused by check-diversity
+// (exit 2, "line 1 lone carriage return") but check-provenance exits 1 with
+// "no story lines found" and never mentions the CR. D13's core (both refuse)
+// holds; the cause does not agree.
+// ---------------------------------------------------------------------------
+
+test('both gates name the lone carriage return in a lone-CR document (A7)', (t) => {
+  const crOnly = fixtureMd().replace(/\n/g, '\r');
+  assert.ok(!crOnly.includes('\n'), 'the fixture must carry lone-CR line endings only');
+  const f = writeFixture(t, crOnly, 'cr-only.md');
+  const prov = runScript('check-provenance.mjs', [f.path], { cwd: f.dir });
+  const div = runScript('check-diversity.mjs', [f.path], { cwd: f.dir });
+  for (const [name, res] of [['check-provenance', prov], ['check-diversity', div]]) {
+    assert.notEqual(res.status, 0, name + ' must refuse a document it cannot read: ' + gateReason(res));
+    assert.match(gateReason(res), /carriage return|line ending|line break/i,
+      name + ' must name the lone carriage return as the cause, not a shorter briefing: ' + gateReason(res));
+  }
+});
+
+// ---------------------------------------------------------------------------
+// A8 [LOW] - reference/state-schema.md says plan will "do not otherwise mutate
+// state" and "only adds plannedWindow", but plan now de-duplicates the stored
+// items on its write (update-state.mjs, the D10 fix) and leaves the derived
+// watchlist as it found it, so the document and the code disagree. Assert they
+// agree: either the document states what plan now writes, or plan stops
+// rewriting the item index.
+// ---------------------------------------------------------------------------
+
+test('the state-schema plan row describes what plan actually writes (A8)', (t) => {
+  const docText = doc('reference/state-schema.md');
+  const planRow = docText.split('\n').find((l) => /^\|\s*plan\s*\|/.test(l));
+  assert.ok(planRow, 'state-schema.md must carry a plan row in the command table');
+  const expectedOnlyPlannedWindow = /only adds `plannedWindow`/i.test(planRow) || /only adds/i.test(planRow);
+  const allowsMore = /dedup|de-dup|duplicate|collapse|one entry per \(date,title\)|one entry per key/i.test(planRow);
+  assert.ok(expectedOnlyPlannedWindow || allowsMore,
+    'the plan row must either say plan only adds plannedWindow, or state the mutation it performs: ' + planRow);
+
+  // Run plan for real, against a copy of scripts/ so the production state file
+  // is never touched. A state holding one (date,title) pair and no watchlist is
+  // exactly what the doc says plan will leave alone.
+  const dir = tempDir(t);
+  cpSync(join(SKILL_ROOT, 'scripts'), join(dir, 'scripts'), { recursive: true });
+  const now = Date.now();
+  const iso = new Date(now - 3600000).toISOString();
+  const day = iso.slice(0, 10);
+  const entry = {
+    title: 'Duplicated headline', section: 'global', aspect: 'Economy', outlet: 'BBC',
+    primaryUrl: 'https://www.bbc.co.uk/news/dup', flags: ['new'], watch: true, date: day, lastSeen: iso,
+  };
+  const statePath = writeText(join(dir, 'state.json'), JSON.stringify({
+    version: 2, updatedAt: iso, lastBriefingAt: iso, lastBriefingDate: day,
+    window: { label: 'x' }, plannedWindow: null, items: [entry, Object.assign({}, entry)], watchlist: [],
+  }, null, 2) + '\n');
+  const before = JSON.parse(readText(statePath));
+  const res = runScript('update-state.mjs', ['plan', '--state', statePath], { cwd: dir });
+  assert.equal(res.status, 0, gateReason(res));
+  const after = JSON.parse(readText(statePath));
+  const mutated = after.items.length !== before.items.length
+    || JSON.stringify(after.watchlist) !== JSON.stringify(before.watchlist);
+  if (expectedOnlyPlannedWindow) {
+    assert.ok(!mutated, 'state-schema.md says plan will "only add plannedWindow" and "not otherwise mutate state", '
+      + 'but plan rewrote the item index: items ' + before.items.length + ' -> ' + after.items.length
+      + ', watchlist ' + JSON.stringify(after.watchlist) + '; stderr ' + JSON.stringify(res.stderr.slice(0, 200)));
+  }
 });

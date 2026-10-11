@@ -99,16 +99,21 @@ const problems = missing.length + unsourced.length + misplaced.length + duplicat
 //
 // The refusal is skipped when the document has no story lines at all (F45): an
 // empty file is refused as empty, which is the finding - a note shape complaint
-// about a document that is not a briefing would bury it.
+// about a document that is not a briefing would bury it. The readability
+// refusals are the exception (A7): a document whose line endings or fences this
+// gate cannot read is named by the refusal, not only as "no story lines found",
+// so check-provenance and check-diversity give the same file the same cause
+// instead of one naming the lone carriage return and the other a shorter briefing.
 const refusals = refusalProblems(md).filter((p) => p.kind !== 'indented-heading');
-if (refusals.length && items > 0) {
+const unreadable = refusals.filter((p) => p.kind === 'lone-carriage-return' || p.kind === 'unclosed-fence');
+if (refusals.length && (items > 0 || unreadable.length)) {
   console.error('check-provenance: the briefing does not match the output contract:');
-  for (const l of describeRefusals(refusals)) console.error('  ' + l);
+  for (const l of describeRefusals(items > 0 ? refusals : unreadable)) console.error('  ' + l);
   console.error('  "## " headings must be contract sections (Top stories, Global, China,'
     + ' Watchlist, Market snapshot, Coverage note, Sources, in either language);'
     + ' aspects sit under Global and China; every declared aspect heading is present,'
     + ' quiet or not; a fenced line is inert; the Coverage note is "- " bullets of at'
-    + ' most 200 characters plus at most one "### Additional notes / 补充说明"; and only'
+    + ' most 200 code points plus at most one "### Additional notes / 补充说明"; and only'
     + ' Top stories, Global, China and the Watchlist carry story lines.');
   process.exit(2);
 }

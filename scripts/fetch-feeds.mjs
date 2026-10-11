@@ -366,6 +366,18 @@ async function main() {
   // --only names the feeds for this run: the default pool is skipped, so a run
   // (or a test) can exercise one feed without fetching every configured one.
   const only = process.argv.includes('--only');
+  // A --only with no --feeds names no feed at all: it fetched nothing, wrote
+  // {"feeds": [], "itemCount": 0} and exited 0 with empty stderr - a discovery run
+  // indistinguishable from a quiet news day (A6). The flag pair is legitimate;
+  // the empty feed list is not, and the "every feed failed is an outage" guard
+  // below cannot see it because it needs feedRecords.length > 0. The refusal is a
+  // usage error (exit 2) naming the missing selection, like every other flag error.
+  if (only && extra.length === 0) {
+    process.stderr.write('fetch-feeds: --only was given with no --feeds, so no feed was named; pass'
+      + ' --feeds URL[,URL...] with the feeds this run should fetch, or drop --only to fetch the'
+      + ' default feed list\n');
+    process.exit(2);
+  }
   const feeds = only ? [] : DIRECT_FEEDS.slice();
   if (!only) {
     for (const q of GLOBAL_QUERIES) feeds.push({ url: googleNews(q.q, 'global'), outlet: 'Google News', section: 'global', aspect: q.aspect });

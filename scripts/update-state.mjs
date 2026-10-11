@@ -19,7 +19,7 @@
 // derives nothing about newness.
 
 import { readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { describeRefusals, gateVerdict, readHeading, titleHeading } from './lib/sections.mjs';
 
 const MAX_WINDOW_HOURS = 72;
@@ -241,6 +241,30 @@ function isReadableDirectory(path) {
 }
 
 /**
+ * Whether one RESOLVED path is a run own directory, or lies inside one: the
+ * containment test the walk (R1) applies before it descends into a directory.
+ *
+ * THE COMPARISON IS ON A PATH BOUNDARY, NEVER A BARE STRING PREFIX. "<run>/out-evil"
+ * starts with the string "<run>/out" without being inside that directory, so a
+ * bare startsWith(ownRoot) treats a SIBLING that merely shares the prefix as one
+ * of the run's own directories and lets the foreign verdict it holds leak in
+ * (C-PREFIX). Appending the separator is what makes the boundary explicit; a
+ * root that already ends in one is used as it is.
+ *
+ * Both sides are realpaths by the time this is called, so the test is between
+ * the trees themselves and not between the names they were reached by: $OUT may
+ * itself be a symbolic link, and a link may reach an own directory by a path
+ * that shares no textual prefix with the name the run knows it by.
+ */
+function insideOwnRoots(real, ownRoots) {
+  for (const root of ownRoots) {
+    if (real === root) return true;
+    if (real.startsWith(root.endsWith(sep) ? root : root + sep)) return true;
+  }
+  return false;
+}
+
+/**
  * The line with its leading indentation, any UTF-8 BOM and its trailing
  * whitespace removed: what the SECTION reader sees when the line is one the
  * gates refuse as an indented structure. A tab or up to three columns is the
@@ -272,9 +296,18 @@ function readsAsBriefing(path) {
   if (!isReadableFile(path)) return false;
   try {
     return isBriefingDocument(readFileSync(path, 'utf8'));
-  } catch {
-    // An unreadable file is not a briefing this guard can rule on; the update
-    // still refuses a file it cannot read when the caller named it with --doc.
+  } catch (err) {
+    // D-6: the file-type test above already proved this is a REGULAR file, so a
+    // read that fails for any reason but "the file is gone" is a file the guard
+    // cannot see INTO - EACCES on a refused document, for one. Skipping it let a
+    // chmod 000 escape a refusal the identical bytes carry when readable: the
+    // guard cannot tell whether such a document is refused, so it must RULE on
+    // it rather than pass it. Fail closed - return true, and the caller reaches
+    // its own existing "cannot read the briefing ... Nothing was written" path
+    // and exits 2. ENOENT still returns false: a name that vanished between the
+    // type test and the read is not a document this walk found. A pipe, socket
+    // or directory never reaches here at all, because the type test is first.
+    if (err && err.code !== 'ENOENT') return true;
     return false;
   }
 }
@@ -325,6 +358,11 @@ function briefingsAt(dir, runDate, deliveredDate, options = {}) {
   }
   const maxDepth = options.maxDepth === undefined ? 0 : options.maxDepth;
   const dateFloor = options.dateFloor === undefined ? null : options.dateFloor;
+  // The run's own directories as RESOLVED real paths (R1), computed once by the
+  // caller and shared by every level of this walk. Null means "no containment
+  // rule" and is only what a caller that did not pass one gets; briefingCandidates()
+  // always passes it.
+  const ownRoots = options.ownRoots === undefined ? null : options.ownRoots;
   // The real paths of the directories this walk has already descended into,
   // shared by the whole recursion. It is what keeps following directory links
   // FINITE: a link back to an ancestor, or two entries naming one target,
@@ -377,12 +415,46 @@ function briefingsAt(dir, runDate, deliveredDate, options = {}) {
         if (visited.has(real)) continue;
         visited.add(real);
       }
+      // R1, THE CONTAINMENT RULING. A directory symbolic link is followed ONLY
+      // while its resolved target stays INSIDE one of the run's own directories;
+      // a link that leaves them is NOT entered. The guard owns the run's own
+      // directories and nothing else, and following an outbound link let it rule
+      // on - and INHERIT THE VERDICT OF - directories it does not own, delivered
+      // history above all. That is the F12-1 Critical shape the contract forbids
+      // ("The run's output directory's parent, and every sibling of that parent,
+      // can never supply the run's own document"; "A directory's other documents
+      // are never ruled on"), and the shape the date floor exists to prevent, so
+      // this boundary is the intended scope of the walk rather than an omission.
+      //
+      // IN-ROOT BEHAVIOUR IS UNCHANGED, and the visited set above is still what
+      // keeps the walk finite: a real subdirectory resolves inside and is still
+      // entered, a link whose target is another own directory is inside and IS
+      // entered, and a link that stays inside the own tree can still cycle (a
+      // link to an own ancestor, two own entries naming one target). The
+      // TOP-LEVEL directory passed to this function is an own directory and is
+      // always walked - this test only guards the descent. $OUT may itself be a
+      // symbolic link, and both sides of this comparison are realpaths, so it is
+      // compared as the tree it is. A path the walk cannot resolve (real ===
+      // null) keeps its old behaviour and is entered under its own name; the
+      // recursion still terminates there because readdirSync() on it throws.
+      //
+      // THE TEST IS ON A PATH BOUNDARY (insideOwnRoots), never a bare
+      // startsWith(ownRoot): a sibling directory whose path merely shares a
+      // prefix with an own directory would otherwise read as inside it.
+      if (ownRoots !== null && real !== null && !insideOwnRoots(real, ownRoots)) continue;
       // dateFloor travels down with the walk: the floor is a property of the
       // state, not of one directory's level, and dropping it here made a
       // subdirectory the one place delivered history before the floor was ruled
       // on again (clause 3, F13-1). The visited set travels with it for the same
       // reason: the cycle is a property of the tree, not of one level.
-      for (const below of briefingsAt(full, runDate, deliveredDate, { maxDepth: maxDepth - 1, dateFloor, visited })) {
+      //
+      // ownRoots TRAVELS WITH THEM INTO THE RECURSIVE CALL, and it must. Leaving
+      // it out enforces containment at DEPTH 1 ONLY, so a second hop inside the
+      // own tree - $OUT/in -> $OUT/inner, then $OUT/inner/out -> a foreign tree -
+      // is entered and restores exactly the escape this check exists to close
+      // (C-2D, C-3D). Every DIRECT $OUT link still passes with that bug, so a
+      // green suite alone does not catch it.
+      for (const below of briefingsAt(full, runDate, deliveredDate, { maxDepth: maxDepth - 1, dateFloor, visited, ownRoots })) {
         found.push(below);
       }
       continue;
@@ -429,12 +501,25 @@ function isCalendarDate(value) {
   return day <= days[month - 1];
 }
 
-/** The directories directly inside one directory, sorted. */
+/**
+ * The directories directly inside one directory, sorted, counting a symbolic
+ * link that points at a directory as a directory: THE same link-following test
+ * the walk uses (isReadableDirectory).
+ *
+ * entry.isDirectory() is false on a link's own Dirent even when the link points
+ * at a directory, so this enumeration missed a symlinked SIBLING of an own
+ * directory - and the F11-3 "moved one directory over" arm that uses it then
+ * never read a refused briefing-<run date>.md sitting there, so the run RECORDED
+ * (N3, Medium). Following the link HERE is intended and does NOT contradict R1's
+ * containment rule: this enumeration has exactly one caller, it reads ONE fixed
+ * name per candidate, and the contract already permits that arm to read the
+ * parent of an own directory and its siblings BY NAME.
+ */
 function subdirectories(dir) {
   try {
     return readdirSync(dir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
       .map((entry) => join(dir, entry.name))
+      .filter((full) => isReadableDirectory(full))
       .sort();
   } catch {
     return [];
@@ -555,6 +640,20 @@ function briefingCandidates(itemsPath, statePath, runStartPath, dateArg, deliver
   // document.
   const floor = usableDateFloor(deliveredDate, runDate);
 
+  // The containment root set (R1): the own directories above as RESOLVED real
+  // paths, computed ONCE here and handed to every briefingsAt() call. Resolved,
+  // because the walk compares realpaths and $OUT may itself be a symbolic link,
+  // so the lexical name of an own directory is not necessarily the tree to
+  // contain the walk in. A directory realpathSync() cannot resolve falls back to
+  // its lexical path, which is the same value the walk would have compared.
+  const ownRoots = ownDirs.map((dir) => {
+    try {
+      return realpathSync(dir);
+    } catch {
+      return dir;
+    }
+  });
+
   // Clause 1 of the scope: when the run has a document for its OWN date, that
   // document is the only one ruled on, wherever inside the run's own directories
   // it sits. Otherwise the fallback below would read the state's delivered
@@ -568,7 +667,7 @@ function briefingCandidates(itemsPath, statePath, runStartPath, dateArg, deliver
   const present = [];
   for (const dir of ownDirs) {
     const maxDepth = TEMP_ROOT.test(dir) ? 0 : ANY_DEPTH;
-    for (const found of briefingsAt(dir, runDate, null, { maxDepth })) {
+    for (const found of briefingsAt(dir, runDate, null, { maxDepth, ownRoots })) {
       if (dateInName(basename(found)) === runDate && !present.includes(found)) present.push(found);
     }
   }
@@ -584,7 +683,7 @@ function briefingCandidates(itemsPath, statePath, runStartPath, dateArg, deliver
   const fallback = [];
   for (const dir of ownDirs) {
     const maxDepth = TEMP_ROOT.test(dir) ? 0 : ANY_DEPTH;
-    for (const found of briefingsAt(dir, runDate, floor, { maxDepth, dateFloor: floor })) {
+    for (const found of briefingsAt(dir, runDate, floor, { maxDepth, dateFloor: floor, ownRoots })) {
       if (!fallback.includes(found)) fallback.push(found);
     }
   }
@@ -657,7 +756,40 @@ function readRunStart(path) {
   }
 }
 
+/**
+ * R3: a caller-supplied path that is not a REGULAR FILE once a symbolic link is
+ * followed must never be read.
+ *
+ * readFileSync() on a FIFO blocks in open() until a writer appears - forever,
+ * for a leftover pipe at a documented contract name - and one such pipe wedged
+ * the whole documented Step-6 chain with no output at all (N4, measured: killed
+ * by the caller's timeout). A socket blocks the same way, and a directory makes
+ * the read fail with a message that does not say why. The test is statSync(),
+ * which FOLLOWS a symbolic link, so a link to a regular file is still a regular
+ * file here and still works exactly as before.
+ *
+ * A MISSING path is left alone on purpose: statSync throws, this returns, and
+ * the read below reports its own ENOENT in its existing words and exit code. Only
+ * the not-a-regular-file case changes - it exits 2 with a diagnostic instead of
+ * blocking. (--run-start keeps its own refusal: it already tests isFile.)
+ */
+function requireRegularFile(path, what) {
+  let st;
+  try {
+    st = statSync(path);
+  } catch {
+    return; // No such file: the read at the call site owns that case, message and all.
+  }
+  if (!st.isFile()) {
+    process.stderr.write('update-state: ' + path + ' is not a regular file, so it cannot be read as ' + what
+      + ' (a pipe, socket or directory would block or misreport the read); refusing to read it.\n');
+    process.exit(2);
+  }
+}
+
 function readState(path) {
+  // R3: the state file is a caller-supplied path and is read with readFileSync.
+  requireRegularFile(path, 'the state file');
   let text;
   try {
     text = readFileSync(path, 'utf8');
@@ -1092,6 +1224,8 @@ function main() {
         // another process committed something in between - the alternative is
         // silently dropping a baseline or an item index plan never saw.
         try {
+          // R3: the re-read is a read of a caller-supplied path like any other.
+          requireRegularFile(statePath, 'the state file');
           if (readFileSync(statePath, 'utf8') !== loaded.text) {
             process.stderr.write('update-state: ' + statePath + ' changed while plan was running (another plan or update '
               + 'committed to it), so this plan refuses to overwrite it with the content it read. Nothing was written; re-run plan.\n');
@@ -1179,6 +1313,11 @@ function main() {
     ? [namedDoc]
     : briefingCandidates(itemsPath, statePath, arg('--run-start', null), dateArg, deliveredDate);
   for (const docPath of candidates) {
+    // R3: a FIFO at a candidate path would block this read in open() for ever
+    // (N4), and a directory is not a briefing. The test is inert for the regular
+    // files and file links this loop normally sees, and a name that vanished is
+    // still skipped by the read below as ENOENT.
+    requireRegularFile(docPath, 'the briefing');
     let briefing = null;
     try {
       briefing = readFileSync(docPath, 'utf8');
@@ -1199,6 +1338,11 @@ function main() {
     }
   }
 
+  // R3: --items is read with readFileSync, and a FIFO there blocks open() until
+  // a writer appears - the same wedge as the run document (N4). A missing file
+  // is unaffected: the check returns on statSync's ENOENT and the read below
+  // reports it in its existing words.
+  requireRegularFile(itemsPath, 'the --items file');
   let incoming;
   try {
     incoming = JSON.parse(readFileSync(itemsPath, 'utf8'));
@@ -1443,6 +1587,9 @@ function main() {
   // to see it, because there is no text to compare against from the first read.
   if (outPath === statePath && !loaded.exists) {
     try {
+      // R3: see requireRegularFile - a path that is not a regular file must not
+      // reach open() here either.
+      requireRegularFile(statePath, 'the state file');
       readFileSync(statePath, 'utf8');
       process.stderr.write('update-state: ' + statePath + ' did not exist when this command started but does now '
         + '(another plan or update created it), so this update refuses to overwrite a state it never read. '
@@ -1459,6 +1606,8 @@ function main() {
   if (outPath === statePath && loaded.exists) {
     let current;
     try {
+      // R3: the last read of a caller-supplied path before the state is written.
+      requireRegularFile(statePath, 'the state file');
       current = readFileSync(statePath, 'utf8');
     } catch (err) {
       process.stderr.write('update-state: cannot re-read ' + statePath + ' before writing it: '

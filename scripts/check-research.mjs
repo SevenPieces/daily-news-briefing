@@ -50,7 +50,7 @@
 // Exit: 0 clean (warnings allowed), 1 a record violates a rule, 2 usage or
 // unreadable input.
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 
 // The tags reference/output-contract.md allows. A record carrying anything else
 // would reach the briefing with a tag the renderer does not know.
@@ -373,6 +373,18 @@ function warningsFor(rec) {
 function main() {
   const opts = parseArgs(process.argv.slice(2));
 
+  // R3: the research artifact is a caller-supplied path, and readFileSync() on a
+  // FIFO blocks in open() until a writer appears - a check that never returns a
+  // verdict (N4). statSync() follows a symbolic link, so a link to a regular
+  // file still works; a missing file is left to the read below, which reports it
+  // in its own existing words.
+  try {
+    if (!statSync(opts.file).isFile()) {
+      process.stderr.write('check-research: ' + opts.file + ' is not a regular file, so it cannot be read as the'
+        + ' research artifact (a pipe, socket or directory would block or misreport the read); refusing to read it.\n');
+      process.exit(2);
+    }
+  } catch { /* no such file: the read below owns that case, message and all */ }
   let raw;
   try {
     raw = readFileSync(opts.file, 'utf8');

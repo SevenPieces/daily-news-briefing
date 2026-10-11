@@ -12,7 +12,7 @@
 // contract deliverable (briefing-YYYY-MM-DD.html); a render to any other path is
 // a preview of a draft and is written as asked.
 
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { STORY_SECTIONS, closesFence, describeRefusals, fenceAt, gateVerdict, isStoryLine, readHeading, sectionOf, titleHeading } from './lib/sections.mjs';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -187,6 +187,18 @@ if (!mdPath) {
   process.exit(2);
 }
 const outPath = arg('--out', mdPath.replace(/\.md$/, '') + '.html');
+// R3: the briefing is a caller-supplied path, and readFileSync() on a FIFO
+// blocks in open() until a writer appears - a renderer that never returns a
+// verdict (N4). statSync() follows a symbolic link, so a link to a regular file
+// still works; a missing file is left to the read below, which reports it in its
+// own existing words.
+try {
+  if (!statSync(mdPath).isFile()) {
+    console.error('render-html: ' + mdPath + ' is not a regular file, so it cannot be read as the briefing'
+      + ' (a pipe, socket or directory would block or misreport the read); refusing to read it.');
+    process.exit(2);
+  }
+} catch { /* no such file: the read below owns that case, message and all */ }
 let md;
 try {
   md = readFileSync(mdPath, 'utf8');

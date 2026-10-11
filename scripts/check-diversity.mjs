@@ -4,11 +4,23 @@
 // Usage: node check-diversity.mjs <briefing.md>
 // Exit: 0 OK; 1 the briefing violates a rule; 2 usage, an unreadable file, or a
 // briefing whose section grammar this gate cannot account for.
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { describeRefusals, diversityReport, refusalProblems } from './lib/sections.mjs';
 
 const file = process.argv[2];
 if (!file) { console.error('usage: check-diversity.mjs <briefing.md>'); process.exit(2); }
+// R3: the gate document is a caller-supplied path, and readFileSync() on a FIFO
+// blocks in open() until a writer appears - a gate that never returns a verdict
+// (N4). statSync() follows a symbolic link, so a link to a regular file still
+// works; a missing file is left to the read below, which reports it in its own
+// existing words.
+try {
+  if (!statSync(file).isFile()) {
+    console.error('check-diversity: ' + file + ' is not a regular file, so it cannot be read as the briefing'
+      + ' (a pipe, socket or directory would block or misreport the read); refusing to read it.');
+    process.exit(2);
+  }
+} catch { /* no such file: the read below owns that case, message and all */ }
 let md;
 try {
   md = readFileSync(file, 'utf8');

@@ -19,11 +19,24 @@
 // this gate cannot account for (a refusal to evaluate, distinct from a briefing
 // that violates a rule).
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { describeRefusals, distinctStoryTitles, provenanceReport, refusalProblems } from './lib/sections.mjs';
 
 const file = process.argv[2];
 if (!file) { console.error('usage: check-provenance.mjs <briefing.md>'); process.exit(2); }
+
+// R3: the gate document is a caller-supplied path, and readFileSync() on a FIFO
+// blocks in open() until a writer appears - a gate that never returns a verdict
+// (N4). statSync() follows a symbolic link, so a link to a regular file still
+// works; a missing file is left to the read below, which reports it in its own
+// existing words.
+try {
+  if (!statSync(file).isFile()) {
+    console.error('check-provenance: ' + file + ' is not a regular file, so it cannot be read as the briefing'
+      + ' (a pipe, socket or directory would block or misreport the read); refusing to read it.');
+    process.exit(2);
+  }
+} catch { /* no such file: the read below owns that case, message and all */ }
 
 let md;
 try {

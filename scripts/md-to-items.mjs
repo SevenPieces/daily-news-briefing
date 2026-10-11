@@ -10,7 +10,7 @@
 // watch/watch flagged watch. Sections outside those four (Market snapshot,
 // Coverage note, Sources) hold no stories, so their bullets are ignored.
 
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describeRefusals, fenceProblems, fenceScan, isStoryLine, looksLikeStory, readHeading, sectionOf, structureProblems, unknownHeadings } from './lib/sections.mjs';
 
@@ -100,6 +100,20 @@ function main() {
       + '; the briefing must not be overwritten by its index. Pass a different --out.\n');
     process.exit(2);
   }
+  // R3: a path that is not a REGULAR FILE once a symbolic link is followed must
+  // never be read. readFileSync() on a FIFO blocks in open() until a writer
+  // appears - for ever, on a leftover pipe at the contract name - which wedged
+  // the whole documented Step-6 chain with no output at all (N4). statSync()
+  // follows a link, so a link to a regular file still works exactly as before,
+  // and a missing file is left to the read below, which reports it in its
+  // existing words.
+  try {
+    if (!statSync(mdPath).isFile()) {
+      process.stderr.write('md-to-items: ' + mdPath + ' is not a regular file, so it cannot be read as the briefing'
+        + ' (a pipe, socket or directory would block or misreport the read); refusing to read it.\n');
+      process.exit(2);
+    }
+  } catch { /* no such file: the read below owns that case, message and all */ }
   // The input is read before anything is removed. Deleting first meant a
   // mistyped path or an unreadable briefing destroyed the previous index and
   // then exited 2, so the failure cost state the run never got back.

@@ -539,11 +539,21 @@ because it was moved or renamed, since neither changes what the document says.
 The guard is not blinded by the shape a refused document arrives in either: a
 document the gates refuse is read when its title sits in four or more columns or
 is absent altogether (both are gate refusals), and a symbolic link is followed
-exactly as the same target under its own name is - for a directory link as much
-as for a file link, so a document the run moved under a linked subdirectory of
-one of its own directories is read at any depth just the same, and the walk
-tracks the real paths it has entered so a directory link back to an ancestor
-terminates instead of recursing. A hidden name is no shelter either: hidden
+exactly as the same target under its own name is. A **file link is still
+followed unconditionally**: one target has one answer however it is named, so a
+refused briefing is not escaped by naming it through a link. A **directory link
+is followed only while its resolved real path stays inside one of the run's own
+directories**; a link that leaves them is **not entered**, and the document
+behind it is not ruled on. That boundary is the rule itself, not an omission: a
+directory link out of the run's own directories once let the guard rule on - and
+inherit the verdict of - directories the run does not own, the delivered history
+above all, which the paragraph naming the parent and the siblings of that parent
+promises can never happen. A directory link whose target **is** inside the run's
+own directories is walked exactly as the real directory is, so a document the run
+moved under a linked subdirectory of one of its own directories is read at any
+depth just the same, and the walk tracks the real paths it has entered so a
+directory link back to an ancestor terminates instead of recursing.
+A hidden name is no shelter either: hidden
 Markdown is read exactly as any other Markdown is, so a refused briefing renamed
 `.notes.md` or `.briefing-<date>.md` is still the run's own document and its
 refusal still governs the record. The one hidden name that is never read at all
@@ -555,7 +565,9 @@ run's output directory - so a run does not inherit the verdict of its history,
 and the documented route survives an output directory that still holds briefings
 the contract refuses. A subdirectory of a run's own directory is the one that
 **is** walked, at any depth, because that is where the run may have moved its own
-document. A briefing
+document - whether it is named directly or reached through a link that stays
+inside the run's own directories; a link that leaves them is walked only through
+the F11-3 arm above, by name. A briefing
 the guard cannot find at all is not this guard's business: a missing input is
 `md-to-items.mjs`'s refusal, and a run whose directories carry no
 briefing-shaped document at all - none under the run's own name, no undated

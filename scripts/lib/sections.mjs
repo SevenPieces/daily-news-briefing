@@ -838,12 +838,13 @@ function hostSuffixes(host) {
  * The one same-outlet shape the suffix test alone cannot see is the outlet's
  * own sibling national domain, "www.bbc.com" / "www.bbc.co.uk": no shared
  * suffix, but the same registrable LABEL under two different registry suffixes.
- * It is accepted by the second clause, which requires both suffixes to be real
- * registry suffixes this list records, the labels to be equal, and the
- * top-level domains to differ - so "www.bbc.com" / "www.bbc.co.uk" is one site
- * while "www.bbc.com" / "bbc.co.jp" (a different company under a different
- * country) is not, and "gmw.cn" / "gmw.net" (one label, one unknown registry) is
- * not either.
+ * It is accepted by the second clause, which reads the pair only from the
+ * curated registry record (SIBLING_ORGANISATIONS) and additionally requires the
+ * suffixes to be readable registry suffixes and the top-level domains to differ
+ * - so "www.bbc.com" / "www.bbc.co.uk" is one site while "www.bbc.com" /
+ * "bbc.co.jp" (a different company under a different country) is not, and
+ * "gmw.cn" / "gmw.net" or "gmw.cn" / "gmw.xyz" (one label under a registry this
+ * module does not record) is not either.
  *
  * A scheme, a port and a path are never part of the site. An unreadable URL has
  * no site and matches nothing.
@@ -889,21 +890,45 @@ function registrableLabel(host) {
 }
 
 /**
+ * The outlets the registry records under more than one registry suffix, by
+ * registrable label: the full set of suffixes that label's own site may be
+ * published under. It is CURATED on purpose. The structural test alone cannot
+ * tell "bbc.com" / "bbc.co.uk" (one outlet, two national domains - the registry
+ * row "BBC | bbc.com, bbc.co.uk", reference/sources.md) from "bbc.com" /
+ * "bbc.co.jp" (a different company under a different country's registry), and a
+ * plain suffix test accepts every look-alike: with "any alphabetic tail is a
+ * registry suffix", "gmw.cn" / "gmw.xyz", "gmw.cn" / "gmw.net",
+ * "apple.com" / "apple.io" and "whitehouse.gov" / "whitehouse.com" all passed
+ * while the briefing cited only the first host. This map is what stops that: a
+ * label it does not record is never a sibling of anything, so a never-cited
+ * host fails closed.
+ */
+const SIBLING_ORGANISATIONS = new Map([
+  ['bbc', new Set(['com', 'co.uk'])],
+]);
+
+/**
  * Whether two hosts are the same outlet's own sibling national domains: one
- * equal registrable label under two different suffixes, the outlet's site under
- * a different country's registry ("bbc.com" / "bbc.co.uk", the shape the
- * delivered corpus shows for BBC). A suffix that is not in the registry list is
- * never a sibling of anything - "gmw.cn" / "gmw.xyz" is one label under one
- * unknown TLD and an unrelated host under a false one.
+ * equal registrable label the registry records under both suffixes, and two
+ * different top-level domains. The suffixes must also be readable as registry
+ * suffixes - a recorded two-label suffix from MULTI_LABEL_SUFFIX, or a bare
+ * TLD - so the clause cannot be reached with a malformed host. A label this
+ * module does not record is refused: "gmw.cn" / "gmw.xyz" is one label under
+ * one unknown TLD and an unrelated host under a false one.
  */
 function sameOrganisationLabel(hostA, hostB) {
   const A = registrableLabel(hostA);
   const B = registrableLabel(hostB);
-  if (!A.label || !B.label) return false;
-  const known = (suffix) => suffix && (MULTI_LABEL_SUFFIX.has(suffix) || /^[a-z]{2,}$/.test(suffix));
-  return A.label === B.label && A.suffix !== B.suffix
-    && known(A.suffix) && known(B.suffix)
-    && A.suffix.split('.')[0] !== B.suffix.split('.')[0];
+  if (!A.label || !B.label || A.label !== B.label) return false;
+  const recorded = SIBLING_ORGANISATIONS.get(A.label);
+  if (!recorded) return false;
+  const registrySuffix = (suffix) => MULTI_LABEL_SUFFIX.has(suffix) || !String(suffix).includes('.');
+  if (!registrySuffix(A.suffix) || !registrySuffix(B.suffix)) return false;
+  if (!recorded.has(A.suffix) || !recorded.has(B.suffix)) return false;
+  // Two different top-level domains, and not the same suffix twice: "bbc.com"
+  // / "bbc.co.uk" is the pair this clause exists for.
+  const tld = (suffix) => suffix.split('.').pop();
+  return A.suffix !== B.suffix && tld(A.suffix) !== tld(B.suffix);
 }
 
 /**
@@ -1392,6 +1417,169 @@ export function describeRefusals(problems) {
     .concat(describeSourcesProblems(sources));
 }
 
+// ===========================================================================
+// The gates' own rules, shared
+// ===========================================================================
+// refusalProblems() above is the STRUCTURAL half both gates share. Each gate
+// adds rules of its own: check-provenance adds the marker rules (exactly one
+// [prov:*] marker that is the line's last token, a usable [src:], the story
+// shape) and check-diversity adds the outlet rules (a usable timed [src:], no
+// section resting on one outlet). They live here once, so a consumer asked to
+// keep the gate verdict re-reads the whole verdict instead of only the
+// structural half. Both consumers called refusalProblems() alone, so a document
+// a gate refused for a marker or a diversity rule was still published under the
+// deliverable name and recorded in the state (F12-4).
+
+/** Every [prov:*] marker on a line, for the duplicate rule. */
+const ANY_PROV_MARKER = /\[prov:(full|feed|link)\]/g;
+/** A [prov:*] marker that is the line's last token; trailing #tags are accepted. */
+const PROV_LAST_TOKEN = /\[prov:(full|feed|link)\];?(?:\s+#[A-Za-z0-9_-]+)*\s*$/;
+
+/**
+ * check-provenance's reading of one document: the story-line buckets its
+ * messages name, and the marker tally its first line prints. The scan is the
+ * gate's own - fenced lines inert, an indented heading read, and only the four
+ * story sections counted - so the gate script and this reader cannot disagree.
+ *
+ * @returns {{items: number, counts: {full: number, feed: number, link: number},
+ *   malformed: object[], unsourced: object[], missing: object[],
+ *   misplaced: object[], duplicated: object[]}}
+ */
+export function provenanceReport(md) {
+  const counts = { full: 0, feed: 0, link: 0 };
+  const malformed = [];
+  const unsourced = [];
+  const missing = [];
+  const misplaced = [];
+  const duplicated = [];
+  let items = 0;
+  let section = 'preamble';      // the raw heading text, for messages
+  let sectionKey = null;         // the mapped section, or null outside a story section
+  const scan = fenceScan(md);
+  scan.lines.forEach((line, i) => {
+    if (scan.inert[i]) return;
+    const h2 = readHeading(line);
+    if (h2 && h2.level === 2) { section = h2.text; sectionKey = sectionOf(section); return; }
+    if (!sectionKey || !STORY_SECTIONS.has(sectionKey)) return;
+    // A bullet meant as a story but not in the contract's shape is reported,
+    // never skipped: skipping let a garbage headline into the item index.
+    if (!looksLikeStory(line)) return;
+    const where = { line: i + 1, section, preview: line.slice(0, 72) };
+    if (!isStoryLine(line)) { malformed.push(where); return; }
+    items++;
+    // The item index takes only lines carrying a [src:], so a story line
+    // without one would pass the gate and then vanish from the index.
+    if (!hasSourceRef(line)) { unsourced.push(where); return; }
+    const found = [...line.matchAll(ANY_PROV_MARKER)].map((m) => m[1]);
+    if (found.length === 0) missing.push(where);
+    else if (found.length > 1) duplicated.push(Object.assign({ markers: found.join(', ') }, where));
+    else if (!PROV_LAST_TOKEN.test(line)) misplaced.push(Object.assign({ marker: found[0] }, where));
+    else counts[found[0]]++;
+  });
+  return { items, counts, malformed, unsourced, missing, misplaced, duplicated };
+}
+
+/**
+ * check-provenance's failures, as problems the shared describers can print, so
+ * a consumer that keeps the whole gate verdict refuses what the gate refuses.
+ *
+ * @returns {{line: number, kind: string, text: string, [k: string]: unknown}[]}
+ */
+export function provenanceProblems(md) {
+  const report = provenanceReport(md);
+  const out = [];
+  for (const p of report.malformed) out.push(Object.assign({ kind: 'provenance-malformed', text: p.preview }, p));
+  for (const p of report.unsourced) out.push(Object.assign({ kind: 'provenance-unsourced', text: p.preview }, p));
+  for (const p of report.missing) out.push(Object.assign({ kind: 'provenance-missing', text: p.preview }, p));
+  for (const p of report.duplicated) {
+    out.push(Object.assign({ kind: 'provenance-duplicated', text: p.preview }, p));
+  }
+  for (const p of report.misplaced) out.push(Object.assign({ kind: 'provenance-misplaced', text: p.preview }, p));
+  // A document with no story lines is a refusal, not a pass (F45): the per-line
+  // conditions are vacuously satisfied by an empty set.
+  if (report.items === 0) out.push({ line: 0, kind: 'no-story-lines', text: '' });
+  return out;
+}
+
+/**
+ * check-diversity's reading of one document: per section and aspect, the
+ * outlets its story lines are attributed to, plus the story-shaped lines whose
+ * [src:] carries no usable clock time (the gate names those, it does not skip
+ * them - skipping made a section print "0 items" and still exit 0).
+ *
+ * @returns {{stats: object, unparsed: object[]}}
+ */
+export function diversityReport(md) {
+  const stats = {
+    global: { items: 0, outlets: new Map(), aspects: new Map() },
+    china:  { items: 0, outlets: new Map(), aspects: new Map() },
+  };
+  const unparsed = [];
+  let section = null;
+  let aspect = null;
+  const scan = fenceScan(md);
+  scan.lines.forEach((line, i) => {
+    if (scan.inert[i]) return;
+    const head = readHeading(line);
+    if (head && head.level === 2) {
+      // Top stories are a selection of stories that already appear in an
+      // aspect, so only the two section headings are counted here - counting
+      // the digest again would double every prominent story's weight.
+      const mapped = sectionOf(head.text);
+      section = (mapped === 'global' || mapped === 'china') ? mapped : null;
+      aspect = null;
+      return;
+    }
+    if (head && head.level === 3) { aspect = head.text; return; }
+    if (!section || !looksLikeStory(line)) return;
+    const outlet = isStoryLine(line) ? sourceRef(line) : null;
+    if (!outlet) { unparsed.push({ line: i + 1, preview: line.slice(0, 72) }); return; }
+    const s = stats[section];
+    s.items++;
+    s.outlets.set(outlet, (s.outlets.get(outlet) || 0) + 1);
+    if (aspect) {
+      const a = s.aspects.get(aspect) || new Map();
+      a.set(outlet, (a.get(outlet) || 0) + 1);
+      s.aspects.set(aspect, a);
+    }
+  });
+  return { stats, unparsed };
+}
+
+/**
+ * check-diversity's failures, as problems the shared describers can print.
+ * The per-aspect "all items from one outlet" line is a note, not a failure.
+ *
+ * @returns {{line: number, kind: string, text: string, [k: string]: unknown}[]}
+ */
+export function diversityProblems(md) {
+  const { stats, unparsed } = diversityReport(md);
+  const out = unparsed.map((u) => ({ line: u.line, kind: 'diversity-unusable-src', text: u.preview }));
+  for (const [key, label] of [['global', 'Global'], ['china', 'China']]) {
+    const s = stats[key];
+    const distinct = [...s.outlets.keys()];
+    if (s.items > 0 && distinct.length < 2) {
+      out.push({ line: 0, kind: 'diversity-single-outlet', text: label, section: label });
+    }
+  }
+  return out;
+}
+
+/**
+ * THE WHOLE GATE VERDICT: everything check-diversity.mjs or check-provenance.mjs
+ * refuses about a document. Both gates read an indented heading at its indent
+ * rather than refusing it (each filters the 'indented-heading' kind), so the
+ * verdict keeps that exception; everything else the two gates refuse is here,
+ * once, and the consumers ask this function instead of the structural half.
+ *
+ * @returns {{line: number, kind: string, text: string, [k: string]: unknown}[]}
+ */
+export function gateVerdict(md) {
+  return refusalProblems(md).filter((p) => p.kind !== 'indented-heading')
+    .concat(provenanceProblems(md))
+    .concat(diversityProblems(md));
+}
+
 // The Coverage note is paragraphs. One optional sub-heading is blessed - the
 // '### Additional notes / 补充说明' a real run used to hold Chinese-language
 // notes - and anything else there is a structural deviation, which no gate
@@ -1522,6 +1710,17 @@ export function describeProblems(problems) {
     'indented-structure': 'indented content that looks like structure: four spaces is a code block, not a heading',
     'unclosed-fence': 'a code fence opened here and never closed, so the rest of the document would read as inert',
     'lone-carriage-return': 'lone carriage return: a line break must be "\\n" or "\\r\\n", so this gate cannot read the document',
+    // The gate rules outside the structural set, named the same way here so a
+    // consumer that keeps the whole verdict prints what check-provenance and
+    // check-diversity print.
+    'provenance-malformed': 'bullet meant as a story that does not open with a bold headline',
+    'provenance-unsourced': 'story item carrying no [src:...] source reference',
+    'provenance-missing': 'story item carrying no [prov:*] marker',
+    'provenance-misplaced': 'story item whose [prov:*] marker is not the last token on the line',
+    'provenance-duplicated': 'story item carrying more than one [prov:*] marker',
+    'no-story-lines': 'no story lines found: a briefing with nothing to count is not a briefing the gates can pass',
+    'diversity-unusable-src': 'story line in Global or China carrying no usable [src:OUTLET YYYY-MM-DD HH:MM] reference',
+    'diversity-single-outlet': 'section whose stories all come from a single outlet',
   };
   return problems.map((p) => 'line ' + p.line + '  ' + (label[p.kind] || p.kind) + ': "' + p.text + '"');
 }

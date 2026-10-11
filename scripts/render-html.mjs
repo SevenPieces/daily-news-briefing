@@ -13,7 +13,7 @@
 // a preview of a draft and is written as asked.
 
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { STORY_SECTIONS, closesFence, describeRefusals, fenceAt, isStoryLine, readHeading, refusalProblems, sectionOf, titleHeading } from './lib/sections.mjs';
+import { STORY_SECTIONS, closesFence, describeRefusals, fenceAt, gateVerdict, isStoryLine, readHeading, sectionOf, titleHeading } from './lib/sections.mjs';
 import { basename, dirname, join, resolve } from 'node:path';
 
 function arg(name, fallback) {
@@ -197,10 +197,14 @@ try {
   console.error('render-html: cannot read ' + mdPath + ': ' + String((err && err.message) || err));
   process.exit(2);
 }
-// F10-2: the gate verdict governs publication. The documented chain reaches
-// this tool only after both gates accepted the briefing, but a direct
-// invocation used to publish a briefing both gates refuse. The whole verdict is
-// re-read here, not one rule.
+// F10-2/F12-4: the gate verdict governs publication. The documented chain
+// reaches this tool only after both gates accepted the briefing, but a direct
+// invocation used to publish a briefing both gates refuse. The WHOLE verdict is
+// re-read here - gateVerdict(), which carries the structural set AND the two
+// gates' own rules (the [prov:*] marker rules, the usable [src:] rule and the
+// no-section-on-one-outlet rule) - where this guard used to re-read only the
+// structural half, so a document a gate refused for a marker or a diversity
+// rule was published under the deliverable name.
 //
 // The refusal answers for the DELIVERABLE NAME, wherever the file is written and
 // whatever the source is called (F11-1). Keying it on the source's own path as
@@ -215,7 +219,7 @@ try {
 // x.html or premise-render.html is a draft a run can still inspect, and that
 // affordance is pinned by tests/hardening-2026-10-11-f9.test.mjs.
 if (/^briefing-\d{4}-\d{2}-\d{2}\.html$/.test(basename(outPath))) {
-  const gateRefusals = refusalProblems(md);
+  const gateRefusals = gateVerdict(md);
   if (gateRefusals.length) {
     process.stderr.write('render-html: refusing to publish the briefing ' + mdPath
       + ': it does not match the output contract, so nothing is written to ' + outPath + ':\n');

@@ -20,7 +20,7 @@
 // that violates a rule).
 
 import { readFileSync } from 'node:fs';
-import { STORY_SECTIONS, describeRefusals, distinctStoryTitles, fenceScan, hasSourceRef, isStoryLine, looksLikeStory, readHeading, refusalProblems, sectionOf } from './lib/sections.mjs';
+import { describeRefusals, distinctStoryTitles, provenanceReport, refusalProblems } from './lib/sections.mjs';
 
 const file = process.argv[2];
 if (!file) { console.error('usage: check-provenance.mjs <briefing.md>'); process.exit(2); }
@@ -33,54 +33,14 @@ try {
   process.exit(2);
 }
 
-const ANY_MARKER = /\[prov:(full|feed|link)\]/g;      // count every marker, to catch duplicates
-// The marker must be the last *token*: output-contract.md also puts #tags at
-// the end of the line, so trailing tags after the marker are accepted.
-const ENDS_WITH = /\[prov:(full|feed|link)\];?(?:\s+#[A-Za-z0-9_-]+)*\s*$/;
-
-const counts = { full: 0, feed: 0, link: 0 };
-const missing = [];
-const unsourced = [];
-const misplaced = [];
-const duplicated = [];
-const malformed = [];   // bullet meant as a story but not in the contract's shape
-let items = 0;
-let section = 'preamble';      // the raw heading text, for messages
-let sectionKey = null;         // the mapped section, or null outside a story section
-
-// Split the way lib/sections.mjs splits: a CRLF briefing used to leave '\r' on
-// every line, so no '## ' heading matched and the gate reported zero story
-// lines with PROVENANCE: OK while the renderer published every story. Fenced
-// lines are inert, so a quoted story shape is not counted.
-const scan = fenceScan(md);
-scan.lines.forEach((line, i) => {
-  if (scan.inert[i]) return;
-  // F31: an indented heading is read as the heading it was meant to be, through
-  // the same reader lib/sections.mjs and the renderer use: an indented or
-  // BOM-prefixed heading is the section the document meant, so the count is the
-  // document's own and never a shorter one invented by absorbing the section.
-  const h2 = readHeading(line);
-  if (h2 && h2.level === 2) { section = h2.text; sectionKey = sectionOf(section); return; }
-  if (!sectionKey || !STORY_SECTIONS.has(sectionKey)) return;
-
-  // A bullet that is meant to be a story but is not in the contract's shape
-  // (no bold headline) is reported, never skipped: skipping is what let a
-  // garbage "headline" into the state index and let check-diversity print OK.
-  if (!looksLikeStory(line)) return;
-  const where = { line: i + 1, section, preview: line.slice(0, 72) };
-  if (!isStoryLine(line)) { malformed.push(where); return; }
-
-  items++;
-  // md-to-items.mjs indexes only lines carrying a [src:] reference, so a story
-  // line without one would pass this gate and then vanish from the state index.
-  // Report it here instead of letting the loss stay silent.
-  if (!hasSourceRef(line)) { unsourced.push(where); return; }
-  const found = [...line.matchAll(ANY_MARKER)].map((m) => m[1]);
-  if (found.length === 0) missing.push(where);
-  else if (found.length > 1) duplicated.push(Object.assign({ markers: found.join(', ') }, where));
-  else if (!ENDS_WITH.test(line)) misplaced.push(Object.assign({ marker: found[0] }, where));
-  else counts[found[0]]++;
-});
+// The reading is the shared one (lib/sections.mjs, provenanceReport): the same
+// fence scan, the same heading reader and the same story shape the other gate
+// and the consumers ask, so no two readers of one document can disagree. It
+// splits the way lib/sections.mjs splits, because a CRLF briefing used to leave
+// '\r' on every line and the gate then reported zero story lines with
+// PROVENANCE: OK while the renderer published every story; and fenced lines are
+// inert, so a quoted story shape is not counted.
+const { items, counts, malformed, unsourced, missing, misplaced, duplicated } = provenanceReport(md);
 
 const problems = missing.length + unsourced.length + misplaced.length + duplicated.length + malformed.length;
 

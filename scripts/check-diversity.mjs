@@ -5,7 +5,7 @@
 // Exit: 0 OK; 1 the briefing violates a rule; 2 usage, an unreadable file, or a
 // briefing whose section grammar this gate cannot account for.
 import { readFileSync } from 'node:fs';
-import { describeRefusals, fenceScan, isStoryLine, looksLikeStory, readHeading, sectionOf, sourceRef, refusalProblems } from './lib/sections.mjs';
+import { describeRefusals, diversityReport, refusalProblems } from './lib/sections.mjs';
 
 const file = process.argv[2];
 if (!file) { console.error('usage: check-diversity.mjs <briefing.md>'); process.exit(2); }
@@ -41,49 +41,15 @@ if (refusals.length) {
   process.exit(2);
 }
 
-const stats = {
-  global: { items: 0, outlets: new Map(), aspects: new Map() },
-  china:  { items: 0, outlets: new Map(), aspects: new Map() },
-};
+// The reading is the shared one (lib/sections.mjs, diversityReport): fenced
+// lines inert, an indented heading read as the heading it was meant to be, and
+// only the two story sections counted - so this gate and the consumers that
+// re-read the same verdict cannot disagree about what a document says.
 // Story lines whose [src:] is missing or carries no clock time cannot be
 // attributed to an outlet. They used to be skipped, so a briefing whose src
 // labels omitted the time printed "Global: 0 items" and still exited 0: the
 // section was never checked at all.
-const unparsed = [];
-let section = null, aspect = null, lineNo = 0;
-const scan = fenceScan(md);
-for (const line of scan.lines) {
-  lineNo++;
-  if (scan.inert[lineNo - 1]) continue;
-  // F31: an indented heading is read as the heading it was meant to be, through
-  // the same reader lib/sections.mjs and the renderer use; the gates name the
-  // indentation, but the section counts stay the document's own.
-  const head = readHeading(line);
-  if (head && head.level === 2) {
-    // Top stories are a selection of stories that already appear in an aspect,
-    // so only the two section headings are counted here - counting the digest
-    // again would double every prominent story's weight.
-    const mapped = sectionOf(head.text);
-    section = (mapped === 'global' || mapped === 'china') ? mapped : null;
-    aspect = null;
-    continue;
-  }
-  if (head && head.level === 3) { aspect = head.text; continue; }
-  if (!section || !looksLikeStory(line)) continue;
-  const outlet = isStoryLine(line) ? sourceRef(line) : null;
-  if (!outlet) {
-    unparsed.push({ line: lineNo, preview: line.slice(0, 72) });
-    continue;
-  }
-  const s = stats[section];
-  s.items++;
-  s.outlets.set(outlet, (s.outlets.get(outlet) || 0) + 1);
-  if (aspect) {
-    const a = s.aspects.get(aspect) || new Map();
-    a.set(outlet, (a.get(outlet) || 0) + 1);
-    s.aspects.set(aspect, a);
-  }
-}
+const { stats, unparsed } = diversityReport(md);
 
 let fail = false;
 if (unparsed.length) {

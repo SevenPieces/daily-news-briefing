@@ -471,25 +471,43 @@ The gates are the verdict; the consumers keep it. `update-state.mjs update`
 refuses before it writes when the briefing it would record is one the gates
 refuse, and `render-html.mjs` refuses to write a refused briefing's own
 deliverable. Neither tool rules on a document by itself: each re-reads the same
-verdict the gates read (`refusalProblems()` in `scripts/lib/sections.mjs`), so
-the whole verdict stops them - a refusal about the section contract exactly as a
-refusal about `## Sources`.
+verdict the gates read - `gateVerdict()` in `scripts/lib/sections.mjs`, which
+carries the structural set both gates share **and** each gate's own rules (the
+`[prov:*]` marker and usable-`[src:]` rules of `check-provenance.mjs`, the
+single-outlet rule of `check-diversity.mjs`) - so the whole verdict stops them:
+a refusal about the section contract exactly as a refusal about a missing
+marker, a line with no usable `[src:]`, or a section resting on one outlet.
+That is the one verdict both gates and both consumers ask, so no rule a gate
+enforces can be escaped through a consumer.
 
-`update` finds the briefing from the directories the run names - the ones
-holding `--items`, `--state` and `--run-start`, each read at its own level and
-one level below - and `--doc FILE` names it instead when a caller keeps it
-apart. The verdict is re-read on the document that is actually there: a refused
-briefing is not recorded because it was moved, renamed, or its `--date` does not
-match its own name, since none of those changes what the document says. A
-briefing the guard cannot find at all is not this guard's business: a missing
-input is `md-to-items.mjs`'s refusal, and a run whose directories carry no
-briefing is recorded as it always was. The renderer's refusal is scoped to the
-deliverable the output contract names, "briefing-YYYY-MM-DD.html", wherever that
-file is written and whatever the source document is called: a render to any
-other path is a preview of a draft and is written as asked. The documented Step-6 block runs both consumers after
-both gates inside one `&&` statement, so on that route the refusal is the
-gate's own exit status; the guard is what closes the routes the block does not
-cover - a direct invocation, or the block written as separate statements.
+`update` rules on the run's OWN document and on nothing else. That document is
+`--doc FILE` when a caller names one, and otherwise `briefing-<--date>.md` -
+the contract's own name for this run - beside `--items`, `--state` and
+`--run-start`, directly in their parent, or one level below that parent when
+the run moved it aside. A document under any other name in those directories is
+read only when no document under the run's own name exists there; then the
+briefing-shaped Markdown directly inside those directories is the run's
+document, which is what closes the "renamed the briefing beside the items file"
+and "shifted `--date`" escapes. A hidden Markdown file is a run artifact and
+never the run's briefing - the contract's own home for the run's process
+reporting is the hidden `$OUT/.run-report.md`, which is never a
+deliverable. Whatever the run names, the verdict is re-read on the document that
+is actually there: a refused briefing is not recorded
+because it was moved or renamed, since neither changes what the document says.
+A directory's other documents are never ruled on - an earlier run's delivered
+briefing, a sibling directory, the parent itself, a subdirectory - so a run does
+not inherit the verdict of its history, and the documented route survives an
+output directory that still holds briefings the contract refuses. A briefing
+the guard cannot find at all is not this guard's business: a missing input is
+`md-to-items.mjs`'s refusal, and a run whose directories carry no briefing is
+recorded as it always was. The renderer's refusal is scoped to the deliverable
+the output contract names, "briefing-YYYY-MM-DD.html", wherever that file is
+written and whatever the source document is called: a render to any other path
+is a preview of a draft and is written as asked. The documented Step-6 block
+runs both consumers after both gates inside one `&&` statement, so on that route the
+refusal is the gate's own exit status; the guard is what closes the routes the
+block does not cover - a direct invocation, or the block written as separate
+statements.
 
 A briefing both gates accept is still recorded and published by the same direct
 invocations: the guard refuses a refused briefing, never a correct one.

@@ -256,10 +256,10 @@ the number of story lines when no line is repeated.
   the uniform "N URLs / M requests" form, always both figures, so the URL count
   and the request cost recorded as `requests` in `.fetch-ledger.json` (see
   `reference/research-input.md`) are read together - one unresponsive URL can
-  cost eight requests and up to 8 x `--timeout`. No threshold band separates one
-  count from another: a bare count needs no justification, and a count above 30
-  adds one short line giving the reason - what the coverage required to reach
-  that number. Discovery
+  cost eight requests and up to 8 x `--timeout`. The number alone is the
+  disclosure: no justification is owed at any count, high or low, because the
+  count is what the band is reported against and never what decides coverage.
+  Discovery
   index and section pages are not article-page fetches, and neither are the
   deterministic collectors' polls - the feed URLs in `.feeds.json` and the market
   instruments in `.markets.json`;

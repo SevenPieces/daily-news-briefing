@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Discovery-only RSS/Atom collector for the daily-news-briefing skill.
 // Zero dependencies, no regex. Usage:
-//   node fetch-feeds.mjs [--since ISO] [--out FILE] [--feeds url1,url2] [--timeout MS]
+//   node fetch-feeds.mjs [--since ISO] [--out FILE] [--feeds url1,url2] [--timeout MS] [--only]
 // Publisher feeds (BBC, The Guardian, Al Jazeera, Bloomberg, The New York Times,
 // NPR, DW, France 24, CBC, Sky News, The Economist) are dated primaries: the
 // feed carries the publisher's own title, timestamp and description. Google and

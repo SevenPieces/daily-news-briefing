@@ -78,7 +78,12 @@ test('a flag outside the contract tag set fails and names the tag', (t) => {
 
 test('a corroborating outlet that names the primary outlet fails', (t) => {
   const dir = tempDir(t);
-  const alt = { altUrl: 'https://example.com/alt', altTitle: 'Alternate title' };
+  // The F30 ruling: every record carrying an alternate must say how its altTitle was
+  // obtained, so a fabricated title stays distinguishable from a read one. gateNote is
+  // the field check-research.mjs enforces at this revision, and the requirement is
+  // unconditional, so the positive control below carries it too.
+  const alt = { altUrl: 'https://example.com/alt', altTitle: 'Alternate title',
+    gateNote: 'altTitle read from the fetched alternate page' };
   // Regression: an "alternate" that was the same outlet corroborated nothing,
   // and the comparison is case-insensitive.
   const res = run(dir, [record({ corroboratingOutlet: 'bbc', ...alt })]);

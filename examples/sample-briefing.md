@@ -72,7 +72,7 @@ _Asia/Shanghai - generated 2026-09-10 17:30 - Last briefing 2026-09-05 - coverin
 - Quiet aspects: Global Politics, Business, Foreign affairs, Military and Social (quiet - no significant news today); China 商业, 科技, 外交, 军事 and 社会 (无重大新闻).
 - Stale rows: the S&P 500 row carries 04:03, the previous US session's close, because the US cash market was still shut at collection; the China bond row is current.
 - Searched: Global major-powers aspects and mainland China aspects. Not searched: sport, celebrity, markets beyond the snapshot.
-- Provenance note: no story line here is a blocked wire with an unresolved canonical URL, so the [find:] search-badge case does not arise; an [alt:] link only marks a corroborating second report.
+- Provenance note: no story line here is a blocked wire with an unresolved canonical URL, so the search-badge case does not arise; a second labelled link only marks a corroborating report.
 
 ## Sources / 来源
 - EXAMPLE WIRE - https://example.com/a

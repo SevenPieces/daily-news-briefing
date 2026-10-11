@@ -54,8 +54,16 @@ export function fenceAt(line) {
   return { char: m[2][0], length: m[2].length, indent: m[1].length, info: rest.trim() };
 }
 
-/** Whether a line closes the open fence: same character, length >= the opener. */
-function closesFence(open, line) {
+/**
+ * Whether a line closes the open fence: same character, length >= the opener.
+ * Exported so the renderer asks the same question: it used to test the closing
+ * line with fenceAt(), which accepts an info string, so a crafted closing line
+ * (three backticks followed by an info string, inside a fence) ended the block
+ * for the renderer while every
+ * gate still read it as content - the delivered HTML then published a section
+ * and story cards no gate counted.
+ */
+export function closesFence(open, line) {
   const m = /^( {0,3})(\x60{3,}|~{3,})\s*$/.exec(line);
   return Boolean(m) && m[2][0] === open.char && m[2].length >= open.length;
 }
@@ -302,6 +310,14 @@ export function missingAspectProblems(md) {
 export const NOTE_LINE_LIMIT = 200;
 
 /**
+ * Marker syntax the note's prose must not quote, from reference/output-contract.md:
+ * "[prov:...]", "[src:]", "[alt:]", "[find:]". Quoting it over-counts a naive
+ * marker grep and reads as a story-shaped bullet, so the note names what a line
+ * stands on in words.
+ */
+export const NOTE_MARKER_SYNTAX = /\[(?:prov|src|alt|find):/;
+
+/**
  * Shape problems inside the Coverage note, each naming the offending line.
  *
  * @returns {{line: number, kind: string, text: string}[]}
@@ -323,6 +339,13 @@ export function coverageNoteProblems(md) {
       problems.push({ line: i + 1, kind: 'coverage-note-not-bullet', text: line.trim().slice(0, 72) });
       return;
     }
+    // The note's prose never quotes marker syntax (F56): quoting it over-counts
+    // a naive marker grep and reads as a story-shaped bullet, so the gate
+    // refuses the line by name rather than leaving the rule to prose alone.
+    if (NOTE_MARKER_SYNTAX.test(line)) {
+      problems.push({ line: i + 1, kind: 'coverage-note-marker-syntax', text: line.trim().slice(0, 72) });
+      return;
+    }
     if (line.length > NOTE_LINE_LIMIT) {
       problems.push({
         line: i + 1,
@@ -337,10 +360,17 @@ export function coverageNoteProblems(md) {
 
 /** One line per coverage-note shape problem, naming the line and its cause. */
 export function describeCoverageNoteProblems(problems) {
-  return problems.map((p) => (p.kind === 'coverage-note-too-long'
-    ? 'line ' + p.line + '  the Coverage note line is ' + p.length + ' characters; no note line may exceed '
-      + NOTE_LINE_LIMIT + ': "' + p.text + '"'
-    : 'line ' + p.line + '  the Coverage note line is not a "- " bullet: "' + p.text + '"'));
+  return problems.map((p) => {
+    if (p.kind === 'coverage-note-too-long') {
+      return 'line ' + p.line + '  the Coverage note line is ' + p.length + ' characters; no note line may exceed '
+        + NOTE_LINE_LIMIT + ': "' + p.text + '"';
+    }
+    if (p.kind === 'coverage-note-marker-syntax') {
+      return 'line ' + p.line + '  the Coverage note line quotes marker syntax the contract forbids'
+        + ' ([prov:...], [src:], [alt:], [find:]): "' + p.text + '"';
+    }
+    return 'line ' + p.line + '  the Coverage note line is not a "- " bullet: "' + p.text + '"';
+  });
 }
 
 /** One line per unknown/missing aspect problem. */

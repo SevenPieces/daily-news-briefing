@@ -2,9 +2,14 @@
 // Markdown -> self-contained HTML for the daily-news-briefing skill.
 // Zero dependencies. Usage: node render-html.mjs briefing.md [--out briefing.html]
 // Inline CSS and JS only; the result opens correctly from file:// offline.
+//
+// Exit: 0 the HTML was written; 2 usage, an unreadable briefing, or an
+// unwritable --out (a refusal to evaluate - the same convention every sibling
+// script uses). There is no exit 1: this tool does not rule on the briefing's
+// content, the gates do.
 
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { STORY_SECTIONS, fenceAt, headingText, isHeading, isStoryLine, sectionOf } from './lib/sections.mjs';
+import { STORY_SECTIONS, closesFence, fenceAt, headingText, isHeading, isStoryLine, sectionOf } from './lib/sections.mjs';
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(name);
@@ -174,7 +179,7 @@ function renderTable(rows) {
 const mdPath = process.argv[2];
 if (!mdPath) {
   process.stderr.write('usage: render-html.mjs briefing.md [--out briefing.html]\n');
-  process.exit(1);
+  process.exit(2);
 }
 const outPath = arg('--out', mdPath.replace(/\.md$/, '') + '.html');
 let md;
@@ -255,8 +260,12 @@ for (const raw of lines) {
   // The fence toggle is read before any structural test: a fence body is inert,
   // so only the fence itself opens and closes the code block.
   if (inFence) {
-    const closing = fenceAt(line);
-    if (closing && closing.char === fenceOpen.char && closing.length >= fenceOpen.length) closeFence();
+    // F53: the closing question is the one lib/sections.mjs asks, so the renderer
+    // and the gates cannot disagree. Testing the closing line with fenceAt() - the
+    // OPENER predicate - accepted an info string, so a crafted closing line
+    // carrying one ended the block here while every gate still read it as content.
+    // then published a section and story cards no gate counted.
+    if (closesFence(fenceOpen, line)) closeFence();
     else fenceBody.push(line);
     continue;
   }

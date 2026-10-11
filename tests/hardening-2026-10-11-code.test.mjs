@@ -863,3 +863,191 @@ test('README attributes .fetch-ledger.json to the agent, not to the scripts (F47
     assert.ok(mode.includes(name), name + ' must stay in the 0600 set: ' + mode);
   }
 });
+
+// ---------------------------------------------------------------------------
+// Fix round 3 - F53, F55, F56, F57. Every test in this section FAILS on the
+// tree as it stands (7cfc898) for the finding its name states, and PASSES once
+// the round-3 fix carries the ruling.
+// ---------------------------------------------------------------------------
+
+/** The live story cards of a rendered briefing, one string per story list item. */
+function liveStoryCards(html) {
+  const cards = [];
+  let rest = html;
+  for (;;) {
+    const at = rest.indexOf('<li class="story"');
+    if (at < 0) break;
+    const end = rest.indexOf('</li>', at);
+    cards.push(end < 0 ? rest.slice(at) : rest.slice(at, end));
+    if (end < 0) break;
+    rest = rest.slice(end);
+  }
+  return cards;
+}
+
+const GHOST_STORY = '- **GHOST STORY INJECTED** - nobody counted this. '
+  + '[src:Ghost Wire 2026-10-11 08:00](https://ghost.example/1) #new [prov:link]';
+
+/**
+ * A contract-shaped briefing whose Coverage note quotes a fenced block that a
+ * crafted closing line - the fence characters followed by an info string -
+ * appears to end. The quoted block carries a section heading and a story line
+ * with its own outbound link; the last line is the bare close the gates honour.
+ */
+function fenceInfoStringMd(fence) {
+  const crafted = [
+    fence + 'text',
+    'quoted text in a fence',
+    fence + 'md',                    // an info string: a close for the renderer alone
+    '## Watchlist / 持续关注',        // injected section
+    GHOST_STORY,                     // injected story card with a live outbound link
+    fence,                           // the bare close the gates honour
+  ].join('\n');
+  return fixtureMd({ note: crafted + '\n' + noteText(7) });
+}
+
+// F53 - render-html.mjs closes a fence on any fenceAt() match, so a closing
+// line carrying an info string closes the block FOR THE RENDERER while
+// sections.mjs closesFence() still reads that line as fence CONTENT. The gates
+// then measure a document the delivered HTML does not match: the HTML carries a
+// section and a story card no gate counted and the index never holds.
+for (const fence of [BACKTICK_FENCE, '~~~']) {
+  const label = fence === '~~~' ? 'tilde' : 'backtick';
+  test('a ' + label + '-fence closing line with an info string leaves the renderer and the gates in agreement (F53)', (t) => {
+    const f = writeFixture(t, fenceInfoStringMd(fence), 'info-string-close.md');
+    const g = runGates(f.path, f.dir);
+    const counted = /^story lines: (\d+)/m.exec(g.provenance.stdout);
+    assert.ok(counted, 'check-provenance must print its story-line count: ' + gateReason(g.provenance));
+    const gateStoryLines = Number(counted[1]);
+    const rendered = jsonOf(g.render.stdout).storyLines;
+    const cards = liveStoryCards(readText(join(f.dir, 'out.html')));
+    const ghostCards = cards.filter((card) => /GHOST STORY INJECTED/.test(card));
+    const accepted = g.provenance.status === 0 && g.diversity.status === 0 && g.items.status === 0;
+
+    // The end state is agreement, and it has exactly two shapes: the gates
+    // accept and the injected block is inert everywhere - so the HTML publishes
+    // only what they counted - or a gate refuses the document outright. What is
+    // never allowed is a gate saying OK while the deliverable publishes a
+    // section and a story card no gate counted and the index never holds.
+    if (accepted) {
+      assert.equal(ghostCards.length, 0,
+        'check-provenance said OK while the renderer published the injected story as a live card');
+      assert.equal(rendered, gateStoryLines,
+        'the renderer published ' + rendered + ' live story lines while the gate counted ' + gateStoryLines);
+      const indexed = JSON.parse(readText(join(f.dir, 'items.json'))).map((it) => it.title);
+      assert.ok(!indexed.includes('GHOST STORY INJECTED'),
+        'the injected story must never be live in the deliverable without being indexed and counted');
+    } else {
+      const refused = [g.provenance, g.diversity, g.items].filter((r) => r.status !== 0);
+      assert.ok(refused.every((r) => /line\s*\d+/i.test(gateReason(r))),
+        'the crafted block must be refused by name, not silently: ' + refused.map(gateReason).join(' | '));
+    }
+  });
+}
+
+// F55 - render-html.mjs exits 1 on a usage error while every sibling exits 2,
+// the code the gates document for "a refusal to evaluate, distinct from a
+// briefing that violates a rule".
+test("render-html's usage exit code matches its siblings' convention (F55)", () => {
+  const siblings = ['check-provenance.mjs', 'check-diversity.mjs', 'md-to-items.mjs'];
+  const expected = runScript(siblings[0], []);
+  for (const name of siblings) {
+    const res = runScript(name, []);
+    assert.equal(res.status, 2, name + ' must exit 2 on a usage error: ' + gateReason(res));
+    assert.match(gateReason(res), /usage/i, name + ' must print its usage line: ' + gateReason(res));
+  }
+  assert.equal(expected.status, 2, 'the siblings must agree on the usage convention');
+  const noArgs = runScript('render-html.mjs', []);
+  assert.match(gateReason(noArgs), /usage/i, 'render-html must still print its usage line');
+  assert.equal(noArgs.status, expected.status,
+    'render-html exited ' + noArgs.status + ' on a usage error while ' + siblings.join(', ')
+    + ' exit ' + expected.status + ': ' + gateReason(noArgs));
+});
+
+// F56 - reference/output-contract.md says the note's prose never quotes marker
+// syntax - [prov:...], [src:], [alt:], [find:] - and no gate refuses it, while
+// the shipped example quotes [find:] and [alt:] and passes check-provenance.
+const MARKER_SYNTAX = /\[(?:prov|src|alt|find):/;
+
+/** The note's own lines: non-blank, non-indented, between its heading and the next section. */
+function coverageNoteLines(md) {
+  const out = [];
+  let inNote = false;
+  for (const line of md.split(/\r?\n/)) {
+    if (/^##\s/.test(line)) { inNote = /coverage note|覆盖说明/i.test(line); continue; }
+    if (!inNote || !line.trim() || /^[ \t]/.test(line)) continue;
+    out.push(line);
+  }
+  return out;
+}
+
+test('check-provenance refuses a Coverage-note line that quotes marker syntax, naming the line (F56)', (t) => {
+  for (const marker of ['[prov:full]', '[src:EXAMPLE WIRE]', '[alt:EXAMPLE POST]', '[find:]']) {
+    const note = noteText(7).split('\n');
+    note.push('- Provenance note: the ' + marker + ' case is described in words here.');
+    const f = writeFixture(t, fixtureMd({ note: note.join('\n') }), 'marker-note.md');
+    const res = runScript('check-provenance.mjs', [f.path], { cwd: f.dir });
+    assert.notEqual(res.status, 0,
+      'a Coverage-note line quoting ' + marker + ' must be refused: ' + gateReason(res));
+    assert.match(gateReason(res), /line\s*\d+/i,
+      'the refusal must name the note line it refuses: ' + gateReason(res));
+  }
+});
+
+test("the shipped example's Coverage note quotes no marker syntax, so the gate accepts it (F56)", () => {
+  const example = doc('examples/sample-briefing.md');
+  const noteLines = coverageNoteLines(example);
+  assert.ok(noteLines.length > 0, 'the example must keep its Coverage note');
+  const quoting = noteLines.filter((line) => MARKER_SYNTAX.test(line));
+  assert.deepEqual(quoting, [],
+    "the contract forbids marker syntax in the note's prose, and the example the skill tells runs to copy quotes it");
+  const res = runScript('check-provenance.mjs', [join(SKILL_ROOT, 'examples', 'sample-briefing.md')]);
+  assert.equal(res.status, 0,
+    'the example must still pass check-provenance once the note line is rewritten in words: ' + gateReason(res));
+});
+
+// F57 - the index dedupes by (date,title) on append, but update-state.mjs never
+// de-duplicates the stored items array, so the invariant it claims holds of the
+// delivered state does not. The invariant is maintained ON WRITE, in a scratch
+// state: the production briefings/ directory is never the target of the run.
+test('update collapses a stored (date,title) duplicate on write, keeping the newest lastSeen (F57)', (t) => {
+  const dir = tempDir(t);
+  const base = Date.now() - 86400000;
+  const dupDate = new Date(base - 3 * 3600000).toISOString().slice(0, 10);
+  const older = new Date(base - 3 * 3600000).toISOString();
+  const newer = new Date(base + 3600000).toISOString();
+  const stored = (lastSeen, title, extra = {}) => Object.assign({
+    title, section: 'global', aspect: 'Economy', outlet: 'BBC',
+    primaryUrl: 'https://www.bbc.co.uk/news/' + encodeURIComponent(title),
+    flags: ['new'], watch: false, date: dupDate, lastSeen,
+  }, extra);
+  const state = {
+    version: 2, updatedAt: newer, lastBriefingAt: newer, lastBriefingDate: dupDate,
+    window: { label: 'x' }, plannedWindow: null,
+    // The older sighting first: a repair that simply keeps the first entry would
+    // drop the newest lastSeen the index is read by.
+    items: [
+      stored(older, 'Stored duplicate'),
+      stored(newer, 'Stored duplicate'),
+      stored(newer, 'Unrelated stored', { section: 'china', aspect: '经济', outlet: '示例财经' }),
+    ],
+  };
+  const statePath = writeText(join(dir, 'state.json'), JSON.stringify(state, null, 2) + '\n');
+  const itemsPath = writeText(join(dir, 'items.json'), JSON.stringify([{
+    title: 'Fresh story', section: 'global', aspect: 'Economy', outlet: 'BBC',
+    primaryUrl: 'https://www.bbc.co.uk/news/fresh', flags: ['new'], watch: false,
+  }], null, 2) + '\n');
+  const res = runScript('update-state.mjs', ['update', '--state', statePath, '--items', itemsPath,
+    '--date', '2026-10-11', '--force'], { cwd: dir });
+  assert.equal(res.status, 0, gateReason(res));
+  const after = JSON.parse(readText(statePath));
+  const dup = after.items.filter((it) => it.date === dupDate && it.title === 'Stored duplicate');
+  assert.equal(dup.length, 1,
+    'update must maintain one entry per (date,title) on write, and it stored ' + dup.length);
+  assert.equal(Date.parse(dup[0].lastSeen), Date.parse(newer),
+    'the surviving entry must carry the newest lastSeen of the pair (' + newer + '), not ' + dup[0].lastSeen);
+  const keys = after.items.map((it) => String(it.date || '') + '\u0000' + String(it.title || ''));
+  assert.equal(new Set(keys).size, keys.length, 'no (date,title) may appear twice after update writes the index');
+  assert.ok(after.items.some((it) => it.title === 'Unrelated stored'), 'unrelated stored entries must survive');
+  assert.ok(after.items.some((it) => it.title === 'Fresh story'), 'the batch must still be appended');
+});

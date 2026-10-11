@@ -192,9 +192,13 @@ argument.
   within the two limits `reference/output-contract.md` states: the renderer
   refuses the deliverable it names, `briefing-YYYY-MM-DD.html` - any other
   `--out` path is a preview of a draft and is written as asked - and
-  `update-state update` rules on the run's own document only, `briefing-<date>.md`
-  (or `--doc`), never on an earlier run's briefing that shares the output
-  directory.
+  `update-state update` rules on the run's own document only. When
+  `briefing-<date>.md` (or `--doc`) exists for the run's own date, that document
+  is the only one read. Otherwise it also reads every refused dated document at or
+  after the state's `lastBriefingDate` - the state accounts for no delivery there,
+  so the document is this run's own, and a refused one stops the record
+  fail-closed. A refused document dated before `lastBriefingDate` is an earlier
+  run's briefing and never decides this run.
 - Quiet aspects are noted as quiet. Nothing is padded to hit the item count.
 
 ## Limitations

@@ -86,8 +86,18 @@ const BRIEFING_DOC = /\.md$/;
  * Markdown - a README, a note, a state dump - and refusing a correct run for
  * it, and it is what keeps a briefing READABLE after a refusal about the
  * section contract took whole sections away: the title, and the sections that
- * are still there, are what identify the document. A document with no title at
- * all is not ruled on by this guard; the gates own that document.
+ * are still there, are what identify the document.
+ *
+ * F14-3: the title reader normalises up to three columns of indentation and
+ * answers null beyond them - four or more columns is CommonMark's indented code
+ * block - so a refused document whose title sits in four columns was not
+ * identified as a briefing at all, the guard read nothing, and the run was
+ * RECORDED while gateVerdict() refused it for exactly that indentation
+ * (indented-structure). The gate refusal is what decides whether the guard may
+ * be blind: gateVerdict() refuses a title it cannot read, so a title line in
+ * four or more columns is still this document's title to the guard, and the
+ * whole verdict on the document then governs the record. A document with no
+ * title at all is decided by the second expression below, not here.
  */
 function isBriefingDocument(text) {
   const sections = [];
@@ -100,8 +110,19 @@ function isBriefingDocument(text) {
     // replaced saw only a column-zero title, so a gate-refused briefing whose
     // title was BOM-prefixed, indented one to three columns, or NBSP-prefixed
     // was not seen as a briefing and was RECORDED (V1).
-    if (!title && titleHeading(line) !== null) title = true;
-    else {
+    // The title and the sections are read from the SAME line independently: the
+    // title line is the only line that can set the flag, and every line but it
+    // (an H1 is not a section) is offered to the section reader. F14-3: the two
+    // readings must not be alternatives of one another - with the section half
+    // behind an else, a title line skipped the section reader for that line and
+    // the branch below never ran again, so an indented-title document collected
+    // no section at all and the guard saw no briefing while gateVerdict()
+    // refused the document.
+    if (titleHeading(line) !== null || titleIndentedBeyondReader(line) !== null) {
+      if (!title) title = true;
+      continue;
+    }
+    {
       // THE section reader (lib/sections.mjs readHeading) and nothing private.
       // The private /^##\s+\S/ test this replaced saw only a column-zero "##",
       // so a refused briefing whose sections sat behind two columns of
@@ -110,16 +131,22 @@ function isBriefingDocument(text) {
       // the very same document (F13-2). It also had to be told apart from the
       // shared reader by hand, and a "###" heading enters the count here
       // exactly as the gates read it.
-      const heading = readHeading(line);
+      const heading = readHeading(line) || readHeading(strippedLine(line));
       if (heading && heading.level === 2) sections.push(heading.text);
     }
   }
-  if (!title) return false;
   // A contract section name, or the shape of a document that meant to be a
   // briefing but wrote its headings wrongly: either way this is the run's
   // document and the gates' verdict on it governs the record.
-  return sections.some((text) => CONTRACT_SECTION_NAMES.has(text.split('/')[0].trim().toLowerCase()))
-    || sections.length >= 2;
+  const contractSections = sections.filter((text) =>
+    CONTRACT_SECTION_NAMES.has(text.split('/')[0].trim().toLowerCase())).length;
+  // With no title at all the section half is the only evidence there is, so it
+  // must be a whole briefing and not a single stray heading: F14-3's no-title
+  // shape is the refused document with its H1 removed, and gateVerdict() refuses
+  // it for that. A note or a README that happens to carry one "## Sources" line
+  // is not ruled on by this guard.
+  if (!title) return contractSections >= 3;
+  return contractSections >= 1 || sections.length >= 2;
 }
 
 /** The contract's section names, lower-cased: the seven sections, either half. */
@@ -135,6 +162,63 @@ const CONTRACT_SECTION_NAMES = new Set([
  * document from the delivered history beside it.
  */
 const DATED_BRIEFING_NAME = /^briefing-(\d{4}-\d{2}-\d{2})\.md$/;
+
+/**
+ * The columns of indentation a line carries before its first non-space,
+ * non-tab character. A tab counts one column, exactly as the gates' own
+ * indentColumns() does.
+ */
+function leadingColumns(line) {
+  let columns = 0;
+  for (const ch of String(line)) {
+    if (ch === ' ' || ch === '\t') columns++;
+    else break;
+  }
+  return columns;
+}
+
+/**
+ * The title line the SHARED readers normalise away entirely, or null: a "# "
+ * line behind four or more columns of indentation, which contentLine() reads as
+ * CommonMark's indented code block and titleHeading() therefore answers null
+ * for. F14-3: the guard must not be blinded by a document gateVerdict() refuses
+ * for that very indentation, so this is the same title read with one column of
+ * tolerance more - and no further than the gates refuse.
+ */
+function titleIndentedBeyondReader(line) {
+  const text = String(line);
+  if (leadingColumns(text) < 4) return null;
+  const trimmed = text.replace(/^[ \t]+/, '').replace(/\s+$/, '');
+  const m = /^#\s+(.*)$/.exec(trimmed);
+  return m ? m[1].trim() : null;
+}
+
+/**
+ * Whether a path names a regular file once a symbolic link is followed. A
+ * link's own Dirent reports neither isFile() nor isDirectory(), so testing the
+ * Dirent skipped every link while readFileSync() - which is how the run's own
+ * document is read at the contract name - follows one. F14-5: one target with
+ * one content must not have two answers by name.
+ */
+function isReadableFile(path) {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The line with its leading indentation, any UTF-8 BOM and its trailing
+ * whitespace removed: what the SECTION reader sees when the line is one the
+ * gates refuse as an indented structure. A tab or up to three columns is the
+ * heading it was meant to be (readHeading() reads it at that depth already);
+ * four or more is CommonMark indented code block, which the gates refuse by
+ * name and which the guard must still read as the section it names (F14-3).
+ */
+function strippedLine(line) {
+  return String(line).replace(/^\uFEFF+/, '').replace(/^[ \t]+/, '');
+}
 
 /** The date one file name carries, or null when the name is not a contract briefing name. */
 function dateInName(name) {
@@ -154,7 +238,8 @@ function readsAsBriefing(path) {
 }
 
 /**
- * One directory's own briefing documents, at its own level only, never below.
+ * One directory's own briefing documents, at its own level, or at any depth
+ * when the caller asked for the run's own name (options.maxDepth).
  *
  * DELIVERED HISTORY IS NOT RULED ON HERE. A document that already existed when
  * this update started was not written by this run: it is an earlier run's
@@ -163,18 +248,21 @@ function readsAsBriefing(path) {
  * record and the artifact"). Reading it made a clean run with no document of its
  * own exit 2 naming the earlier briefing-2026-09-10.md beside it (F13-1).
  *
- * THE scope admits exactly two dated names, and both come from the run itself:
- * the one carrying this run's own date (briefing-<--date>.md) and the one
- * carrying the date the state records as already delivered - its
- * lastBriefingDate, which is the document belonging to the immediately preceding
- * run. Every other dated name was written by an earlier run the state already
- * records, so this run never inherits its verdict
- * (reference/output-contract.md, "Refusals stop the record and the artifact").
- * Both dates are needed and neither is redundant: the run's own date keeps the
- * run's own refused document caught when the caller shifted --date past its name
- * (F11-3), and the delivered date rules on that same document when it is the
- * preceding run's, which the state carries at that date (F11-3 leg 4), while
- * neither admits the delivered history a clean run sits in (F13-1).
+ * THE scope is a DATE, not a list of names. A dated name is read when it carries
+ * this run's own date (briefing-<--date>.md), or the date the state records as
+ * already delivered (lastBriefingDate, the immediately preceding run's
+ * document), or any date ON OR AFTER that delivered date (F14-2/ADJ-V1: nothing
+ * in the state accounts for a delivery there, so the document cannot be
+ * delivered history and must be this run's own). DATE FLOOR: a dated name
+ * strictly BEFORE lastBriefingDate is delivered history an earlier run the state
+ * already records wrote, so this run never inherits its verdict (F13-1); the
+ * floor is the whole reason a clean run sitting beside refused history records.
+ * When the state records no delivery at all - a first run, or a v1 state - no
+ * date is accounted for as history, so every dated name is read.
+ *
+ * The run's own date still keeps the run's own refused document caught when
+ * the caller shifted --date past its name (F11-3), and the delivered date rules
+ * on the preceding run's document beside it (F11-3 leg 4).
  *
  * The name and the state are what decide it, so no file time is consulted: the
  * run start mark, the document and the state share one mtime on this host, to
@@ -182,17 +270,17 @@ function readsAsBriefing(path) {
  *
  * A name carrying no date at all is still read: the "renamed the briefing
  * beside the items file" shape (F11-3) gives no date to scope it by, and the
- * shape test below is what keeps the guard off a README or a note. When the
- * state records no delivery - a first run, or a v1 state - only the run's own
- * date is read.
+ * shape test below is what keeps the guard off a README or a note.
  */
-function briefingsAt(dir, runDate, deliveredDate) {
+function briefingsAt(dir, runDate, deliveredDate, options = {}) {
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
   } catch {
     return [];
   }
+  const maxDepth = options.maxDepth === undefined ? 0 : options.maxDepth;
+  const dateFloor = options.dateFloor === undefined ? null : options.dateFloor;
   const found = [];
   for (const entry of entries) {
     // The contract's own hidden run artifact is never the run's briefing:
@@ -201,24 +289,39 @@ function briefingsAt(dir, runDate, deliveredDate) {
     // is briefing-shaped: a refused briefing renamed ".notes.md" or
     // ".briefing-<date>.md" is the same document, and skipping every hidden name
     // let the whole refusal be escaped by a rename (F13-3).
-    if (!entry.isFile() || !BRIEFING_DOC.test(entry.name) || entry.name === '.run-report.md') continue;
     const full = join(dir, entry.name);
-    // THE scope, and it admits exactly two dated names: the one carrying this
-    // run's own date (briefing-<--date>.md), and the one carrying the date the
-    // state records as already delivered (briefing-<lastBriefingDate>.md), which
-    // is the document belonging to the immediately preceding run. Every other
-    // dated name was written by an earlier run the state already records: it is
-    // delivered history, not this run's document, and it is never ruled on. Both
-    // dates are needed - the run's own date catches the run's own refused
-    // document when the caller shifted --date past its name, and the delivered
-    // date catches the immediately preceding run's refused document beside it
-    // (F11-3), while neither admits the history a clean run sits in (F13-1).
-    // When the state records no delivery at all, only the run's own date is
-    // read. A name carrying no date cannot be told from the run's own by date,
-    // so it is read; the shape test below is what keeps the guard off a README
-    // or a note.
+    // A subdirectory is entered only for the run's OWN name, and the own-name
+    // pass reads a document by its path (readsAsBriefing follows a link), so a
+    // directory of delivered history contributes nothing here.
+    if (maxDepth > 0 && entry.isDirectory()) {
+      for (const below of briefingsAt(full, runDate, deliveredDate, { maxDepth: maxDepth - 1 })) {
+        found.push(below);
+      }
+      continue;
+    }
+    // THE link test, not the Dirent's: statSync() follows a symbolic link to the
+    // file behind it, exactly as readFileSync() does when the own-name probe
+    // reads the same target, so one target has one answer however it is named
+    // (F14-5). A broken link resolves to no file and is still skipped.
+    if (!BRIEFING_DOC.test(entry.name) || entry.name === '.run-report.md') continue;
+    if (!isReadableFile(full)) continue;
+    // THE scope is a DATE, never a fixed pair of names: F14-2 and ADJ-V1 are
+    // exactly the documents neither of the two old names admitted. dateFloor is
+    // the state's lastBriefingDate, and a dated name is read when it carries
+    // this run's own date (briefing-<--date>.md), the delivered date
+    // (briefing-<lastBriefingDate>.md, the immediately preceding run's
+    // document), or ANY DATE ON OR AFTER the delivered date: nothing in the
+    // state accounts for a delivery there, so the document cannot be delivered
+    // history and must be this run's own. Only a date strictly BEFORE the floor
+    // - history the state already records - is left unread, which is what keeps
+    // refused history from vetoing a clean run (F13-1). dateFloor null means the
+    // state records no delivery at all, so no date is accounted for as history
+    // and every dated name is this run's own. A name carrying no date cannot be
+    // told from the run's own by date, so it is read; the shape test below is
+    // what keeps the guard off a README or a note.
     const named = dateInName(entry.name);
-    if (named !== null && named !== runDate && named !== deliveredDate) continue;
+    if (named !== null && named !== runDate && named !== deliveredDate
+        && dateFloor !== null && named < dateFloor) continue;
     if (readsAsBriefing(full)) found.push(full);
   }
   return found.sort();
@@ -246,18 +349,24 @@ function subdirectories(dir) {
  * of them - so the documented Step-6 block, on a contract-clean run, exited 2
  * naming an earlier run's document and never rendered. A run's verdict is about
  * the run: a neighbour, a parent directory or a subdirectory is never ruled on,
- * and no directory is recursed into.
+ * and the fallback below recurses into no directory. The one thing that IS read
+ * at any depth is a document carrying the run's OWN date under the run's OWN
+ * directory: the document the run moved into $OUT/archive/ is still the document
+ * that run wrote, wherever inside its own directory it put it (F14-1), and every
+ * other dated name stays out of scope at that depth.
  *
  * What the run's own document IS, in order:
  *
  *   1. `--doc`, when the caller names one (the caller's explicit answer).
  *   2. `briefing-<--date>.md`, the contract's own name for THIS run: beside
- *      --items / --state / --run-start, directly in their parent, or one level
- *      below that parent (a document the run MOVED aside, F11-3). Only the name
- *      carrying this run's date is ever read, so the delivered briefings of
- *      earlier days that share the directory are not touched - that is what
- *      keeps the documented $OUT route alive while the run's own refused
- *      document is still caught, whatever it is called where it was moved to.
+ *      --items / --state / --run-start, directly in their parent, one level
+ *      below that parent, or at ANY DEPTH inside one of the run's own
+ *      directories (a document the run MOVED aside, F11-3, F14-1). Only the
+ *      name carrying this run's date is read this way - the search is by
+ *      basename, so a delivered briefing of an earlier day is not touched at
+ *      any depth - and when one exists it is the ONLY document ruled on: the
+ *      fallback below is not reached, which is what keeps the documented $OUT
+ *      route alive beside a refused delivered briefing (F13-1).
  *   3. When no document under this run's own name exists, the briefing-shaped
  *      documents directly inside the run's own directories: the F11-3 shapes
  *      where the run's document was RENAMED (notes.md beside the items file) or
@@ -268,14 +377,14 @@ function subdirectories(dir) {
  *      run's own name but does hold briefing-shaped Markdown is treated as the
  *      run's own, never silently ignored.
  *
- *      The fallback rules on exactly two dated documents: the one named for the
- *      run's own date and the one named for the state's lastBriefingDate, the
- *      document belonging to the immediately preceding run. Every other dated
- *      name is delivered history, written by an earlier run the state already
- *      records; a document named for a date the state does not carry -
- *      "briefing-2026-09-10.md" beside a 2026-10-11 run whose state stands at
- *      2026-09-29 - is not this run's document (F13-1). A name with no date is
- *      still read.
+ *      The fallback's scope is a date, not a list of names: a dated document is
+ *      read when it carries this run's own date, the state's lastBriefingDate, or
+ *      any date on or after lastBriefingDate - a refused document dated after the
+ *      state's delivery is not history anything in the state accounts for, so it
+ *      is this run's own (F14-2, ADJ-V1). Only a document dated strictly BEFORE
+ *      lastBriefingDate - "briefing-2026-09-10.md" beside a 2026-10-11 run whose
+ *      state stands at 2026-09-29 - is delivered history an earlier run wrote,
+ *      and it is never ruled on (F13-1). A name with no date is still read.
  *
  * A shared scratch parent (/tmp and the other system temp roots) is not walked
  * even for the run's own name: every concurrent run keeps its scratch there, so
@@ -302,8 +411,23 @@ function briefingCandidates(itemsPath, statePath, runStartPath, dateArg, deliver
       if (up === dir || TEMP_ROOT.test(up)) continue;
       addPath(join(up, named));
       for (const sibling of subdirectories(up)) addPath(join(sibling, named));
+      // F14-1: a document the run moved INTO a subdirectory of its own
+      // directory carries this run's own date, so it is the run's own document
+      // wherever inside that directory it sits. The own-name probe reads at any
+      // depth; no other dated name is read at any depth, because a subdirectory
+      // is where delivered history is kept as much as where the run moves its
+      // own document, and the date is what tells them apart.
+      for (const below of briefingsAt(dir, dateArg, null, { maxDepth: 8 })) if (below.endsWith(named)) addPath(below);
     }
-    const present = paths.filter(readsAsBriefing);
+    // Clause 1 of the scope: when the run has a document for its OWN date, that
+    // document is the only one ruled on, wherever inside the run's own
+    // directory it sits. Otherwise the fallback below would read the state's
+    // delivered document beside it, and the documented production shape - the
+    // state delivers 2026-10-11, its refused document still sits in $OUT, and
+    // the run writes its own clean 2026-10-12 - would never record again. The
+    // name is what decides: the probe's other candidates (the parent, a
+    // sibling) are not this run's own date unless they carry its name.
+    const present = paths.filter((p) => p.endsWith(named) && readsAsBriefing(p));
     if (present.length) return present;
   }
   // The fallback's scope is the run's own document and the document belonging
@@ -330,9 +454,15 @@ function briefingCandidates(itemsPath, statePath, runStartPath, dateArg, deliver
     } catch { /* no mark to read */ }
     runDate = dateKey(mark || new Date());
   }
+  // F14-2/ADJ-V1: with no document for the run's own date, every refused dated
+  // document at or after lastBriefingDate is ruled on, and one older than it
+  // never is (F13-1). When the state records no delivery at all, no date can be
+  // accounted for as history, so every dated document is the run's own.
   const fallback = [];
   for (const dir of ownDirs) {
-    for (const found of briefingsAt(dir, runDate, deliveredDate)) if (!fallback.includes(found)) fallback.push(found);
+    for (const found of briefingsAt(dir, runDate, deliveredDate, { dateFloor: deliveredDate })) {
+      if (!fallback.includes(found)) fallback.push(found);
+    }
   }
   return fallback;
 }
@@ -878,15 +1008,19 @@ function main() {
   // gate refused for a [prov:*] marker rule or the single-outlet rule (F12-4),
   // while render-html published it under the deliverable name.
   //
-  // A run with no briefing anywhere is still recorded: md-to-items owns a
-  // missing input, the synthetic invocations a caller makes without a document
-  // predate this guard, and refusing them would refuse a correct run. What is
-  // refused is a run whose own document the gates refuse.
+  // A run whose directories carry no briefing-shaped document at all is still
+  // recorded: md-to-items owns a missing input, the synthetic invocations a
+  // caller makes without a document predate this guard, and refusing them would
+  // refuse a correct run. What is refused is a run whose own document - or any
+  // dated document the state cannot account for as delivered history - the gates
+  // refuse.
   // What this state records as already delivered: the anchor the fallback uses
   // to tell the delivered history in the run's directory from the run's own
-  // document (F13-1). Only the date is read, and it is one of the two dates the
-  // fallback rules on; a state that records none - a first run, or a v1 state -
-  // leaves the run's own date as the only one, so only it is read.
+  // document (F13-1). It is the DATE FLOOR of the fallback: a dated document is
+  // read when it carries this date or any date on or after it, and a document
+  // strictly before it is history this state already records. A state that
+  // records none - a first run, or a v1 state - has no history to keep off the
+  // record, so every dated document is read.
   const deliveredDate = raw && typeof raw === 'object' && typeof raw.lastBriefingDate === 'string'
     ? raw.lastBriefingDate
     : null;

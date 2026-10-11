@@ -480,35 +480,56 @@ marker, a line with no usable `[src:]`, or a section resting on one outlet.
 That is the one verdict both gates and both consumers ask, so no rule a gate
 enforces can be escaped through a consumer.
 
-`update` rules on the run's OWN document and on nothing else. That document is
-`--doc FILE` when a caller names one, and otherwise `briefing-<--date>.md` -
-the contract's own name for this run - beside `--items`, `--state` and
-`--run-start`, directly in their parent, or one level below that parent when
-the run moved it aside. A document under any other name in those directories is
-read only when no document under the run's own name exists there; then the
-briefing-shaped Markdown directly inside those directories is the run's
-document, which is what closes the "renamed the briefing beside the items file"
-escape. That fallback rules on exactly two dated
-documents: the one named for this run's own date, `briefing-<--date>.md`, and the
-one named for the date the state records as already delivered - its own
-`lastBriefingDate`, the document belonging to the immediately preceding run.
-Every other dated name is delivered history the run did not write, so it is not
-read; the document the run moved, renamed or re-dated is, so the escape stays
-closed. When the state records no delivery - there is no state file, or it
-carries no `lastBriefingDate` - only the run's own date is read.
-Every other hidden Markdown file is a run artifact and never the run's briefing,
-and the one the contract names - the hidden `$OUT/.run-report.md` - is never
-read at all: it is the run's process reporting and never a deliverable.
+`update` rules on the run's OWN document and on nothing else, in two steps.
+
+First, the run's own name: `--doc FILE` when a caller names one, and otherwise
+`briefing-<--date>.md` - the contract's own name for this run - beside
+`--items`, `--state` and `--run-start`, directly in their parent, one level
+below that parent, or at any depth inside one of the run's own directories, when
+the run moved it aside. Only the name carrying this run's own date is read that
+way, and when it exists it is the **only** document ruled on: the fallback below
+is not reached, which is what keeps the documented `$OUT` route recording while
+a refused briefing the state already delivered still sits in the same directory.
+
+Second, an undated or differently-named document is that fallback, and its scope
+is a **date**, not a fixed list of names. A dated document is read when it
+carries this run's own date, the date the state records as already delivered -
+its own `lastBriefingDate`, the document belonging to the immediately preceding
+run - **or any date on or after that delivered date**. A refused document dated
+after the state's delivery is one nothing in the state accounts for as delivered
+history, so it is the document this run wrote and its refusal governs the record.
+This is **fail-closed on purpose**: the residual the adjudication records as
+ADJ-V1 - a refused document the run cannot be shown to have inherited - must not
+be recorded, because the alternative is a run that publishes a refused briefing.
+A dated document strictly BEFORE `lastBriefingDate` is the reverse case: it is
+delivered history the run did not write, so it is never ruled on, and that floor
+is what keeps refused history from vetoing a clean run. When the state records no
+delivery - there is no state file, or it carries no `lastBriefingDate` - no date
+is accounted for as history, so every dated document is the run's own. An undated
+name is read (the "renamed the briefing beside the items file" escape), and the
+shape test below is what keeps the guard off a README or a note.
+
 Whatever the run names, the verdict is re-read on the document that
 is actually there: a refused briefing is not recorded
 because it was moved or renamed, since neither changes what the document says.
+The guard is not blinded by the shape a refused document arrives in either: a
+document the gates refuse is read when its title sits in four or more columns or
+is absent altogether (both are gate refusals), and a symbolic link is followed
+exactly as the same target under its own name is. Every other hidden Markdown
+file is a run artifact and never the run's briefing, and the one the contract
+names - the hidden `$OUT/.run-report.md` - is never read at all: it is the
+run's process reporting and never a deliverable.
 A directory's other documents are never ruled on - an earlier run's delivered
 briefing, a sibling directory, the parent itself, a subdirectory - so a run does
 not inherit the verdict of its history, and the documented route survives an
 output directory that still holds briefings the contract refuses. A briefing
 the guard cannot find at all is not this guard's business: a missing input is
-`md-to-items.mjs`'s refusal, and a run whose directories carry no briefing is
-recorded as it always was. The renderer's refusal is scoped to the deliverable
+`md-to-items.mjs`'s refusal, and a run whose directories carry no
+briefing-shaped document at all - none under the run's own name, no undated
+briefing, and no refused dated document at or after the state's
+`lastBriefingDate` - is recorded as it always was. A run whose directories carry
+only delivered history older than that date also records, which is the same
+statement. The renderer's refusal is scoped to the deliverable
 the output contract names, "briefing-YYYY-MM-DD.html", wherever that file is
 written and whatever the source document is called: a render to any other path
 is a preview of a draft and is written as asked. The documented Step-6 block

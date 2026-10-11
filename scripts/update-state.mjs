@@ -18,7 +18,7 @@
 // holds the coverage baseline and a seven-day index of recent stories only: it
 // derives nothing about newness.
 
-import { readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { describeRefusals, gateVerdict, readHeading, titleHeading } from './lib/sections.mjs';
 
@@ -82,10 +82,16 @@ const BRIEFING_DOC = /\.md$/i;
 /**
  * The depth the guard's walks use: "any depth" is the contract's own wording,
  * and the F14-1/F14-2 escapes it closes are exactly the documents a fixed bound
- * leaves unread (an eight-level recursion was D3/A1). The walk cannot loop - a
- * symbolic link to a directory reports isDirectory() false on its own Dirent and
- * is therefore never entered - and the filesystem bounds the path length, so the
- * recursion is finite.
+ * leaves unread (an eight-level recursion was D3/A1). The walk is finite by
+ * construction, not by refusing to follow directory links: it enters a
+ * subdirectory only when the target behind the entry is a directory (statSync,
+ * which follows a symbolic link), and it holds the real paths it has already
+ * descended into in one set, so a directory link back to an ancestor - or two
+ * names for one target - is visited once and the recursion terminates (N1). A
+ * Dirent-only test was the N1 escape: a link's own Dirent reports
+ * isDirectory() false even when it points at a directory, so a refused document
+ * the run moved under a directory link inside one of its own directories was
+ * RECORDED while file-level links were followed (F14-5 asymmetry).
  */
 const ANY_DEPTH = Number.POSITIVE_INFINITY;
 
@@ -219,6 +225,22 @@ function isReadableFile(path) {
 }
 
 /**
+ * Whether a path names a directory once a symbolic link is followed: THE same
+ * link-following test as isReadableFile(), for the other half of the walk. A
+ * link's own Dirent reports isDirectory() false even when it points at a
+ * directory, so a Dirent test made the walk link-opaque for directories while
+ * readsAsBriefing() followed file links - one target, two answers by how it was
+ * reached (N1). A broken link resolves to nothing and is skipped.
+ */
+function isReadableDirectory(path) {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The line with its leading indentation, any UTF-8 BOM and its trailing
  * whitespace removed: what the SECTION reader sees when the line is one the
  * gates refuse as an indented structure. A tab or up to three columns is the
@@ -303,6 +325,21 @@ function briefingsAt(dir, runDate, deliveredDate, options = {}) {
   }
   const maxDepth = options.maxDepth === undefined ? 0 : options.maxDepth;
   const dateFloor = options.dateFloor === undefined ? null : options.dateFloor;
+  // The real paths of the directories this walk has already descended into,
+  // shared by the whole recursion. It is what keeps following directory links
+  // FINITE: a link back to an ancestor, or two entries naming one target,
+  // resolves to a path already in the set and is not entered a second time (N1).
+  // readdirSync() on a directory link would otherwise recurse without bound and
+  // overflow the stack. The first directory is registered here, so a link to it
+  // is caught on the first revisit.
+  const visited = options.visited === undefined ? new Set() : options.visited;
+  try {
+    visited.add(realpathSync(dir));
+  } catch {
+    // A directory this walk cannot resolve is still walked once: it was reached
+    // by a path readdirSync() could open, and refusing to enter it would skip a
+    // document the run may have moved there. Only revisits need the real path.
+  }
   const found = [];
   for (const entry of entries) {
     // The contract's own hidden run artifact is never the run's briefing:
@@ -315,12 +352,37 @@ function briefingsAt(dir, runDate, deliveredDate, options = {}) {
     // A subdirectory is entered only for the run's OWN name, and the own-name
     // pass reads a document by its path (readsAsBriefing follows a link), so a
     // directory of delivered history contributes nothing here.
-    if (maxDepth > 0 && entry.isDirectory()) {
+    //
+    // N1: THE directory test follows a symbolic link, exactly as the file test
+    // below does. entry.isDirectory() is false on a link's own Dirent even when
+    // the link points at a directory, so the walk was link-transparent for a
+    // FILE and link-opaque for a DIRECTORY: a refused document the run moved
+    // under a directory link inside one of its own directories was never read
+    // and the run was RECORDED. isReadableDirectory() is the same link-following
+    // test the file half uses (isReadableFile), so one target has one answer
+    // however it is reached. The visited set is what keeps that test finite.
+    if (maxDepth > 0 && isReadableDirectory(full)) {
+      let real = null;
+      try {
+        real = realpathSync(full);
+      } catch {
+        real = null;
+      }
+      // A directory already descended into - a link back to an ancestor, or a
+      // second name for one target - is not entered again. A path this walk
+      // cannot resolve is entered under its own name, which realpathSync() only
+      // fails to answer for a link whose target is gone; the recursion still
+      // terminates there because readdirSync() on it throws.
+      if (real !== null) {
+        if (visited.has(real)) continue;
+        visited.add(real);
+      }
       // dateFloor travels down with the walk: the floor is a property of the
       // state, not of one directory's level, and dropping it here made a
       // subdirectory the one place delivered history before the floor was ruled
-      // on again (clause 3, F13-1).
-      for (const below of briefingsAt(full, runDate, deliveredDate, { maxDepth: maxDepth - 1, dateFloor })) {
+      // on again (clause 3, F13-1). The visited set travels with it for the same
+      // reason: the cycle is a property of the tree, not of one level.
+      for (const below of briefingsAt(full, runDate, deliveredDate, { maxDepth: maxDepth - 1, dateFloor, visited })) {
         found.push(below);
       }
       continue;

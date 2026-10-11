@@ -539,10 +539,16 @@ because it was moved or renamed, since neither changes what the document says.
 The guard is not blinded by the shape a refused document arrives in either: a
 document the gates refuse is read when its title sits in four or more columns or
 is absent altogether (both are gate refusals), and a symbolic link is followed
-exactly as the same target under its own name is. Every other hidden Markdown
-file is a run artifact and never the run's briefing, and the one the contract
-names - the hidden `$OUT/.run-report.md` - is never read at all: it is the
-run's process reporting and never a deliverable.
+exactly as the same target under its own name is - for a directory link as much
+as for a file link, so a document the run moved under a linked subdirectory of
+one of its own directories is read at any depth just the same, and the walk
+tracks the real paths it has entered so a directory link back to an ancestor
+terminates instead of recursing. A hidden name is no shelter either: hidden
+Markdown is read exactly as any other Markdown is, so a refused briefing renamed
+`.notes.md` or `.briefing-<date>.md` is still the run's own document and its
+refusal still governs the record. The one hidden name that is never read at all
+is the contract's own `$OUT/.run-report.md`: it is the run's process reporting
+and never a deliverable.
 A directory's other documents are never ruled on - an earlier run's delivered
 briefing dated before `lastBriefingDate`, a sibling directory, the parent of the
 run's output directory - so a run does not inherit the verdict of its history,

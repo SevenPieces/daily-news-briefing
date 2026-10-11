@@ -101,9 +101,12 @@ coverage note can say so honestly:
   The coverage note counts URLs, one per URL, however many HTTP requests the
   retries cost (see `reference/output-contract.md`), and one URL can cost up to
   8 requests (2 header profiles x 2 transports x 2 rounds - `reference/sources.md`).
-  The ledger carries that cost so the two reconcile. Its per-agent lists hold one
-  entry per URL that agent fetched, and each entry records the attempts behind
-  it; `requests` totals every entry. **The ledger is the record.** A subagent may
+  Its time is bounded by 8 x max(5 s, `--timeout`): curl's `-m` takes whole
+  seconds and floors at 5 s (`scripts/fetch-page.mjs`), so a `--timeout` under
+  5 s is raised to 5 s. The ledger carries that cost so the two reconcile. Its
+  per-agent lists hold one entry per URL that agent fetched, and each entry
+  records the attempts behind it; `requests` totals every entry. **The ledger
+  is the record.** A subagent may
   report its own tally of URLs and requests, and that tally may disagree with its
   own records - on 2026-10-06 the agents self-reported 43 distinct / 59 requests
   against the ledger's 42 / 56. Reconcile to what the ledger holds; the

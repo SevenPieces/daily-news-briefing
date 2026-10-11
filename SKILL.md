@@ -22,7 +22,7 @@ trace to a real source. Nothing is invented, estimated, or padded.
 | Aspects | Economy, Politics, Business, Tech, Foreign affairs, Military, Social |
 | Global scope | Major powers: US, EU/UK, Russia and Eastern Europe, China-world relations, Japan and the Koreas, Middle East, international institutions |
 | China scope | Mainland national, plus Hong Kong, Taiwan and Macau, and city-level stories when they are genuinely worth noting |
-| Volume | 20-25 distinct stories total; distinct stories are the unique story titles across Top stories, Global and China, so a Top story repeated in its section is one story but two story lines, and a Watchlist entry does not count; allocated by importance; a quiet aspect is never omitted: its heading is rendered even when the aspect is quiet, and the heading is followed by the quiet marker; a run above 25 states the figure and a one-line reason for it in the coverage note |
+| Volume | 20-25 distinct stories total; distinct stories are the unique story titles across Top stories, Global and China, so a Top story repeated in its section is one story but two story lines, and a Watchlist entry does not count; allocated by importance; a quiet aspect is never omitted: its heading is rendered even when the aspect is quiet, and the heading is followed by the quiet marker; a run outside the 20-25 band - above 25 or below 20 - states its distinct-story count and a one-line reason for it in the coverage note |
 | Budget | No fixed fetch count binds: coverage decides it, and a search-derived China section routinely runs past a band a feed-only run fits in; every article-page fetch is counted by URL in `.fetch-ledger.json` and stated in the coverage note |
 
 ## 2. Coverage window (never ask)
@@ -133,6 +133,7 @@ mkdir -p "$STAGE"
 if [ -f "$OUT/briefing-state.json" ]; then
   cp "$OUT/briefing-state.json" "$STAGE/briefing-state.seed.json"
   cp "$OUT/briefing-state.json" "$OUT/.state-seed.json"
+  chmod 600 "$OUT/.state-seed.json"
 fi
 if [ ! -f "$OUT/.state-seed.json" ]; then
   : > "$OUT/.state-seed.json"
@@ -251,9 +252,15 @@ story line. See `reference/sources.md` for the full shape.
 Use web_search for discovery, then read candidate articles with
 `scripts/fetch-page.mjs` (it varies the header profile and the transport, so a
 UA-sensitive gate does not read as a block, and it reports which date field it
-used); `web_fetch` remains a valid fallback. Quote every URL whenever it appears
-in a shell command - a search URL is full of `&` and the shell ends the command
-at an unquoted one, so the fetch is lost before it runs. `--text` is the flag that returns
+used); `web_fetch` remains a valid fallback. Put every URL that appears in a
+shell command in **single-quote form** - the safe one. Double quotes are not
+enough: inside them a URL carrying `$(...)` or a backtick still runs, because the
+shell performs command substitution there, so a link built to contain one
+executes; single-quote characters are inert. A URL containing a single quote is
+never passed through a shell at all - pass it as a script argument, an argv
+element of `node "$SKILL/scripts/fetch-page.mjs" "$URL"`, so no quoting form has
+to carry it. An unquoted URL is also lost before it runs: a search URL is full
+of `&` and the shell ends the command at the first unquoted one. `--text` is the flag that returns
 the page text, and it hard-truncates that text at 1500 characters - the
 `textLength` the tool prints either way is the full stripped length. A record
 whose summary needs the body must be read with `--text`, but a truncated
@@ -450,19 +457,24 @@ is the run's own actions, not a guess: if you cannot say which files the run
 itself wrote, run the sweep.
 
 The command lists every file under the working directory changed since Step 1,
-with `$OUT` pruned; empty output is the pass. Each path printed is a candidate,
-not a verdict: delete the ones this run wrote - they are scratch, and Step 1
-confines scratch to `$STAGE` - and leave any this run cannot account for, naming
-it in the coverage note. `$OUT` holds only the files the contract names there,
+with `$OUT` pruned; empty output is the pass. The sweep is run-scoped: its
+candidates are the paths this run itself wrote, and nothing else. Each path
+printed is a candidate, not a verdict: delete the ones this run wrote - they are
+scratch, and Step 1 confines scratch to `$STAGE` - and leave alone any path this
+run cannot account for, because it is a foreign path the run does not touch:
+name it in the run report (`$OUT/.run-report.md`), never in the coverage note,
+which was finalised at Step 6 and is not reopened. A sweep that finds only
+foreign paths passes. `$OUT` holds only the files the contract names there,
 `.run-report.md` and `.state-seed.json` included - both are written to that home
 and to nowhere else, so neither is ever a sweep candidate outside it. This
 measurement runs before `.run-start` itself goes.
 
-Re-assert `0600` on the four state-bearing run artifacts, because a file
-re-materialised by a shell copy follows the umask rather than the writer:
+Re-assert `0600` on the state-bearing run artifacts and the run's own hidden
+files, because a file re-materialised by a shell copy follows the umask rather
+than the writer:
 
 ~~~sh
-chmod 600 "${OUT:?}/.markets.json" "${OUT:?}/.feeds.json" "${OUT:?}/.items.json" "${OUT:?}/briefing-state.json"
+chmod 600 "${OUT:?}/.markets.json" "${OUT:?}/.feeds.json" "${OUT:?}/.items.json" "${OUT:?}/briefing-state.json" "${OUT:?}/.fetch-ledger.json" "${OUT:?}/.run-report.md" "${OUT:?}/.state-seed.json"
 ~~~
 
 Then, and only then, delete the run's staging directory and the seed copies.

@@ -231,7 +231,12 @@ the number of story lines when no line is repeated.
   its own if the string itself is unchanged;
 - the item provenance counts - how many story lines came from each of full, feed
   and link. Run `scripts/check-provenance.mjs` and copy the three marker figures
-  from its own first line. Never count them by grepping the file for the marker:
+  from its own first line, which the gate prints in this shape - lower case, no
+  bullet marker:
+
+    story lines: 31 | full: 23 | feed: 8 | link: 0.
+
+  Never count them by grepping the file for the marker:
   the Coverage note's own prose quotes the marker, so a text search over-counts.
   On 2026-09-30 a grep returned 18 full / 7 feed / 1 link against the gate's
   18 / 6 / 1; on 2026-09-29 it returned 25 / 0 / 0 against 24 / 0 / 0. The surplus
@@ -256,13 +261,15 @@ the number of story lines when no line is repeated.
   the uniform "N URLs / M requests" form, always both figures, so the URL count
   and the request cost recorded as `requests` in `.fetch-ledger.json` (see
   `reference/research-input.md`) are read together - one unresponsive URL can
-  cost eight requests and up to 8 x `--timeout`. The number alone is the
+  cost eight requests, and its time cost is bounded by 8 x max(5 s, `--timeout`):
+  curl's `-m` takes whole seconds and floors at 5 s (`scripts/fetch-page.mjs`),
+  so a `--timeout` under 5 s is raised to 5 s, and that floor, not the flag
+  alone, sets the bound. The number alone is the
   disclosure: no justification is owed at any count, high or low, because the
   count is what the band is reported against and never what decides coverage.
-  Discovery
-  index and section pages are not article-page fetches, and neither are the
-  deterministic collectors' polls - the feed URLs in `.feeds.json` and the market
-  instruments in `.markets.json`;
+  Discovery index and section pages are not article-page fetches, and neither
+  are the deterministic collectors' polls - the feed URLs in `.feeds.json` and
+  the market instruments in `.markets.json`;
 - the section-placement disclosure - any call made under the tie-break above;
 - the quiet aspects - every aspect with no significant news, named rather than
   silently omitted;
@@ -279,11 +286,11 @@ re-dressed by hand. Countable items use the label-with-number shape, where the l
 and its number carry the meaning alone. No note line exceeds 200 characters, and
 the variable part is at most two sentences. A bold or story-shaped bullet in the note stays refused, always - the note is bullets or it is not the note. The fixed part in that shape is:
 
-    story lines: 31 | full: 23 | feed: 8 | link: 0.
-    Fetches: 42 URLs / 56 requests (guidance band 20-30, no cap).
-    Quiet: China 科技 (无重大新闻).
-    Stale rows: CSI 300, Shanghai Composite, Shenzhen Component (2026-09-30 close, holiday).
-    Blocked: Bloomberg pages 403, cited from its own RSS, two headline-only.
+    - story lines: 31 | full: 23 | feed: 8 | link: 0.
+    - Fetches: 42 URLs / 56 requests (guidance band 20-30, no cap).
+    - Quiet: China 科技 (无重大新闻).
+    - Stale rows: CSI 300, Shanghai Composite, Shenzhen Component (2026-09-30 close, holiday).
+    - Blocked: Bloomberg pages 403, cited from its own RSS, two headline-only.
 
 The variable part is at most one or two short sentences - a capped window, a
 blocked wire whose canonical URL could not be resolved, a licence gate, two

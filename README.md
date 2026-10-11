@@ -21,14 +21,15 @@ Outputs go to `./briefings` under the working directory, or to `$BRIEFING_DIR`
 when that is set.
 
 Only the HTML is a deliverable; `render-html.mjs` writes it `0644`. Every
-other file the scripts write - `.markets.json`, `.feeds.json`, `.items.json`
-and `briefing-state.json` - is written `0600`, and `$OUT/.run-report.md` and
-`$OUT/.state-seed.json` are written `0600` too. The writer sets the mode
-itself, so a script that creates a file gets the mode it asks for; a file
-re-materialised by a shell copy, however, follows the umask rather than the
-writer, so a restrictive umask can leave even the HTML owner-only. Step 7
-therefore re-asserts `0600` on `briefing-state.json`, `.items.json`,
-`.feeds.json` and `.markets.json` once the run has stopped writing them.
+other file the scripts write - `.markets.json`, `.feeds.json`, `.items.json`,
+`.fetch-ledger.json` and `briefing-state.json` - is written `0600`, and
+`$OUT/.run-report.md` and `$OUT/.state-seed.json` are written `0600` too. The
+writer sets the mode itself, so a script that creates a file gets the mode it
+asks for; a file re-materialised by a shell copy, however, follows the umask
+rather than the writer, so a restrictive umask can leave even the HTML
+owner-only. Step 7 therefore re-asserts `0600` on `briefing-state.json`,
+`.items.json`, `.feeds.json`, `.markets.json`, `.fetch-ledger.json`,
+`.run-report.md` and `.state-seed.json` once the run has stopped writing them.
 The state and the run artifacts are local state, never deliverables: ship the
 HTML and keep the rest on disk.
 
@@ -108,16 +109,20 @@ examples/                      an illustrative sample briefing
 ```sh
 SKILL=~/.dsh/skills/daily-news-briefing
 OUT=${BRIEFING_DIR:-$PWD/briefings}; mkdir -p "$OUT"; DATE=$(TZ=Asia/Shanghai date +%F)
+STAGE="$OUT/.staging/$DATE"; mkdir -p "$STAGE"; : > "$STAGE/.run-start"
+if [ -f "$OUT/briefing-state.json" ]; then
+  cp "$OUT/briefing-state.json" "$OUT/.state-seed.json"; chmod 600 "$OUT/.state-seed.json"
+fi
 
-node "$SKILL/scripts/update-state.mjs" plan --state "$OUT/briefing-state.json"
+SINCE=$(node "$SKILL/scripts/update-state.mjs" plan --state "$OUT/briefing-state.json" --run-start "$STAGE/.run-start" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).window.since))')
 node "$SKILL/scripts/collect-markets.mjs" --out "$OUT/.markets.json"
-node "$SKILL/scripts/fetch-feeds.mjs" --since <SINCE> --out "$OUT/.feeds.json"
+node "$SKILL/scripts/fetch-feeds.mjs" --since "$SINCE" --out "$OUT/.feeds.json"
 # ... write "$OUT/briefing-$DATE.md" against reference/output-contract.md ...
 node "$SKILL/scripts/md-to-items.mjs" "$OUT/briefing-$DATE.md" --out "$OUT/.items.json" \
   && node "$SKILL/scripts/check-diversity.mjs" "$OUT/briefing-$DATE.md" \
   && node "$SKILL/scripts/check-provenance.mjs" "$OUT/briefing-$DATE.md"
 # gates first: the coverage note's counts are copied from check-provenance's output
-node "$SKILL/scripts/update-state.mjs" update --state "$OUT/briefing-state.json" --items "$OUT/.items.json" --out "$OUT/briefing-state.json" --date "$DATE"
+node "$SKILL/scripts/update-state.mjs" update --state "$OUT/briefing-state.json" --items "$OUT/.items.json" --out "$OUT/briefing-state.json" --date "$DATE" --run-start "$STAGE/.run-start"
 node "$SKILL/scripts/render-html.mjs" "$OUT/briefing-$DATE.md" --out "$OUT/briefing-$DATE.html"
 ```
 

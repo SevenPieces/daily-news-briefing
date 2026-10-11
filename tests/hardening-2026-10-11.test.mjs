@@ -12,7 +12,8 @@
 // passed on 554bbad was testing behaviour the defect did not touch.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { SKILL_ROOT, readText, runScript, tempDir, writeText } from './helpers.mjs';
 
@@ -497,3 +498,266 @@ test('--only is documented and the additive --feeds semantics are stated (F34)',
   assert.ok(additive.test(readme) || additive.test(sources),
     'a user-facing document must state that --feeds adds to the built-in pool rather than replacing it');
 });
+
+// ===========================================================================
+// Batch 1 fix round (F13 extended, F36-F41, F43) - added by the test-design
+// role on 2026-10-11. Written to FAIL on 8480b50, the revision the fix round
+// starts from, and to PASS once the Batch 1b documents carry the ruling.
+// ===========================================================================
+
+/** The first fenced block after a heading, as {lang, body}. */
+function fenceAfter(src, marker) {
+  const at = src.indexOf(marker);
+  if (at < 0) return null;
+  const open = /(~~~|```)([a-z]*)\n/.exec(src.slice(at));
+  if (!open) return null;
+  const bodyStart = at + open.index + open[0].length;
+  const close = src.indexOf('\n' + open[1], bodyStart);
+  if (close < 0) return null;
+  return { lang: open[2], body: src.slice(bodyStart, close) };
+}
+
+/** Logical shell commands in a block: backslash continuations joined. */
+function logicalCommands(body) {
+  const out = [];
+  let buf = null;
+  for (const line of body.split('\n')) {
+    if (buf === null) {
+      if (line.trim() === '' || line.trim().startsWith('#')) continue;
+      buf = line;
+    } else {
+      buf += '\n' + line;
+    }
+    if (!/\\\s*$/.test(line)) { out.push(buf); buf = null; }
+  }
+  if (buf !== null) out.push(buf);
+  return out;
+}
+
+/** Every chmod 600 region of a text, capped so a stray mention cannot pull the file in. */
+function chmodRegions(text) {
+  return [...text.matchAll(/chmod\s+600/g)].map((m) => text.slice(m.index, m.index + 520));
+}
+
+/** The README paragraph that states the mode guarantee. */
+function modeParagraph(readme) {
+  return readme.split(/\n\s*\n/).filter((part) => /umask/.test(part) && /0600/.test(part)).join('\n\n');
+}
+
+// ---------------------------------------------------------------------------
+// F36 - the URL rule names the safe quoting form.
+// ---------------------------------------------------------------------------
+
+test('SKILL.md names the safe URL quoting form and why double quotes are not enough (F36)', () => {
+  const skill = doc('SKILL.md');
+  // Probe evidence: inside double quotes a URL carrying $(...) or backticks
+  // still executes; single quotes are inert. A rule that only says "quote"
+  // leaves the run free to pick the form that runs the URL.
+  assert.match(skill, /\bsingle[- ]quoted?\b/i,
+    'SKILL.md must name single-quoting as the safe form for a URL in a shell command');
+  const double = /double[- ]quotes?\b/i.exec(skill);
+  assert.ok(double, 'SKILL.md must say why double quotes are not enough for a URL');
+  assert.match(skill.slice(double.index, double.index + 320),
+    /(\$\(|backtick|command substitution|still (?:runs|executes|expands)|not enough|does not (?:stop|prevent|protect))/i,
+    'the double-quote warning must name what still executes inside double quotes');
+  const single = /single quote/i.exec(skill);
+  assert.ok(single, 'SKILL.md must state what a URL containing a single quote does');
+  assert.match(skill.slice(single.index, single.index + 320),
+    /(not[^.\n]{0,60}through a shell|never[^.\n]{0,60}shell|script argument|as an argument)/i,
+    'a URL containing a single quote must be kept out of the shell, or passed as a script argument');
+});
+
+// ---------------------------------------------------------------------------
+// F37 / F41 - the documented 0600 set is what Step 7 enforces.
+// ---------------------------------------------------------------------------
+
+test('Step 7 chmod names the run report and the state seed it claims are 0600 (F37)', () => {
+  const regions = chmodRegions(STEP7).join('\n');
+  assert.ok(regions.length > 0, 'Step 7 must keep a chmod 600 command');
+  for (const name of ['.run-report.md', '.state-seed.json']) {
+    assert.ok(regions.indexOf(name) >= 0,
+      'Step 7 chmod 600 must name ' + name + '; it reads:\n' + regions);
+  }
+});
+
+test('the Step 1 seed copy is followed by a chmod of the copy, not only of the empty fallback (F37)', () => {
+  // README claims the OUT seed copy is 0600, but cp of a 0644 state yields
+  // 0644, and the only chmod in the documented block guards the empty-file
+  // branch - which does not run when the state exists.
+  const fence = fenceAfter(doc('SKILL.md'), '### Step 1');
+  assert.ok(fence && fence.body.indexOf('.state-seed.json') >= 0,
+    'Step 1 must keep its seed block');
+  const stack = [];
+  let sawCopy = false;
+  const chmods = [];
+  for (const line of fence.body.split('\n')) {
+    if (/^\s*if\b/.test(line)) stack.push(line);
+    if (/^\s*fi\b/.test(line)) stack.pop();
+    if (/\bcp\b/.test(line) && line.indexOf('.state-seed.json') >= 0) sawCopy = true;
+    if (/chmod\s+600/.test(line) && line.indexOf('.state-seed.json') >= 0 && sawCopy) {
+      chmods.push({ line: line.trim(), fallbackOnly: stack.some((l) => /!\s*-f/.test(l)) });
+    }
+  }
+  assert.ok(sawCopy, 'Step 1 must copy the state to the OUT seed');
+  assert.ok(chmods.some((c) => !c.fallbackOnly),
+    'the cp of the OUT state seed must be followed by a chmod 600 of the copy; the only mode assertion found guards the empty-file fallback: '
+    + JSON.stringify(chmods));
+});
+
+test('the documented Step 1 block leaves the OUT seed 0600 when the state exists (F37, behavioural)', (t) => {
+  // Behaviour, not wording: run SKILL.md's own Step 1 block over a 0644 state
+  // copy in this test's scratch directory and read the mode it leaves.
+  const fence = fenceAfter(doc('SKILL.md'), '### Step 1');
+  assert.ok(fence && fence.lang === 'sh', 'Step 1 must keep its runnable sh block');
+  const dir = tempDir(t);
+  const out = join(dir, 'out');
+  mkdirSync(out, { recursive: true });
+  const state = join(out, 'briefing-state.json');
+  writeText(state, JSON.stringify({ version: 2, items: [], watchlist: [] }));
+  chmodSync(state, 0o644);
+  const res = spawnSync('bash', ['-c', 'umask 022\n' + fence.body], {
+    cwd: dir, encoding: 'utf8', env: { ...process.env, BRIEFING_DIR: out },
+  });
+  assert.equal(res.status, 0, 'the documented Step 1 block must run: ' + res.stdout + res.stderr);
+  const seed = join(out, '.state-seed.json');
+  assert.ok(existsSync(seed), 'Step 1 must leave the OUT seed copy');
+  assert.equal(statSync(seed).mode & 0o777, 0o600,
+    'the seed copy inherited the source mode (' + (statSync(seed).mode & 0o777).toString(8)
+    + '); Step 1 must chmod 600 the copy');
+});
+
+test('.fetch-ledger.json joins the mode set in Step 7 and in README (F41)', () => {
+  const regions = chmodRegions(STEP7).join('\n');
+  assert.ok(regions.indexOf('.fetch-ledger.json') >= 0,
+    'Step 7 chmod 600 must name .fetch-ledger.json; it reads:\n' + regions);
+  const paragraph = modeParagraph(doc('README.md'));
+  assert.ok(paragraph.length > 0, 'README must keep its mode paragraph');
+  assert.ok(paragraph.indexOf('.fetch-ledger.json') >= 0,
+    'the README mode paragraph must name .fetch-ledger.json among the 0600 files:\n' + paragraph);
+});
+
+// ---------------------------------------------------------------------------
+// F38 - README's direct-run block is executable and consistent with section 2.
+// ---------------------------------------------------------------------------
+
+test('README running-the-scripts block creates the mark and passes --run-start to plan and update (F38)', () => {
+  const fence = fenceAfter(doc('README.md'), '### Running the scripts directly');
+  assert.ok(fence && fence.lang === 'sh', 'README must keep its shell block');
+  const body = fence.body;
+  assert.match(body, /(:\s*>\s*[^\n]*\.run-start)|(touch\s+[^\n]*\.run-start)/,
+    'the block must create the .run-start mark the window is measured against');
+  assert.match(body, /mkdir -p\s+"?\$(?:\{)?STAGE|mkdir -p\s+"?\$\{?OUT[^"\n]*\.staging/,
+    'the block must create the staging directory it writes the mark into');
+  const cmds = logicalCommands(body);
+  const plan = cmds.find((c) => /update-state\.mjs[^\n]{0,40}\bplan\b/.test(c));
+  const update = cmds.find((c) => /update-state\.mjs[^\n]{0,40}\bupdate\b/.test(c));
+  assert.ok(plan, 'the block must run plan');
+  assert.ok(plan.indexOf('--run-start') >= 0,
+    'plan must be given --run-start or the window ends at its own clock: ' + plan);
+  assert.ok(update, 'the block must run update');
+  assert.ok(update.indexOf('--run-start') >= 0,
+    'update must be given --run-start or it closes at its own clock: ' + update);
+  assert.match(body, /(?:^|\n)\s*(?:export\s+)?SINCE=/,
+    'the block must define SINCE rather than pass a placeholder');
+  assert.match(body, /window\.since/,
+    "SINCE must be read from plan's window.since");
+  assert.ok(!/<\s*SINCE\s*>/.test(body),
+    'the block must not pass the literal <SINCE> placeholder to fetch-feeds');
+  const syntax = spawnSync('bash', ['-n'], { input: body, encoding: 'utf8' });
+  assert.equal(syntax.status, 0, 'the block must be valid shell: ' + syntax.stderr);
+});
+
+// ---------------------------------------------------------------------------
+// F39 - the fetch cost bound names the curl floor it cannot go below.
+// ---------------------------------------------------------------------------
+
+test('the fetch-cost bound names the 5 s curl floor (F39)', () => {
+  // fetch-page.mjs:731 takes curl's -m in whole seconds and floors it at 5, so
+  // the real bound is 8 x max(5 s, --timeout), not 8 x --timeout.
+  const floor = /max\(\s*5\s*(?:s|sec|seconds)|floor(?:ed|s)?[^.\n]{0,40}5\s*(?:s\b|sec|seconds)|(?:at least|minimum(?: of)?|no less than)[^.\n]{0,24}5\s*(?:s\b|sec|seconds)|5\s*(?:s\b|sec|seconds)[^.\n]{0,60}floor/i;
+  const bound = /(?:8\s*(?:x|×)|up to 8|eight (?:requests|attempts|tries))/i;
+  for (const rel of ['reference/output-contract.md', 'reference/research-input.md']) {
+    const text = doc(rel);
+    assert.match(text, bound, rel + ' must state the fetch cost bound');
+    assert.match(text, floor,
+      rel + ' must state the effective bound with the floor named: a --timeout under 5 s is raised to 5 s');
+  }
+  for (const rel of ['SKILL.md', 'README.md', 'reference/output-contract.md',
+    'reference/research-input.md', 'reference/sources.md']) {
+    const text = doc(rel);
+    const re = /8\s*(?:x|×)\s*[^ \n]{0,2}--timeout/g;
+    let m;
+    while ((m = re.exec(text))) {
+      const near = text.slice(Math.max(0, m.index - 320), m.index + 320);
+      assert.ok(floor.test(near),
+        rel + ' still claims a bare "' + m[0] + '" with no floor named nearby');
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// F40 - the fixed-part example carries the markers its own sentence requires.
+// ---------------------------------------------------------------------------
+
+test('the fixed-part example uses the plain - Label: value bullets its sentence requires (F40)', () => {
+  const contract = doc('reference/output-contract.md');
+  const at = contract.indexOf('fixed part in that shape');
+  assert.ok(at >= 0, 'the contract must keep its fixed-part example');
+  const block = [];
+  for (const line of contract.slice(at).split('\n').slice(1)) {
+    if (/^\s+\S/.test(line)) block.push(line);
+    else if (block.length) break;
+  }
+  assert.ok(block.length >= 4, 'the fixed-part example must keep its lines: ' + JSON.stringify(block));
+  for (const line of block) {
+    assert.ok(line.trim().startsWith('- '),
+      'the example must carry the plain "- Label: value" bullets the sentence above it requires; found: '
+      + JSON.stringify(line));
+  }
+});
+
+// ---------------------------------------------------------------------------
+// F43 - the sweep is run-scoped and a foreign path goes to the run report.
+// ---------------------------------------------------------------------------
+
+test('the sweep is run-scoped and a foreign path is reported in the run report (F43)', () => {
+  const scoped = /(?:candidates?|sweep|scope[ds]?|lists?|listed)\b[^.\n]{0,90}?(?:are|is|to|only|just)\b[^.\n]{0,60}?(?:paths?|files?)\s[^.\n]{0,30}?(?:this|the)\s+run\s+(?:itself\s+)?wrote/i.test(STEP7)
+    || /sweep\b[^.\n]{0,120}\bscoped\b/i.test(STEP7)
+    || /(?:only|just)\s+(?:the\s+)?(?:paths?|files?)\s[^.\n]{0,30}?(?:this|the)\s+run\s+(?:itself\s+)?wrote/i.test(STEP7);
+  assert.ok(scoped,
+    'Step 7 must scope the sweep to the paths the run itself wrote; Step 7 reads:\n' + STEP7.slice(0, 1400));
+  assert.ok(!/naming\s+it\s+in\s+the\s+coverage\s+note/i.test(STEP7),
+    'the coverage note must no longer be the remedy for a path the run did not write');
+  const marker = /(?:cannot account|unaccount|foreign)/i.exec(STEP7);
+  assert.ok(marker, 'Step 7 must say what happens to a path the run cannot account for');
+  const tail = STEP7.slice(marker.index);
+  const reportAt = tail.search(/\.run-report\.md|run report/i);
+  const noteAt = tail.search(/coverage note/i);
+  assert.ok(reportAt >= 0, 'a path the run cannot account for must be named in the run report');
+  assert.ok(noteAt < 0 || reportAt < noteAt,
+    'the run report must be the home for a foreign path, not the coverage note (reportAt='
+    + reportAt + ', noteAt=' + noteAt + ')');
+  assert.ok(/(?:only|just)\s+(?:foreign|unaccounted|unattributed|not[- ]written)[^.]{0,140}\bpass(?:es)?\b/i.test(STEP7),
+    'Step 7 must state that a sweep which finds only foreign paths is a pass');
+});
+
+// ---------------------------------------------------------------------------
+// F13 extended - the Volume rule binds in either direction.
+// ---------------------------------------------------------------------------
+
+test('the Volume rule states the consequence on both sides of the band (F13 extended)', () => {
+  const skill = doc('SKILL.md');
+  const above = /(?:\babove|\bover|\bexceeds|\bmore than)\b[^.\n]{0,20}\b25\b/i.exec(skill);
+  assert.ok(above, 'SKILL.md must state what a run above 25 distinct stories does');
+  const below = /(?:\bbelow|\bunder|\bfewer than|\bless than|\bshort of)\b[^.\n]{0,40}\b20\b/i.exec(skill);
+  assert.ok(below,
+    'SKILL.md must state what a run below 20 distinct stories does: the band binds in either direction');
+  for (const [label, hit] of [['above 25', above], ['below 20', below]]) {
+    const near = skill.slice(hit.index, hit.index + 300);
+    assert.match(near, /(distinct stor|distinct-story|figure|count)/i,
+      'the ' + label + ' consequence must state the distinct-story count: ' + near);
+    assert.match(near, /(reason|state|say|disclos)/i,
+      'the ' + label + ' consequence must state one short reason: ' + near);
+  }
+});
+

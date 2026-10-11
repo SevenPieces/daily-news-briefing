@@ -50,7 +50,7 @@
 // Zero dependencies. Usage:
 //   node fetch-page.mjs <url> [<url> ...] [--retries N] [--timeout MS]
 //                                     [--max-body BYTES] [--text] [--out FILE]
-// Prints JSON: { fetchedAt, timeoutMs, maxBody, rounds, profiles, results: [
+// Prints JSON: { fetchedAt, timeoutMs, effectiveTimeoutMs, maxBody, rounds, profiles, results: [
 //   { url, ok, status, attempts, via, profile, title, titleSource, h1, h1s,
 //     ogTitle, publishedAt, dateSource, dateOnly, charset, bytes, textLength,
 //     textTruncated } ] } - charset is the encoding the body was decoded with,
@@ -102,6 +102,15 @@ const MAX_RETRY_AFTER_MS = 30000;
 // The most rejected date candidates a result will carry, so a page whose every
 // <meta> looks vaguely date-shaped cannot bloat the JSON.
 const MAX_REJECTED = 8;
+// The effective per-attempt bound, and the ONE source of truth for it. Curl's
+// `-m` takes whole seconds and curl is never asked for less than five, so a
+// `--timeout` under the floor is raised to it: the bound is max(5 s, --timeout).
+// Both transports are held to it and the payload reports it as
+// `effectiveTimeoutMs`, so the number the run waits is the number it prints.
+const TIMEOUT_FLOOR_MS = 5000;
+function effectiveTimeoutMs(ms) {
+  return Math.max(TIMEOUT_FLOOR_MS, ms);
+}
 
 const PROFILES = [
   {
@@ -669,7 +678,8 @@ async function readBodyCapped(res) {
 
 async function viaFetch(url, ms, profile) {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), ms);
+  // The same effective bound curl is given, so neither transport can undercut it.
+  const timer = setTimeout(() => ctl.abort(), effectiveTimeoutMs(ms));
   try {
     const res = await fetch(url, { signal: ctl.signal, headers: profile.headers, redirect: 'follow' });
     const declared = Number(res.headers.get('content-length') || 0);
@@ -728,7 +738,8 @@ function tempDir() {
 // --max-filesize is the same cap given to curl itself, so an oversized body
 // stops the transfer at the cap rather than being written in full and refused.
 function viaCurl(url, ms, profile) {
-  const seconds = String(Math.max(5, Math.ceil(ms / 1000)));
+  // The seconds come from the one bound, not from a second floor of curl's own.
+  const seconds = String(Math.ceil(effectiveTimeoutMs(ms) / 1000));
   const bodyFile = join(tempDir(), 'body.bin');
   const args = ['-sS', '--compressed', '-m', seconds, '-L', '--max-filesize', String(MAX_BODY),
     '-o', bodyFile, '-w', '__STATUS__%{http_code} __CT__%{content_type}'];
@@ -920,7 +931,8 @@ async function main() {
   try {
     for (const url of opts.urls) results.push(await fetchOne(url, opts.retries, opts.timeout, opts.text));
     const payload = {
-      fetchedAt: new Date().toISOString(), timeoutMs: opts.timeout, maxBody: MAX_BODY,
+      fetchedAt: new Date().toISOString(), timeoutMs: opts.timeout,
+      effectiveTimeoutMs: effectiveTimeoutMs(opts.timeout), maxBody: MAX_BODY,
       rounds: opts.retries, profiles: PROFILES.map((p) => p.name), results,
     };
     const text = JSON.stringify(payload, null, 2);

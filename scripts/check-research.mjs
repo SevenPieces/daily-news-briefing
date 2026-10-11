@@ -107,8 +107,17 @@ const ANNOTATION = new RegExp(
   'i',
 );
 
+// The named references a publisher's title carries into its own markup. F19: the
+// bare five were not enough - an escaped curly quote or dash in a real headline
+// was left as source text, so the decoded headline disagreed with the title the
+// fetch printed for no reason but the table's size. Numeric references
+// (&#8217;, &#x201C;) are handled by the pattern in decodeEntities below.
 const ENTITIES = new Map([
   ['amp', '&'], ['lt', '<'], ['gt', '>'], ['quot', '"'], ['apos', "'"], ['nbsp', ' '],
+  ['lsquo', '\u2018'], ['rsquo', '\u2019'], ['ldquo', '\u201C'], ['rdquo', '\u201D'],
+  ['bdquo', '\u201E'],
+  ['ndash', '\u2013'], ['mdash', '\u2014'], ['hellip', '\u2026'],
+  ['times', '\u00D7'], ['middot', '\u00B7'], ['bull', '\u2022'],
 ]);
 
 function usage(msg) {
@@ -233,6 +242,15 @@ function isFilled(value) {
   return typeof value === 'string' && value.trim() !== '';
 }
 
+/** Whether two URLs share a host - a value that does not parse has no host. */
+function sameSite(a, b) {
+  try {
+    return new URL(a).host !== '' && new URL(a).host === new URL(b).host;
+  } catch {
+    return false;
+  }
+}
+
 const REQUIRED_STRINGS = ['section', 'aspect', 'headline', 'sourceTitle', 'outlet', 'primaryUrl', 'publishedAt'];
 
 /**
@@ -324,6 +342,18 @@ function recordProblems(rec, window) {
     if (isFilled(rec.corroboratingOutlet) && isFilled(rec.outlet)
         && rec.corroboratingOutlet.trim().toLowerCase() === rec.outlet.trim().toLowerCase()) {
       add('corroboratingOutlet', 'names the primary outlet "' + rec.outlet.trim() + '" - an alternate is a different outlet');
+    }
+    // F30: an alt title is evidence only when the record says how it was obtained -
+    // the alternate page's own title when the run fetched that page, or the
+    // publisher-feed title its gateNote names when it could not. Without that, a
+    // fabricated altTitle is indistinguishable from a read one. The exception is
+    // an alt URL on the primary's own host: that is not a second outlet's page, so
+    // no cross-outlet title can have been substituted and no note is owed (the
+    // same-outlet rule above is what governs it).
+    const sameHost = sameSite(rec.altUrl, rec.primaryUrl);
+    if (!sameHost && !isFilled(rec.gateNote)) {
+      add('gateNote', 'missing - an alternate must say how its altTitle was obtained'
+        + ' (the alternate page\'s own title, or the feed title it cites)');
     }
   }
 
@@ -423,6 +453,13 @@ function main() {
   console.log('research records: ' + records.length + ' | problems: ' + problems.length
     + ' | warnings: ' + warnings.length + (window ? ' | window ' + window.since + ' -> ' + window.until : ' | no window'));
   for (const p of problems) console.log('  record ' + p.index + '  ' + p.field + ': ' + p.detail);
+  // F21: the mismatch line names the difference; the remedy is printed beside it,
+  // or a run that hits it learns what is wrong and not what to do. The allowance
+  // and the rule live in reference/research-input.md's headline row.
+  if (problems.some((p) => p.field === 'headline' && /^differs from sourceTitle/.test(p.detail))) {
+    console.log('  headline remedy: adopt the page\'s own title verbatim (reference/research-input.md, headline row);'
+      + ' only a trailing outlet name after a separator may be dropped');
+  }
   // Numbered, so the printed count and the printed lines reconcile at a glance
   // and a truncated or reordered capture cannot read as a complete one: runtime
   // finding L5 saw "warnings: 9" beside seven listed lines, and nothing in the

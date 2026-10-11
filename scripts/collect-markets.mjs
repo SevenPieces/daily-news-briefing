@@ -96,7 +96,8 @@ function curlJson(url, ms) {
   // -f so an HTTP error is reported as one. Without it curl exits 0 on a 404
   // and hands the error body to JSON.parse, so a delisted symbol surfaced as
   // "no price in response" instead of "HTTP 404".
-  const out = execFileSync('curl', ['-sS', '-f', '-m', seconds, '-H', 'User-Agent: Mozilla/5.0 (X11; Linux x86_64) daily-news-briefing', url], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+  // "--" ends the option list, so the URL can never be read as a curl flag.
+  const out = execFileSync('curl', ['-sS', '-f', '-m', seconds, '-H', 'User-Agent: Mozilla/5.0 (X11; Linux x86_64) daily-news-briefing', '--', url], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
   return JSON.parse(out);
 }
 
@@ -116,17 +117,25 @@ async function getJson(url, ms) {
       // As in fetch-feeds: the curl path is bounded, this one was not.
       const declared = Number(res.headers.get('content-length'));
       if (Number.isFinite(declared) && declared > QUOTE_MAX_BYTES) {
-        throw new Error('quote body ' + declared + ' bytes exceeds the ' + QUOTE_MAX_BYTES + '-byte cap');
+        const err = new Error('quote body ' + declared + ' bytes exceeds the ' + QUOTE_MAX_BYTES + '-byte cap');
+        err.oversize = true;
+        throw err;
       }
       const text = await res.text();
       if (text.length > QUOTE_MAX_BYTES) {
-        throw new Error('quote body ' + text.length + ' bytes exceeds the ' + QUOTE_MAX_BYTES + '-byte cap');
+        const err = new Error('quote body ' + text.length + ' bytes exceeds the ' + QUOTE_MAX_BYTES + '-byte cap');
+        err.oversize = true;
+        throw err;
       }
       return JSON.parse(text);
     } finally {
       clearTimeout(timer);
     }
   } catch (err) {
+    // The cap is a refusal, not a transport failure. curl would fetch the same
+    // oversized body again, and its maxBuffer failure would be reported in place
+    // of the refusal - so a refusal is surfaced as it is, as fetch-page.mjs does.
+    if (err && err.oversize) throw err;
     try {
       return curlJson(url, ms);
     } catch (err2) {

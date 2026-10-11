@@ -262,9 +262,11 @@ the number of story lines when no line is repeated.
   and the request cost recorded as `requests` in `.fetch-ledger.json` (see
   `reference/research-input.md`) are read together - one unresponsive URL can
   cost eight requests, and its time cost is bounded by 8 x max(5 s, `--timeout`):
-  curl's `-m` takes whole seconds and floors at 5 s (`scripts/fetch-page.mjs`),
-  so a `--timeout` under 5 s is raised to 5 s, and that floor, not the flag
-  alone, sets the bound. The number alone is the
+  the effective per-attempt bound comes from one source of truth in
+  `scripts/fetch-page.mjs` - `effectiveTimeoutMs`, which is
+  max(5 s, `--timeout`) and is the number both transports are held to and the
+  JSON reports as `effectiveTimeoutMs` - so a `--timeout` under 5 s is raised to
+  5 s and that floor, not the flag alone, sets the bound. The number alone is the
   disclosure: no justification is owed at any count, high or low, because the
   count is what the band is reported against and never what decides coverage.
   Discovery index and section pages are not article-page fetches, and neither

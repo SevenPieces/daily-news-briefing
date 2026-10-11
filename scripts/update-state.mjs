@@ -36,6 +36,12 @@ const RERUN_WINDOW_SECONDS = 600;
 // A recorded plan older than this - or one that predates the last briefing - is
 // a leftover from an aborted run: ignore it and fall back to now.
 const PLANNED_WINDOW_MAX_AGE_HOURS = 12;
+// F44: a record whose end sits this far behind the run's own start mark is a
+// leftover from an abandoned earlier run, not this run's announcement. The
+// comparison is against the mark, never against this shell's clock: a same-run
+// replay records exactly the instant the mark carries, so plan reuses it however
+// long the run itself takes.
+const PLANNED_WINDOW_BEHIND_RUN_START_MS = 30 * 60000;
 // A recorded end slightly ahead of this shell's clock is tolerated, because two
 // processes can straddle a second or a small skew; anything further ahead is a
 // corrupt record, not a window a live run could have announced.
@@ -224,12 +230,16 @@ function planWindow(previousAt, now) {
 // parseable since, starts after it ends, sits behind the last briefing, is older
 // than PLANNED_WINDOW_MAX_AGE_HOURS, lies in the future, or is shorter than
 // MIN_WINDOW_SECONDS - each is a leftover from an aborted run or a skewed clock,
-// never a window a live run announced and update could consume. The verdict
+// never a window a live run announced and update could consume. When the caller
+// supplies the run's own start mark, a record whose end is far behind the mark is
+// refused for the same reason: the mark is the instant this run announced as its
+// window's end, so a record ending hours before it belongs to a run that is over.
+// The verdict
 // names the refusal rather than just returning null, because update must say
 // which predicate failed before it falls back to its own clock: an ignored
 // record moves the stored baseline away from the end the header announced, and
 // that must not happen in silence.
-function classifyPlannedWindow(state, baseline, now) {
+function classifyPlannedWindow(state, baseline, now, runStart) {
   const planned = state && state.plannedWindow ? state.plannedWindow : null;
   const plannedEnd = planned ? validDate(planned.until) : null;
   // A recorded end that does not parse is a rejection like any other, and it
@@ -246,6 +256,14 @@ function classifyPlannedWindow(state, baseline, now) {
     return { plannedEnd: null, reason: 'older than ' + PLANNED_WINDOW_MAX_AGE_HOURS + 'h' };
   }
   if (plannedEnd.getTime() > now.getTime() + CLOCK_SKEW_TOLERANCE_MS) return { plannedEnd: null, reason: 'in the future' };
+  // The run's own start mark, when the caller has one, is what a live record's
+  // end must sit at or ahead of: plan announces the mark's instant, so an end far
+  // behind it is a window an abandoned run left and this run would otherwise
+  // adopt as its own.
+  const mark = runStart ? validDate(runStart) : null;
+  if (mark && mark.getTime() - plannedEnd.getTime() > PLANNED_WINDOW_BEHIND_RUN_START_MS) {
+    return { plannedEnd: null, reason: 'more than ' + (PLANNED_WINDOW_BEHIND_RUN_START_MS / 60000) + 'm behind the run start' };
+  }
   // A record whose own window is shorter than update's MIN_WINDOW_SECONDS can
   // never be consumed: update would close coverage at that end and refuse the
   // short window, and plan's next pass reuses the same frozen end, so every
@@ -259,8 +277,8 @@ function classifyPlannedWindow(state, baseline, now) {
 
 // The boolean plan asks for; the end is null exactly when the record is unusable
 // and the caller must fall back to its own clock.
-function usablePlannedWindow(state, baseline, now) {
-  return classifyPlannedWindow(state, baseline, now).plannedEnd;
+function usablePlannedWindow(state, baseline, now, runStart) {
+  return classifyPlannedWindow(state, baseline, now, runStart).plannedEnd;
 }
 
 // Version 1 keyed items by a hash of the normalized headline and host and kept
@@ -365,6 +383,10 @@ function main() {
     // The window ends where the briefing started, not where this command ran.
     const runStartPath = arg('--run-start', null);
     const announcedEnd = runStartPath === null ? now : readRunStart(runStartPath);
+    // The reference the reuse test compares a recorded end against: the run's own
+    // start mark when it has one, and nothing when the window is the command's own
+    // clock - there is then no second instant a live record is known to sit at.
+    const runStartMark = runStartPath === null ? null : announcedEnd;
     if (runStartPath === null) {
       process.stderr.write('update-state: no run start mark was given (--run-start FILE), so the window ends at this '
         + "command's own clock (" + now.toISOString() + ') rather than at the instant the briefing started. '
@@ -381,7 +403,7 @@ function main() {
       const baseline = validDate(state.lastBriefingAt);
       // Same predicate as update: a record announced here but refused there
       // would leave the header declaring a window the state never stores.
-      if (usablePlannedWindow(state, baseline, now)) {
+      if (usablePlannedWindow(state, baseline, now, runStartMark)) {
         effective = state.plannedWindow;
         // A reuse is announced rather than silent: a plannedWindow orphaned by
         // an aborted run would otherwise become this run's window, and the next
@@ -425,7 +447,7 @@ function main() {
         // same refusal when it meets one; plan replaced the record in silence, so
         // a leftover from an aborted run simply disappeared. Name it here too,
         // before the fresh window is recorded, so the two commands agree.
-        const verdict = classifyPlannedWindow(state, baseline, now);
+        const verdict = classifyPlannedWindow(state, baseline, now, runStartMark);
         if (verdict.reason) {
           process.stderr.write('update-state: the planned window already recorded in ' + statePath
             + ' was ignored (' + verdict.reason + '), so a fresh window was computed from the baseline '
@@ -657,9 +679,10 @@ function main() {
   // the (date, title) key by design. Either way an entry already held for this
   // date with this title is already covered, so it is kept once rather than
   // appended again. That key is the two stored fields the index is read by, and
-  // only entries already in the state are matched - the incoming batch is never
-  // compared with itself, so a line the Markdown repeats inside one run is still
-  // appended as many times as it is written.
+  // an entry is compared against BOTH the pre-existing index and the entries this
+  // same batch already appended - one batch that carries a line twice used to
+  // append it twice, so the (date,title) index could not be read as "one entry
+  // per story per day".
   const held = new Set(items.map((it) => String(it.date || '') + '\u0000' + String(it.title || '')));
   let alreadyHeld = 0;
   for (const item of incoming) {
@@ -676,10 +699,12 @@ function main() {
       date: lastBriefingDate,
       lastSeen: nowIso,
     };
-    if (held.has(entry.date + '\u0000' + entry.title)) {
+    const key = entry.date + '\u0000' + entry.title;
+    if (held.has(key)) {
       alreadyHeld++;
       continue;
     }
+    held.add(key);
     items.push(entry);
   }
   if (alreadyHeld) {

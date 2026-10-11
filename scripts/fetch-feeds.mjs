@@ -149,7 +149,10 @@ function curlBuffer(url, ms) {
   const seconds = String(Math.max(5, Math.ceil(ms / 1000)));
   // -f so a 4xx/5xx is an error on this transport too: when fetch is
   // unavailable curl is the only transport, and its body is not a feed.
-  return execFileSync('curl', ['-sS', '-f', '-m', seconds, '-L', '-H', 'User-Agent: Mozilla/5.0 (X11; Linux x86_64) daily-news-briefing', url], { maxBuffer: 16 * 1024 * 1024 });
+  // "--" ends the option list, so a URL that begins with a dash can never be
+  // read as a curl flag - the value names a URL or it is refused above; it is
+  // never an option.
+  return execFileSync('curl', ['-sS', '-f', '-m', seconds, '-L', '-H', 'User-Agent: Mozilla/5.0 (X11; Linux x86_64) daily-news-briefing', '--', url], { maxBuffer: 16 * 1024 * 1024 });
 }
 
 async function fetchText(url, ms) {
@@ -170,18 +173,26 @@ async function fetchText(url, ms) {
       // the body is read, so an unbounded feed cannot exhaust the run's memory.
       const declared = Number(res.headers.get('content-length'));
       if (Number.isFinite(declared) && declared > FEED_MAX_BYTES) {
-        throw new Error('feed body ' + declared + ' bytes exceeds the ' + FEED_MAX_BYTES + '-byte cap');
+        const err = new Error('feed body ' + declared + ' bytes exceeds the ' + FEED_MAX_BYTES + '-byte cap');
+        err.oversize = true;
+        throw err;
       }
       const buf = Buffer.from(await res.arrayBuffer());
       if (buf.length > FEED_MAX_BYTES) {
-        throw new Error('feed body ' + buf.length + ' bytes exceeds the ' + FEED_MAX_BYTES + '-byte cap');
+        const err = new Error('feed body ' + buf.length + ' bytes exceeds the ' + FEED_MAX_BYTES + '-byte cap');
+        err.oversize = true;
+        throw err;
       }
       return decodeBuffer(buf);
     } finally {
       clearTimeout(timer);
     }
   } catch (err) {
-    if (err && err.httpStatus) throw err;
+    // The cap is a refusal, not a transport failure: handing it to curl spent a
+    // second transfer - bounded by maxBuffer, so the run saw "spawnSync curl
+    // ENOBUFS" instead of the refusal - on a body the first transport had
+    // already refused. A refusal is surfaced as the feed's error, like fetch-page.
+    if (err && (err.httpStatus || err.oversize)) throw err;
     return decodeBuffer(curlBuffer(url, ms));
   }
 }
@@ -267,6 +278,16 @@ async function main() {
     }
   }
   const extra = arg('--feeds', '').split(',').map((s) => s.trim()).filter(Boolean);
+  // A --feeds value that is not http(s) cannot be fetched by either transport,
+  // and one beginning with a dash would otherwise reach curl as an option: the
+  // scheme check is the same one fetch-page.mjs applies to its URL arguments.
+  for (const url of extra) {
+    if (!/^https?:\/\//i.test(url)) {
+      process.stderr.write('fetch-feeds: --feeds value "' + url
+        + '" is not an http(s) URL; pass the feed\'s absolute https:// or http:// address\n');
+      process.exit(2);
+    }
+  }
 
   // --only names the feeds for this run: the default pool is skipped, so a run
   // (or a test) can exercise one feed without fetching every configured one.

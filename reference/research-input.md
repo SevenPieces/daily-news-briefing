@@ -134,6 +134,9 @@ coverage note can say so honestly:
   `failures`, `unionNote`, `gates`, `blockedWireResolutions`, `archiveAttempts`)
   are unchanged; `blockedWireResolutions` and `archiveAttempts` are written as
   empty arrays when the run probed nothing - never omitted, never null.
+  `failures[]` carries only the fetches that did not answer 200 or errored. Every
+  entry carries `kind`, either `article` or `probe`.
+  A 200 non-article page (a section, index or blocking page) belongs in `nonArticlePageFetches`, never in `failures[]`.
 - **Archive attempts** - every blocked wire URL probed for a snapshot and what
   each probe answered, so Step 4b's archive rule leaves a trace. Either probe
   counts: the `https://web.archive.org/web/2/<url>` read or the

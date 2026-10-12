@@ -20,7 +20,7 @@
 
 import { closeSync, constants as fsConstants, fstatSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
-import { describeRefusals, gateVerdict, readHeading, titleHeading } from './lib/sections.mjs';
+import { contentLines, describeRefusals, gateVerdict, readHeading, titleHeadingBeyondColumns } from './lib/sections.mjs';
 
 const MAX_WINDOW_HOURS = 72;
 const FIRST_RUN_HOURS = 24;
@@ -104,29 +104,33 @@ const ANY_DEPTH = Number.POSITIVE_INFINITY;
  * section contract took whole sections away: the title, and the sections that
  * are still there, are what identify the document.
  *
- * F14-3: the title reader normalises up to three columns of indentation and
- * answers null beyond them - four or more columns is CommonMark's indented code
- * block - so a refused document whose title sits in four columns was not
- * identified as a briefing at all, the guard read nothing, and the run was
- * RECORDED while gateVerdict() refused it for exactly that indentation
- * (indented-structure). The gate refusal is what decides whether the guard may
- * be blind: the document the gates rule on is the document the guard must rule
- * on too, so a title line in four or more columns is still this document's title
- * to the guard, and the whole verdict on the document then governs the record. A
- * document with no title at all is decided by the second expression below, not
- * here.
+ * F14-3: the shared title reader (lib/sections.mjs titleHeading) normalises up
+ * to three columns of indentation and answers null beyond them - four or more
+ * columns is CommonMark's indented code block - so a refused document whose
+ * title sits in four columns was not identified as a briefing at all, the guard
+ * read nothing, and the run was RECORDED while gateVerdict() refused it for
+ * exactly that indentation (indented-structure). The gate refusal is what
+ * decides whether the guard may be blind: the document the gates rule on is the
+ * document the guard must rule on too, so a title line in four or more columns
+ * is still this document's title to the guard, and the whole verdict on the
+ * document then governs the record. The guard therefore asks
+ * titleHeadingBeyondColumns() - the SAME prefix normalisation as the shared
+ * reader, no column bound - so the tolerance begins at the first column the
+ * bounded reader drops and does not end. A document with no title at all is
+ * decided by the second expression below, not here.
  */
 function isBriefingDocument(text) {
   const sections = [];
   let title = false;
-  for (const line of String(text).split(/\r?\n/)) {
-    // THE title reader (lib/sections.mjs titleHeading), whose prefix
-    // normalisation - a UTF-8 BOM, the ECMAScript white-space set and up to
-    // three columns of indentation - is the one both gates and the renderer
-    // already read a document's title with. The private /^#\s+\S/ test this
-    // replaced saw only a column-zero title, so a gate-refused briefing whose
-    // title was BOM-prefixed, indented one to three columns, or NBSP-prefixed
-    // was not seen as a briefing and was RECORDED (V1).
+  for (const line of contentLines(text)) {
+    // THE title reader (lib/sections.mjs titleHeadingBeyondColumns), the SAME
+    // prefix normalisation the shared titleHeading() uses - a UTF-8 BOM, the
+    // ECMAScript white-space set and indentation, with the >3-column bound
+    // removed - so a title the shared bounded reader answers null for, this one
+    // still reads. The private /^#\s+\S/ test V1 replaced saw only a
+    // column-zero title, and the private leadingColumns()/titleIndentedBeyondReader()
+    // pair F14-3 added could not see past a BOM or an NBSP at all; both are
+    // gone, and one shared reader answers for every prefix and every depth.
     // The title and the sections are read from the SAME line independently: the
     // title line is the only line that can set the flag, and every line but it
     // (an H1 is not a section) is offered to the section reader. F14-3: the two
@@ -135,7 +139,7 @@ function isBriefingDocument(text) {
     // the branch below never ran again, so an indented-title document collected
     // no section at all and the guard saw no briefing while gateVerdict()
     // refused the document.
-    if (titleHeading(line) !== null || titleIndentedBeyondReader(line) !== null) {
+    if (titleHeadingBeyondColumns(line) !== null) {
       if (!title) title = true;
       continue;
     }
@@ -228,36 +232,6 @@ const CONTRACT_SECTION_NAMES = new Set([
  * document from the delivered history beside it.
  */
 const DATED_BRIEFING_NAME = /^briefing-(\d{4}-\d{2}-\d{2})\.[mM][dD]$/;
-
-/**
- * The columns of indentation a line carries before its first non-space,
- * non-tab character. A tab counts one column, exactly as the gates' own
- * indentColumns() does.
- */
-function leadingColumns(line) {
-  let columns = 0;
-  for (const ch of String(line)) {
-    if (ch === ' ' || ch === '\t') columns++;
-    else break;
-  }
-  return columns;
-}
-
-/**
- * The title line the SHARED readers normalise away entirely, or null: a "# "
- * line behind four or more columns of indentation, which contentLine() reads as
- * CommonMark's indented code block and titleHeading() therefore answers null
- * for. F14-3: the guard must not be blinded by a document gateVerdict() refuses
- * for that very indentation, so this is the same title read with one column of
- * tolerance more - and no further than the gates refuse.
- */
-function titleIndentedBeyondReader(line) {
-  const text = String(line);
-  if (leadingColumns(text) < 4) return null;
-  const trimmed = text.replace(/^[ \t]+/, '').replace(/\s+$/, '');
-  const m = /^#\s+(.*)$/.exec(trimmed);
-  return m ? m[1].trim() : null;
-}
 
 /**
  * Whether a path names a regular file once a symbolic link is followed. A

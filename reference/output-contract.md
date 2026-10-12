@@ -545,7 +545,7 @@ document carries the identical causes whether its title sits in three columns or
 in four. What the gates refuse in that shape is the document's own structure
 indented into a code block. The measure is CommonMark's: up to three columns of
 indentation are not content, and four or more is an indented code block. The
-guard's title reader carries that same measure one column further, so a title
+guard's title reader applies that same measure with no column bound: the tolerance begins at the first column the shared readers drop and is not bounded above, so a title
 the shared readers answer null for, the guard still reads. An absent title is not
 a gate refusal either: the gates do not require a title at all, and a clean
 document with its `# ` line removed gives no cause. What the guard does with a

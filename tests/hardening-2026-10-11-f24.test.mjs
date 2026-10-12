@@ -1,0 +1,529 @@
+// Hardening 2026-10-11 - independent test design, F24 batch (findings-driven).
+//
+// Revision under test: 7e166cb (branch harden/2026-10-11); the suite is
+// 535 pass / 0 fail there. Every case below states the property the fix in
+// .hardening/fix-round-11-mandate.md must deliver and is written to FAIL where
+// that property does not hold.
+//
+//   F-24-1 [MEDIUM, fail-open] isBriefingDocument() (scripts/update-state.mjs:119)
+//          splits the document with String(text).split(/\r?\n/), which does NOT
+//          match a lone \r, so a document written with lone-CR line endings
+//          collapses to ONE line. The title branch (:138) reads the H1 at the
+//          head of that one line, sets title = true and continues, so sections[]
+//          stays EMPTY and the shape test takes the title-present branch
+//          (contractSections >= 1 || sections.length >= 2), which is false.
+//          isBriefingDocument() therefore answers "not the run's document" for a
+//          document BOTH gates refuse - gateVerdict() -> refusalProblems() ->
+//          lineEndingProblems() names it lone-carriage-return - and the run is
+//          RECORDED (exit 0, lastBriefingDate advanced) where the same document
+//          with LF or CRLF endings is refused at exit 2. Only the line
+//          terminator differs; no content is removed. Measured at 7e166cb:
+//            refused, LF      exit 2  not recorded  (control)
+//            refused, CRLF    exit 2  not recorded  (control)
+//            refused, lone-CR exit 0  RECORDED, lastBriefingDate 2026-10-11 -> 2026-10-12
+//            clean,   lone-CR exit 0  RECORDED  (the clean fixture is gate-refused
+//                                              too: lone-carriage-return among 9 causes)
+//          Property: the guard must READ the document's content lines, however
+//          the line breaks are spelled, so the gates' verdict governs the record.
+//
+//   F-24-2 [LOW] leadingColumns() (:237) breaks on the FIRST character, so a BOM
+//          or an NBSP before the indentation measures ZERO columns; the private
+//          titleIndentedBeyondReader() (:254) requires >= 4 columns and answers
+//          null; and the shared contentLine() (scripts/lib/sections.mjs:181)
+//          SKIPS that character without consuming a column and then applies its
+//          own > 3 bound, so titleHeading() answers null as well. A refused
+//          document reduced to TWO counted "## " headings - below the ratified
+//          floor of 3, so the title-less path cannot read it - is therefore
+//          RECORDED with 31 gate causes when its H1 sits at BOM+4, BOM+8 or
+//          NBSP+4 columns, while the same document with its H1 at 0, 3, 4, 8 or
+//          40 columns or behind 1 tab is refused at exit 2. Measured at 7e166cb:
+//            H1 at 0 / 1 / 2 / 3 columns   exit 2   (the shared reader reads it)
+//            H1 at 4 / 8 / 40 / 1 tab      exit 2   (the PRIVATE reader reads it)
+//            H1 at BOM+4 / BOM+8 / NBSP+4  exit 0   RECORDED, 31 causes
+//          Property: the guard's title reader must run the SHARED prefix
+//          normalisation (space and tab consume a column; every other ECMAScript
+//          white-space code point is skipped without consuming one) with NO
+//          column bound, so a title the bounded shared reader answers null for is
+//          still read.
+//
+//   RATIFIED boundaries, pinned so the fix cannot move them silently: a
+//          TITLE-LESS document with 0 or 2 counted "## " sections is not the
+//          run's document and is RECORDED (with 22 and 31 gate causes
+//          respectively), with exactly 3 it is read and REFUSED (15 causes), and
+//          a title-less document whose seven "## " headings were all DEMOTED to
+//          "### " is likewise RECORDED (29 causes). This is the floor of 3's
+//          accepted price, not a defect.
+//
+// WHY THESE ASSERTIONS ARE ABOUT THE GUARD'S READING, NOT AN EXIT CODE.
+// The refused cases assert ALL of: exit 2; the state file's bytes unchanged; and
+// the refusal message naming the run's OWN document path ("refusing to record
+// the run: the briefing <path> does not match the output contract"). That
+// message is printed at update-state.mjs:1688 by the loop that runs ONLY over
+// the candidate list isBriefingDocument() selected, so it cannot appear unless
+// the guard read this document. Each case ALSO asserts, before the run, the
+// fixture's shape through the same heading reader the guard uses (2 counted "## "
+// headings for F-24-2, so the title-less floor of 3 cannot be the path that read
+// it; 0 / 2 / 3 for the floor boundary), so a case cannot pass for an unrelated
+// reason. assertVerdictCase() rejects every status but 0 and 2, so a usage error
+// or the future-mark check cannot make a case pass either.
+//
+// THE PINS MUST NOT IMPORT A NEW EXPORT. .hardening/fix-round-11-mandate.md adds
+// contentLines() to scripts/lib/sections.mjs and a shared unbounded title reader.
+// This file deliberately imports NEITHER: a pin that imported one would fail to
+// LOAD at 7e166cb (the export does not exist there), and every case would be red
+// for a module error instead of for the defect it names. This file carries its
+// own content-splitter (contentLines below) that implements the fixing rule
+// /\r\n|\r|\n/, and asserts the guard's reading through the shipped CLI.
+//
+// Every assertion executes the real CLI and reads the artefact it may have
+// produced (exit code, the state-file bytes, the refusal text). Scratch
+// directories come from tests/helpers.mjs tempDir() (os.tmpdir()); the run's own
+// document sits at the run date's contract name in $OUT, so the own-name probe
+// reads it and the F11-3 "one directory over" arm is not in play.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { SKILL_ROOT, runScript, tempDir, writeJson, writeText } from "./helpers.mjs";
+import { state } from "./fixtures.mjs";
+import { gateVerdict, readHeading } from "../scripts/lib/sections.mjs";
+
+const RUN_DATE = "2026-10-12";
+const FLOOR = "2026-10-11"; // the state's lastBriefingDate in every layout below
+const BASE = readFileSync(join(SKILL_ROOT, "examples", "sample-briefing.md"), "utf8");
+
+// ---------------------------------------------------------------------------
+// Fixtures and helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * A briefing BOTH gates refuse, on a rule the whole gate verdict carries: the
+ * outlet is cited with m.gmw.cn while its Sources line points at
+ * totally.example. The same mutation hardening-2026-10-11-f14/g19/g20 use.
+ */
+function refusedBriefing() {
+  let text = BASE.split("EXAMPLE TECH").join("\u5149\u660e\u7f51");
+  text = text.split("https://example.com/f").join("https://m.gmw.cn/story-1");
+  const from = "- \u5149\u660e\u7f51 - https://m.gmw.cn/story-1";
+  const to = "- \u5149\u660e\u7f51 - https://totally.example/other";
+  assert.ok(text.includes(from), "fixture premise: the \u5149\u660e\u7f51 Sources line must carry the cited host");
+  return text.split(from).join(to);
+}
+
+/**
+ * The fixing reader's own rule, carried HERE and not imported: a lone CR IS a
+ * line break for reading a document's content. A pin must load at 7e166cb, where
+ * scripts/lib/sections.mjs exports no such function.
+ */
+const contentLines = (md) => String(md).split(/\r\n|\r|\n/);
+
+/** The bytes a string writes, and how many of them are CR and LF. */
+function terminatorCounts(md) {
+  let cr = 0;
+  let lf = 0;
+  for (const b of Buffer.from(md, "utf8")) { if (b === 13) cr++; if (b === 10) lf++; }
+  return { cr, lf };
+}
+
+/** The first n bytes of a string, as numbers: the byte-level fixture premise. */
+const headBytes = (md, n) => [...Buffer.from(md, "utf8").subarray(0, n)];
+
+/** Premise: gateVerdict() refuses a document, so recording it below is a fail-open. */
+function refusedByVerdict(md, what) {
+  const causes = gateVerdict(md);
+  assert.ok(causes.length > 0, "fixture premise: " + what + " must be refused by gateVerdict(), so a recorded run"
+    + " below is a fail-open. gateVerdict returned no cause.");
+  return causes.length;
+}
+
+/** Premise: gateVerdict() accepts a document, so refusing a run over it is over-refusal. */
+function acceptedByVerdict(md, what) {
+  const causes = gateVerdict(md);
+  assert.equal(causes.length, 0, "fixture premise: " + what + " must be ACCEPTED by gateVerdict(), so a refusal"
+    + " below would not be about the document under test. Causes: " + causes.map((c) => c.kind || c).join(", "));
+}
+
+const CONTRACT_SECTION_NAMES = new Set([
+  "top stories", "\u4eca\u65e5\u8981\u95fb", "global", "china", "\u4e2d\u56fd", "watchlist", "\u6301\u7eed\u5173\u6ce8", "\u89c2\u5bdf",
+  "market snapshot", "\u5e02\u573a\u5feb\u7167", "coverage note", "\u8986\u76d6\u8bf4\u660e", "sources", "\u6765\u6e90",
+]);
+
+/**
+ * The record guard's OWN vocabulary, recomputed here as a FIXTURE PREMISE: the
+ * "## " section headings of a document, counted through the same shared reader
+ * the guard uses, on the content lines the fixing reader will see.
+ */
+function guardShape(doc) {
+  const sections = [];
+  for (const line of contentLines(doc)) {
+    const heading = readHeading(line) || readHeading(line.replace(/^\uFEFF+/, "").replace(/^[ \t]+/, ""));
+    if (heading && heading.level === 2) sections.push(heading.text);
+  }
+  return {
+    headings: sections.length,
+    contractSections: sections.filter((text) =>
+      CONTRACT_SECTION_NAMES.has(text.split("/")[0].trim().toLowerCase())).length,
+  };
+}
+
+/** The same document with every "## " heading after the first keep demoted to "### ". */
+function demoteAfter(doc, keep) {
+  let n = 0;
+  return doc.split("\n").map((line) => {
+    if (!/^## /.test(line)) return line;
+    n++;
+    return n <= keep ? line : line.replace(/^## /, "### ");
+  }).join("\n");
+}
+
+/** The same document with every "## " heading line deleted. */
+const deleteH2 = (doc) => doc.split("\n").filter((line) => !/^## /.test(line)).join("\n");
+
+/** The same document with its H1 title line removed entirely. */
+function withoutTitle(doc) {
+  const lines = doc.split("\n");
+  assert.match(lines[0], /^# /, "fixture premise: the first line must be the H1 title");
+  return lines.slice(1).join("\n");
+}
+
+/**
+ * A run laid out the way the skill documents it: OUT holds the run's items,
+ * state and document; STAGE holds the run-start mark. extras maps a path
+ * relative to the run root to its text.
+ */
+function makeRun(t, prefix, { extras = {}, lastBriefingDate = FLOOR } = {}) {
+  const root = tempDir(t, prefix);
+  const out = join(root, "out");
+  const stage = join(root, "stage");
+  mkdirSync(out, { recursive: true });
+  mkdirSync(stage, { recursive: true });
+  const runStart = writeText(join(stage, ".run-start"), "");
+  const itemsPath = writeJson(join(out, ".items.json"), []);
+  const statePath = writeJson(join(out, "briefing-state.json"), state({ lastBriefingDate }));
+  for (const [rel, spec] of Object.entries(extras)) {
+    const p = join(root, rel);
+    mkdirSync(join(p, ".."), { recursive: true });
+    writeText(p, spec);
+  }
+  const before = readFileSync(statePath);
+  return {
+    root, out, stage, runStart, itemsPath, statePath, beforeBytes: before.length,
+    recorded: () => !before.equals(readFileSync(statePath)),
+    lastBriefingDate: () => JSON.parse(readFileSync(statePath, "utf8")).lastBriefingDate,
+    docPath: () => join(out, "briefing-" + RUN_DATE + ".md"),
+  };
+}
+
+/** One update-state.mjs update through the shipped CLI. */
+function runUpdate(run) {
+  const r = runScript("update-state.mjs", ["update", "--state", run.statePath, "--items", run.itemsPath,
+    "--out", run.statePath, "--run-start", run.runStart, "--date", RUN_DATE]);
+  return {
+    status: r.status, stderr: r.stderr, stdout: r.stdout,
+    recorded: run.recorded(), bytesBefore: run.beforeBytes, bytesAfter: readFileSync(run.statePath).length,
+  };
+}
+
+function updateDump(r) {
+  return "update-state exit " + r.status + " | state bytes " + r.bytesBefore + " -> " + r.bytesAfter
+    + " | recorded: " + r.recorded + "\n  stderr: "
+    + r.stderr.trim().split("\n").slice(0, 2).join("\n  ");
+}
+
+/**
+ * Fixture premise: the invocation reached the record guard's own decision. Any
+ * other exit - 1 for a missing flag, 3 for the future-mark check - means the
+ * layout is wrong and the case would pass for a reason unrelated to the guard.
+ */
+function assertVerdictCase(upd, what) {
+  assert.ok(upd.status === 0 || upd.status === 2, "fixture premise: " + what + " must be decided by the record guard"
+    + " (exit 0 or 2), not stopped earlier. Observed: " + updateDump(upd));
+}
+
+/**
+ * THE GUARD'S READING: the refusal is the record guard's own, and it names the
+ * document the guard read. update-state.mjs:1688 prints this message inside the
+ * loop over the candidate list isBriefingDocument() selected, so it cannot
+ * appear for a document the guard did not read.
+ */
+function refusalNamesDocument(upd, docPath) {
+  return upd.stderr.includes("refusing to record the run")
+    && upd.stderr.includes(docPath)
+    && upd.stderr.includes("does not match the output contract");
+}
+
+/** One refused case: exit 2, nothing written, the refusal naming THIS document. */
+function refusedCaseEntry(c, upd, run) {
+  const docPath = run.docPath();
+  const bad = [];
+  if (upd.status !== 2) bad.push("exit " + upd.status + " (expected 2)");
+  if (upd.recorded) bad.push("the state file was WRITTEN");
+  if (!refusalNamesDocument(upd, docPath)) bad.push("the refusal did not name " + docPath
+    + " as the document the guard read");
+  if (run.lastBriefingDate() !== FLOOR) bad.push("lastBriefingDate moved " + FLOOR + " -> " + run.lastBriefingDate());
+  return bad.length === 0 ? null
+    : "[" + c.name + "] " + bad.join("; ") + "\n  document: " + docPath
+      + "\n  " + updateDump(upd).split("\n").join("\n  ");
+}
+
+/** One recorded case: exit 0, the state written, lastBriefingDate advanced. */
+function recordedCaseEntry(c, upd, run) {
+  const bad = [];
+  if (upd.status !== 0) bad.push("exit " + upd.status + " (expected 0)");
+  if (!upd.recorded) bad.push("the state file was NOT written");
+  if (run.lastBriefingDate() !== RUN_DATE) bad.push("lastBriefingDate is " + run.lastBriefingDate()
+    + ", expected " + RUN_DATE);
+  return bad.length === 0 ? null
+    : "[" + c.name + "] " + bad.join("; ") + "\n  document: " + run.docPath()
+      + "\n  " + updateDump(upd).split("\n").join("\n  ");
+}
+
+// ===========================================================================
+// F-24-1 [MEDIUM, fail-open] - lone-CR line endings. A document BOTH gates
+// refuse is RECORDED because the guard's split(/\r?\n/) never matches a lone CR
+// and the whole document collapses to one line.
+// ===========================================================================
+
+test("F-24-1 [MEDIUM]: a refused document must not be recorded when it is spelled with lone-CR line endings", (t) => {
+  const refused = refusedBriefing();
+  const causes = refusedByVerdict(refused, "the refused fixture");
+  const loneCr = refused.replace(/\n/g, "\r");
+  const crlf = refused.replace(/\n/g, "\r\n");
+  // The title line keeps an LF; every other break is a lone CR. A fix that
+  // special-cases "a document with no LF at all" would pass the two cases above
+  // and fail this one.
+  const mixed = refused.split("\n")[0] + "\n" + refused.split("\n").slice(1).join("\r");
+
+  // FIXTURE PREMISE, byte level: the same content, spelled with CR only.
+  const lfBreaks = terminatorCounts(refused);
+  assert.equal(lfBreaks.cr, 0, "fixture premise: the refused fixture must be LF-only");
+  assert.ok(lfBreaks.lf > 0, "fixture premise: the refused fixture must carry line breaks");
+  assert.deepEqual(terminatorCounts(loneCr), { cr: lfBreaks.lf, lf: 0 },
+    "fixture premise: the lone-CR document must carry exactly as many CRs as the LF control carries LFs, and no LF");
+  assert.deepEqual(contentLines(loneCr), refused.split("\n"),
+    "fixture premise: the lone-CR document must read as the SAME lines as the LF control - only the terminator differs,"
+    + " no content is removed");
+  // FIXTURE PREMISE, the mechanism: these bytes are ONE line to the guard's old
+  // split and a whole briefing to the fixing reader.
+  assert.equal(loneCr.split(/\r?\n/).length, 1,
+    "fixture premise: the lone-CR bytes must collapse to a single line under split(/\\r?\\n/) - that collapse is the defect");
+  assert.equal(contentLines(loneCr).length, refused.split("\n").length,
+    "fixture premise: the fixing reader must still see every line of the document");
+
+  const cases = [
+    { name: "control: the refused document with LF endings", md: refused, expect: 2 },
+    { name: "control: the refused document with CRLF endings", md: crlf, expect: 2 },
+    { name: "the refused document with lone-CR endings", md: loneCr, expect: 2 },
+    { name: "the refused document with its title line LF and every other break CR", md: mixed, expect: 2 },
+  ];
+
+  const failures = [];
+  for (const c of cases) {
+    assert.deepEqual(contentLines(c.md), refused.split("\n"),
+      "fixture premise: [" + c.name + "] must carry the same content lines as the LF control");
+    const run = makeRun(t, "dnb-f24-lonecr-", {
+      extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: c.md },
+    });
+    const upd = runUpdate(run);
+    assertVerdictCase(upd, "[" + c.name + "] the run");
+    const entry = refusedCaseEntry(c, upd, run);
+    if (entry) failures.push(entry);
+  }
+  assert.equal(failures.length, 0, "isBriefingDocument() splits the document with String(text).split(/\\r?\\n/), which"
+    + " does NOT match a lone \\r, so a document written with lone-CR line endings collapses to ONE line; the title"
+    + " branch reads the H1 at the head of that line, sets title = true and continues, sections[] stays empty, and the"
+    + " shape test's title-present branch (contractSections >= 1 || sections.length >= 2) is false. The guard therefore"
+    + " answers \"not the run's document\" for a document BOTH gates refuse - gateVerdict() -> refusalProblems() ->"
+    + " lineEndingProblems() names it lone-carriage-return - and the run is RECORDED while the same document with LF"
+    + " or CRLF endings is refused. The document the gates rule on is the document the guard must rule on too, so the"
+    + " refusal must name the run's own document and nothing may be written. The refused fixture carries " + causes
+    + " gate cause(s). " + failures.length + " of " + cases.length + " case(s) did not hold:\n\n" + failures.join("\n\n"));
+});
+
+test("F-24-1 [MEDIUM]: a CLEAN document spelled with lone-CR endings is refused by the gates, not recorded", (t) => {
+  acceptedByVerdict(BASE, "the clean fixture with LF endings");
+  const cleanLoneCr = BASE.replace(/\n/g, "\r");
+  const cleanCrlf = BASE.replace(/\n/g, "\r\n");
+  const causes = gateVerdict(cleanLoneCr);
+  assert.ok(causes.some((p) => p.kind === "lone-carriage-return"),
+    "fixture premise: gateVerdict() must name lone-carriage-return on the lone-CR spelling, so a recorded run below"
+    + " is a fail-open. Kinds: " + [...new Set(causes.map((p) => p.kind))].join(", "));
+
+  const lfBreaks = terminatorCounts(BASE);
+  assert.deepEqual(terminatorCounts(cleanLoneCr), { cr: lfBreaks.lf, lf: 0 },
+    "fixture premise: the clean lone-CR document must carry exactly as many CRs as the LF control carries LFs, no LF");
+  assert.deepEqual(contentLines(cleanLoneCr), BASE.split("\n"),
+    "fixture premise: only the terminator differs from the clean LF control - no content is removed");
+
+  const cases = [
+    { name: "control: the clean document with LF endings", md: BASE, expect: 0 },
+    { name: "control: the clean document with CRLF endings", md: cleanCrlf, expect: 0 },
+    { name: "the clean document with lone-CR endings", md: cleanLoneCr, expect: 2 },
+  ];
+
+  const failures = [];
+  for (const c of cases) {
+    const run = makeRun(t, "dnb-f24-clean-", {
+      extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: c.md },
+    });
+    const upd = runUpdate(run);
+    assertVerdictCase(upd, "[" + c.name + "] the run");
+    const entry = c.expect === 2 ? refusedCaseEntry(c, upd, run) : recordedCaseEntry(c, upd, run);
+    if (entry) failures.push(entry);
+  }
+  assert.equal(failures.length, 0, "the same clean document records with LF and CRLF endings and was RECORDED with"
+    + " lone-CR endings (F-24-1: the guard's split collapses it to one line), yet gateVerdict() REFUSES the lone-CR"
+    + " spelling and names lone-carriage-return: a document the gates refuse must not be recorded, however its line"
+    + " breaks are spelled. (The clean fixture is the shipped example; with LF or CRLF it has ZERO gate causes, so the"
+    + " two controls must keep recording - the fix must not make a clean LF/CRLF run refuse.) "
+    + failures.length + " of " + cases.length + " case(s) did not hold:\n\n" + failures.join("\n\n"));
+});
+
+// ===========================================================================
+// F-24-2 [LOW] - a title behind a BOM or an NBSP before the indentation. The
+// document is reduced to TWO counted "## " headings, below the ratified floor of
+// 3, so the ONLY path that can make isBriefingDocument() read it is the title
+// branch. The 4/8/40-column and 1-tab forms are the reach controls: they are
+// read TODAY by the private titleIndentedBeyondReader(), so a fix that deletes
+// that reader without shipping a shared unbounded replacement flips them to
+// RECORDED (verified by mutation in the design artefact).
+// ===========================================================================
+
+test("F-24-2 [LOW]: a refused document with two counted sections must be read when its title sits behind a BOM, an NBSP, or any number of columns", (t) => {
+  const refused = refusedBriefing();
+  refusedByVerdict(refused, "the refused fixture");
+  const body = withoutTitle(demoteAfter(refused, 2)); // below the floor of 3 counted "## " headings
+  const title = refused.split("\n")[0];
+
+  const shapeBaseline = guardShape(body);
+  assert.equal(shapeBaseline.headings, 2, "fixture premise: the 2-section fixture must carry exactly two counted"
+    + " \"## \" headings, so the title-less floor of 3 CANNOT be the path that reads it. Observed: "
+    + JSON.stringify(shapeBaseline));
+  assert.ok(shapeBaseline.contractSections >= 1, "fixture premise: the 2-section fixture must carry at least one"
+    + " contract section name, so the title branch is observable at all. Observed: " + JSON.stringify(shapeBaseline));
+
+  const spellings = [
+    { name: "no title line at all (baseline: below the floor)", prefix: null, expect: 0 },
+    { name: "the title at 0 columns", prefix: "", expect: 2 },
+    { name: "the title at 1 column", prefix: " ", expect: 2 },
+    { name: "the title at 2 columns", prefix: "  ", expect: 2 },
+    { name: "the title at 3 columns", prefix: "   ", expect: 2 },
+    { name: "the title at 4 columns", prefix: "    ", expect: 2 },
+    { name: "the title at 8 columns", prefix: " ".repeat(8), expect: 2 },
+    { name: "the title at 40 columns", prefix: " ".repeat(40), expect: 2 },
+    { name: "the title behind 1 tab", prefix: "\t", expect: 2 },
+    { name: "the title behind a BOM and 4 columns", prefix: "\uFEFF    ", expect: 2 },
+    { name: "the title behind a BOM and 8 columns", prefix: "\uFEFF" + " ".repeat(8), expect: 2 },
+    { name: "the title behind an NBSP and 4 columns", prefix: "\u00A0    ", expect: 2 },
+  ];
+
+  const failures = [];
+  for (const c of spellings) {
+    const md = c.prefix === null ? body : c.prefix + title + "\n" + body;
+    refusedByVerdict(md, "[" + c.name + "] the document");
+    const shape = guardShape(md);
+    assert.equal(shape.headings, 2, "fixture premise: [" + c.name + "] must still carry exactly two counted \"## \""
+      + " headings (the title is not one), so the floor of 3 cannot read it. Observed: " + JSON.stringify(shape));
+
+    // BYTE PREMISE for the two spellings this finding is about.
+    if (c.prefix !== null && c.prefix.startsWith("\uFEFF")) {
+      assert.deepEqual(headBytes(md, 3), [0xEF, 0xBB, 0xBF],
+        "fixture premise: [" + c.name + "] must begin with the three UTF-8 BOM bytes EF BB BF");
+    }
+    if (c.prefix !== null && c.prefix.startsWith("\u00A0")) {
+      assert.deepEqual(headBytes(md, 2), [0xC2, 0xA0],
+        "fixture premise: [" + c.name + "] must begin with the two UTF-8 NBSP bytes C2 A0");
+    }
+
+    const run = makeRun(t, "dnb-f24-title-", {
+      extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: md },
+    });
+    const upd = runUpdate(run);
+    assertVerdictCase(upd, "[" + c.name + "] the run");
+    const entry = c.expect === 2 ? refusedCaseEntry(c, upd, run) : recordedCaseEntry(c, upd, run);
+    if (entry) failures.push(entry);
+  }
+  assert.equal(failures.length, 0, "the guard's title reader must run the SAME prefix normalisation as the shared"
+    + " contentLine() - a space or a tab consumes one column, every other ECMAScript white-space code point (the BOM,"
+    + " the NBSP, U+3000, ...) is skipped WITHOUT consuming a column - and it must apply NO column bound. Today the"
+    + " private leadingColumns() breaks on the first character after a BOM/NBSP, measures ZERO columns, and"
+    + " titleIndentedBeyondReader() answers null; the shared contentLine() skips that character and then refuses the"
+    + " four columns it counted, so titleHeading() answers null too. A refused document reduced to two counted \"## \""
+    + " headings - below the ratified floor of 3, so the title-less path cannot read it - is then RECORDED with 31 gate"
+    + " causes while the identical document with its title at 0, 1, 2, 3, 4, 8 or 40 columns or behind 1 tab is"
+    + " refused. The 4/8/40-column and 1-tab cases are the reach controls for the private reader's DELETION. "
+    + failures.length + " of " + spellings.length + " case(s) did not hold:\n\n" + failures.join("\n\n"));
+});
+
+// ===========================================================================
+// THE RATIFIED FLOOR AND ITS SHADOW - pinned deliberately, not by accident.
+// A title-less document with fewer than three counted "## " sections is NOT the
+// run's document and is RECORDED, however those sections went missing; with
+// exactly three it IS read and the gates' refusal governs. This is the accepted
+// price (fix-round-9/10 mandates), not a defect to patch.
+// ===========================================================================
+
+test("RATIFIED FLOOR [boundary]: a title-less document records with 0 and with 2 counted sections, and is refused with exactly 3", (t) => {
+  const refused = refusedBriefing();
+  refusedByVerdict(refused, "the refused fixture");
+
+  const cases = [
+    { name: "title-less, 0 counted sections (every \"## \" line deleted)", md: withoutTitle(deleteH2(refused)),
+      headings: 0, expect: 0 },
+    { name: "title-less, exactly 2 counted sections", md: withoutTitle(demoteAfter(refused, 2)),
+      headings: 2, expect: 0 },
+    { name: "title-less, exactly 3 counted sections", md: withoutTitle(demoteAfter(refused, 3)),
+      headings: 3, expect: 2 },
+  ];
+
+  const failures = [];
+  for (const c of cases) {
+    const causes = refusedByVerdict(c.md, "[" + c.name + "] the document");
+    const shape = guardShape(c.md);
+    assert.equal(shape.headings, c.headings, "fixture premise: [" + c.name + "] must carry exactly " + c.headings
+      + " counted \"## \" headings, so it sits on the side of the floor of 3 that the case claims. Observed: "
+      + JSON.stringify(shape) + "\n" + c.md.slice(0, 200));
+    const run = makeRun(t, "dnb-f24-floor-", {
+      extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: c.md },
+    });
+    const upd = runUpdate(run);
+    assertVerdictCase(upd, "[" + c.name + "] the run");
+    const entry = c.expect === 2 ? refusedCaseEntry(c, upd, run) : recordedCaseEntry(c, upd, run);
+    if (entry) failures.push(entry + "\n  gate causes: " + causes);
+  }
+  assert.equal(failures.length, 0, "THE FLOOR OF 3 IS RATIFIED: a title-less document with fewer than three"
+    + " counted \"## \" sections is not the run's document and the run RECORDS (the accepted price), and with exactly"
+    + " three it is read so the gates' refusal governs. This pin exists so the boundary cannot drift silently in"
+    + " either direction while F-24-1 and F-24-2 are fixed. "
+    + failures.length + " of " + cases.length + " case(s) did not hold:\n\n" + failures.join("\n\n"));
+});
+
+test("RATIFIED DEMOTION [boundary]: a title-less document whose seven \"## \" headings were demoted to \"### \" records with 29 causes", (t) => {
+  const refused = refusedBriefing();
+  refusedByVerdict(refused, "the refused fixture");
+  const demoted = withoutTitle(demoteAfter(refused, 0));
+  const h2Count = (refused.match(/^## /gm) || []).length;
+  assert.equal(h2Count, 7, "fixture premise: the refused fixture must carry seven \"## \" headings, because this pin"
+    + " says ALL of them are demoted");
+  const causes = gateVerdict(demoted);
+  // MEASURED at 7e166cb and after the fix: the same fixture gives 29 causes. The
+  // count is a property of the shipped example, so this equality is the tripwire
+  // that fires if examples/sample-briefing.md changes under the fixture.
+  assert.equal(causes.length, 29, "fixture premise: the demoted document must be heavily refused - measured 29 gate"
+    + " causes - so recording it is the ratified price and not a clean run. Kinds: "
+    + [...new Set(causes.map((p) => p.kind))].sort().join(", "));
+  const shape = guardShape(demoted);
+  assert.equal(shape.headings, 0, "fixture premise: a \"### \" heading is not a counted section heading, so the"
+    + " demoted document must carry ZERO counted sections. Observed: " + JSON.stringify(shape));
+
+  const run = makeRun(t, "dnb-f24-demoted-", {
+    extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: demoted },
+  });
+  const upd = runUpdate(run);
+  assertVerdictCase(upd, "[the demoted document] the run");
+  const entry = recordedCaseEntry({ name: "title-less, all seven \"## \" demoted to \"### \"" }, upd, run);
+  assert.equal(entry, null, "A RATIFIED BOUNDARY, not a defect: counting a \"### \" heading as a briefing section"
+    + " would make every stray README's subheadings a refusal, so a title-less document whose headings were demoted"
+    + " out of the \"## \" vocabulary records with the gates' 29 causes. This pin freezes that boundary so a later"
+    + " fix cannot change it by accident.\n" + (entry || ""));
+});

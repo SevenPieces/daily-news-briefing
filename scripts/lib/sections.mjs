@@ -140,6 +140,29 @@ export function lineEndingProblems(md) {
 }
 
 /**
+ * THE content splitter: a document's lines, with every line break the format
+ * can be spelled with - CRLF, a lone CR, a lone LF - honoured as a break.
+ *
+ * TWO deliberate splittings live here, one purpose each:
+ *   * THIS one reads a document's CONTENT. A lone carriage return IS a line
+ *     break to it, so CR-only bytes are the same document - the same lines, the
+ *     same headings, the same sections - as the same content written with LF or
+ *     CRLF, and every reader that asks this function rules on that document
+ *     rather than on one collapsed line.
+ *   * lineEndingProblems() above keeps '/\r?\n/' on purpose. It exists to find
+ *     a lone CR and NAME it, and the line carrying the '\r' is where that report
+ *     lives: splitting on the lone CR there would leave no line carrying it, the
+ *     '.includes' test would never fire, and the gate would stop answering
+ *     lone-carriage-return (measured on one CR-only briefing: 1 named cause
+ *     under '/\r?\n/', 0 under this splitting).
+ * The two are not two spellings of one accident; each is the only splitting
+ * that answers its own question, so neither is derived from the other.
+ */
+export function contentLines(md) {
+  return String(md).split(/\r\n|\r|\n/);
+}
+
+/**
  * The legacy spelling of a heading's text, retained ONLY because
  * tests/sections.test.mjs imports it; no script under scripts/ calls it, and it
  * is no longer a reader of its own. Its answer is readHeading()'s - the single
@@ -163,13 +186,15 @@ export function headingText(line) {
 const ECMASCRIPT_WHITESPACE = /[\t\n\v\f\r \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]/;
 
 /**
- * The line with the prefix that is not content removed: the whole ECMAScript
- * WhiteSpace set String.prototype.trim() strips, and up to three columns of
- * indentation (a space or a tab counts one column, as it does in
- * indentColumns()). Four or more COLUMNS is CommonMark's indented code block,
- * so there is no heading there and this returns null.
+ * THE shared prefix scan: where a line's content begins, and how many
+ * indentation COLUMNS the prefix consumed. A space and a tab each consume one
+ * column (as they do in indentColumns()); every other ECMAScript WhiteSpace
+ * code point is skipped WITHOUT consuming a column - exactly what the old
+ * in-line scan did. This primitive REPORTS the measure and applies no bound of
+ * its own, so every title and heading reader starts from the same
+ * normalisation; the >3 bound belongs to contentLine() alone, the one reader
+ * that means CommonMark's indented code block.
  *
- * Every other white-space character is stripped without consuming a column.
  * The old reader stripped only ' ', '\t' and U+FEFF, while declaredSections()
  * and its siblings asked trim(): one NBSP (or U+3000, U+2009, U+2007, U+202F,
  * U+000B, U+000C, U+2028, U+2029) before "## " made the same line a heading to
@@ -177,8 +202,10 @@ const ECMASCRIPT_WHITESPACE = /[\t\n\v\f\r \u00A0\u1680\u2000-\u200A\u2028\u2029
  * structure rules were disarmed while the renderer published the heading as
  * prose. They are not indentation columns: a heading behind any number of them
  * is the heading the writer meant, so every reader sees it and may refuse it.
+ *
+ * @returns {{columns: number, index: number}}
  */
-function contentLine(line) {
+function contentPrefix(line) {
   const text = String(line);
   let i = 0;
   let columns = 0;
@@ -186,14 +213,42 @@ function contentLine(line) {
     const ch = text[i];
     if (ch === ' ' || ch === '\t') {
       columns++;
-      if (columns > 3) return null;
       i++;
       continue;
     }
     if (!ECMASCRIPT_WHITESPACE.test(ch)) break;
     i++;
   }
-  return text.slice(i);
+  return { columns, index: i };
+}
+
+/**
+ * The line with the prefix that is not content removed: contentPrefix()'s
+ * normalisation, bounded at three columns. Up to three columns of indentation
+ * are not content, and four or more COLUMNS is CommonMark's indented code
+ * block, so there is no heading there and this returns null. Every other
+ * white-space character is stripped without consuming a column.
+ */
+function contentLine(line) {
+  const text = String(line);
+  const { columns, index } = contentPrefix(text);
+  return columns > 3 ? null : text.slice(index);
+}
+
+/** A line's content with NO column bound: contentPrefix()'s own slice. */
+function bareLine(line) {
+  const text = String(line);
+  return text.slice(contentPrefix(text).index);
+}
+
+/**
+ * THE H1 test, asked of an already prefix-stripped line: "# " plus the title,
+ * or null. Both title readers below ask this one, so they cannot disagree
+ * about the text inside the columns where they overlap.
+ */
+function titleOfBareLine(bare) {
+  const m = /^#\s+(.*)$/.exec(bare.replace(/\s+$/, ''));
+  return m ? m[1].trim() : null;
 }
 
 /**
@@ -258,8 +313,32 @@ export function readHeading(line) {
 export function titleHeading(line) {
   const bare = contentLine(line);
   if (bare === null) return null;
-  const m = /^#\s+(.*)$/.exec(bare.replace(/\s+$/, ''));
-  return m ? m[1].trim() : null;
+  return titleOfBareLine(bare);
+}
+
+/**
+ * THE guard's title reader: the document's H1 read through the SAME prefix
+ * normalisation as titleHeading() - a UTF-8 BOM and the rest of the ECMAScript
+ * WhiteSpace set skipped without consuming a column, a space or a tab consuming
+ * one - and with NO column bound.
+ *
+ * The two readers differ in exactly one respect, and the difference is
+ * stated here so it cannot be read as a bounded window. titleHeading() stops
+ * at three columns because four or more is CommonMark's indented code block,
+ * which is the right bound for asking what a document's CONTENT is. It is not
+ * the right bound for this guard, whose whole job is to rule on the document
+ * the gates already refused however that document is shaped. So the tolerance
+ * here BEGINS at the first column the shared bounded reader drops - four - and
+ * is NOT bounded above: measured end-to-end through the shipped CLI, this
+ * reader identifies a refused document whose H1 sits at 4, 5, 8 and 40 columns
+ * and behind a single tab, and behind a BOM or an NBSP followed by any of those
+ * columns. Whenever the bound is not reached this returns the same text
+ * titleHeading() returns, so the two never disagree inside it.
+ *
+ * @returns {string|null} the title text, or null when the line is not an H1.
+ */
+export function titleHeadingBeyondColumns(line) {
+  return titleOfBareLine(bareLine(line));
 }
 
 /** 'top' | 'global' | 'china' | 'watch' | 'market' | 'coverage' | 'sources' | null. */

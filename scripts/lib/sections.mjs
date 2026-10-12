@@ -163,10 +163,10 @@ export function lineEndingProblems(md) {
  *
  * TWO deliberate splittings live here, one purpose each:
  *   * THIS one reads a document's CONTENT. A lone carriage return IS a line
- *     break to it, so CR-only bytes are the same document - the same lines, the
- *     same headings, the same sections - as the same content written with LF or
- *     CRLF, and every reader that asks this function rules on that document
- *     rather than on one collapsed line.
+ *     break to it, so CR-only bytes are the same document TO THIS FUNCTION and
+ *     to every reader that asks it - the same content lines, and through them
+ *     the same headings and the same sections - as the same content written
+ *     with LF or CRLF, rather than one collapsed line.
  *   * lineEndingProblems() above keeps '/\r?\n/' on purpose. It exists to find
  *     a lone CR and NAME it, and the line carrying the '\r' is where that report
  *     lives: splitting on the lone CR there would leave no line carrying it, the
@@ -175,6 +175,34 @@ export function lineEndingProblems(md) {
  *     under '/\r?\n/', 0 under this splitting).
  * The two are not two spellings of one accident; each is the only splitting
  * that answers its own question, so neither is derived from the other.
+ *
+ * ONE ASYMMETRY INSIDE THE SEVEN, stated because "the same lines" does not by
+ * itself mean "the same headings" to every reader. The set this function splits
+ * on is Unicode's mandatory breaks; the vocabulary the SHARED readers normalise
+ * with is ECMASCRIPT_WHITESPACE below, the ECMAScript WhiteSpace set - and
+ * U+0085 NEL is the ONLY one of the seven in the first and not the second:
+ * /\s/.test('\u0085') is false while it is true for the other six, and
+ * ('x' + '\u0085').trim() is not 'x', so a RAW, UNSPLIT line "## Global\u0085"
+ * is the heading text "Global\u0085" to readHeading() and sectionOf() answers
+ * null where the same line without the NEL answers "Global"/"global". The
+ * asymmetry is real at the byte level (fix-round-14 measurement,
+ * .hardening/fix-round-14-impl/out-nel-asym.txt, sections A and B).
+ *
+ * IT HAS NO CLI-VISIBLE EFFECT TODAY, and that is measured, not assumed. This
+ * function is what the GUARD splits with, so the guard never hands a raw
+ * NEL-terminated line to a reader: for all SEVEN mandatory breaks used as a
+ * document's only line break, the guard's heading-text list and its
+ * contractSection count are BYTE-IDENTICAL to the LF control's (7 of 7
+ * identical, 7 of 7 contract sections, CLI exit 2 with the state untouched in
+ * every row). Poisoning needs a raw, unsplit line, which only the GATES' own
+ * readers see - and there it is FAIL-CLOSED: a stray NEL can only make a
+ * heading UNMAPPED to the shared readers (measured: a "## " heading with a
+ * trailing NEL carries unmapped-section among its causes), never map one the
+ * gates refused, so the gates refuse the document and the guard - which does
+ * read the split line, because sections.length >= 2 decides - refuses the run
+ * (exit 2, nothing written) as well. U+0085 is deliberately NOT added to
+ * ECMASCRIPT_WHITESPACE: that constant is the vocabulary the GATES read with,
+ * so widening it would change gate verdicts.
  *
  * THE GUARD DELIBERATELY READS MORE THAN THE SHARED READERS. CommonMark's line
  * endings are LF, CR and CRLF, and lineEndingProblems() keeps its '/\r?\n/'

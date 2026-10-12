@@ -417,7 +417,7 @@ test("F12-2: a Sources line on a never-cited look-alike host is refused by both 
   assert.equal(failures.length, 0, "the Sources URL clause must refuse a line on a host the briefing never cited that"
     + " outlet on: gmw.cn and gmw.xyz are not one site, and neither are apple.com/apple.io,"
     + " whitehouse.gov/whitehouse.com or bbc.com/bbc.co.jp. sameOrganisationLabel()"
-    + " (scripts/lib/sections.mjs:899-907) accepts any /^[a-z]{2,}$/ tail as a registry suffix, so all five pass."
+    + " (scripts/lib/sections.mjs:927-935) accepts any /^[a-z]{2,}$/ tail as a registry suffix, so all five pass."
     + " " + failures.length + " of " + spoofs.length + " look-alike host(s) wrongly accepted:\n\n"
     + failures.join("\n\n"));
 });

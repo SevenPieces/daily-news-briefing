@@ -166,10 +166,13 @@ binds the production state by absolute path (`briefings/briefing-state.json`) an
 copies it into each scratch run, so without `briefings/` those cases fail with
 ENOENT - the first red case with `stat '.../briefings'`, and every `updateLeg`
 call with `lstat '.../briefings/briefing-state.json'`.
-On a clean tracked tree the suite is **525 pass / 542 / 17 fail, exit 1**;
-with `briefings/` present it is **542 / 542 / 0**. Run it where the skill's output
-directory exists, or restore that directory first. No test skips, weakens or
-conditionally passes when `briefings/` is missing, and none should be made to:
+On a clean tracked tree the suite is **546 tests / 529 pass / 17 fail, exit 1**;
+with `briefings/` present it is **546 tests / 546 pass / 0 fail**. (The figure
+this section carried in its first version - 525 pass / 542 tests / 17 fail - is
+the PARENT revision `8f155a4`'s, before the four cases round 13 added.) Run it
+where the skill's output directory exists, or restore that directory first. No
+test skips, weakens or conditionally passes when `briefings/` is missing, and
+none should be made to:
 the failure is the honest signal that a data prerequisite is absent.
 
 ## Sourcing rules

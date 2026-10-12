@@ -578,11 +578,34 @@ property is a Mandatory Break (classes BK, CR, LF and NL):
 
 That set is **closed by specification** - no further code point is a mandatory
 break - so a briefing spelled with any one of the seven as its only line break is
-the same document - the same lines, the same headings, the same sections - to the
-guard, and its gate refusal governs the record. This is deliberate asymmetry with
-the shared readers, and it is the same asymmetry the guard's title reader carries
-for columns: the guard reads WIDER than the gates on purpose, because it must
-never be blind to a document the gates rule on.
+the same document TO THE GUARD: the same lines, and through them the same
+headings and the same sections. Its gate refusal governs the record. This is
+deliberate asymmetry with the shared readers, and it is the same asymmetry the
+guard's title reader carries for columns: the guard reads WIDER than the gates on
+purpose, because it must never be blind to a document the gates rule on.
+
+One asymmetry INSIDE the seven is stated here precisely rather than left
+implicit, because the guard's line-break vocabulary is not the shared readers'
+own whitespace vocabulary. U+0085 NEL is a content-line break to the guard, while
+the shared readers' whitespace vocabulary is the **ECMAScript WhiteSpace set**
+(what `String.prototype.trim()` strips), which **excludes NEL**: `/\s/.test`
+answers false for U+0085 and true for each of the other six, and
+`("x" + U+0085).trim()` is not `"x"`. So a raw, unsplit heading line
+`## Global` + U+0085 is the heading text `Global` + U+0085 to
+`readHeading()`, which `sectionOf()` cannot map - it answers `null` where the
+same heading without the NEL is `global`. **There is no CLI-visible effect
+today.** The guard splits on the NEL before any reader asks, so for all seven
+mandatory breaks used as a document's only line break the guard's heading-text
+list and its contractSection count are **byte-identical to the LF control's**
+(fix-round-14 measurement, `.hardening/fix-round-14-impl/out-nel-asym.txt`: 7 of
+7 identical, 7 of 7 contract sections, `exit 2` with the state untouched in
+every row). The asymmetry is also **fail-closed** in the one direction it could
+matter: a stray NEL can only make a heading UNMAPPED to the shared readers, never
+map one the gates refused, so the gates refuse the document by name (measured: a
+`## ` heading with a trailing NEL carries `unmapped-section` among its causes)
+and the guard, which does read the split line, refuses the run too. U+0085 is
+deliberately NOT added to that shared vocabulary: it is the vocabulary the GATES
+read with, so widening it would change gate verdicts.
 
 Of those seven, only a lone CR is a spelling the GATES can refuse by name
 (`lone-carriage-return`), because CommonMark's line endings are LF, CR and CRLF.

@@ -105,9 +105,15 @@
 // WEAK property: a case whose fix already landed before the revision under test
 // is green there too, and so is a frozen-property pin that never was red on any
 // shipped revision. What makes a pin a pin is the revision or MUTATION it is RED
-// under, and that is stated per case below. Every line is MEASURED, raw TAP under
-// .hardening/fix-round-13-impl/ (pin-7e166cb-all.tap, pin-5589a63-all.tap,
-// pin-prefix-shipped.tap, pin-m7-round13.tap):
+// under, and that is stated per case below. Every line is MEASURED, and the
+// whole-file runs on git-archive trees of 7e166cb, 5589a63 and 8f155a4 were
+// re-run for fix round 14: raw TAP under .hardening/fix-round-14-impl/
+// (out-pin-7e166cb.tap, out-pin-5589a63.tap, out-pin-8f155a4.tap), with the
+// round-13 runs kept under .hardening/fix-round-13-impl/ (pin-7e166cb-all.tap,
+// pin-5589a63-all.tap) and the M7 run re-run for round 14 as out-pin-m7.tap.
+// The stale 3-case prefix .hardening/pin-prefix-shipped.tap is NOT evidence for
+// any row below: it was cut before the SA-26-2 fixture was finished, it contains
+// no SA-25-1 case at all, and its SA-26-2 failure is a fixture PREMISE.
 //
 //   case                                    RED at
 //   F-24-1 lone-CR, refused document        7e166cb (and every revision before
@@ -124,8 +130,11 @@
 //                                           'not ok 5', 4 of its 6 sub-cases
 //                                           RECORDED with lastBriefingDate
 //                                           advanced, and at 7e166cb 'not ok 5'
-//   SA-26-2 VT/FF/NEL                       5589a63 and 8f155a4; at 8f155a4
-//                                           'not ok 1'
+//   SA-26-2 VT/FF/NEL                       7e166cb, 5589a63 and 8f155a4; at
+//                                           every one of the three 'not ok 6'
+//                                           in a whole-file run, for the real
+//                                           property (exit 0, state written,
+//                                           date advanced)
 //   SA-26-2 [boundary] six non-breaks       NO shipped revision - a FROZEN
 //                                           RATIFIED BOUNDARY pin; its header
 //                                           declares it
@@ -139,9 +148,10 @@
 //   RATIFIED DEMOTION [boundary]            NO shipped revision - a FROZEN
 //                                           RATIFIED BOUNDARY pin
 //
-// So: three cases catch a REGRESSION on a past revision (F-24-1 x2, F-24-2 at
-// 7e166cb, SA-25-1 at 5589a63, SA-26-2 at 8f155a4) and five freeze a boundary or
-// a property that only a MUTATION can move, as the round-11 boundary pins do.
+// So: FIVE test IDs across four findings catch a REGRESSION on a past revision
+// (F-24-1 x2 and F-24-2 at 7e166cb, SA-25-1 at 7e166cb and 5589a63, SA-26-2 at
+// 7e166cb, 5589a63 and 8f155a4) and the other five freeze a boundary or a
+// property that only a MUTATION can move, as the round-11 boundary pins do.
 // A frozen pin is not evidence that a defect once shipped, and must not be read
 // as one; an assertion was not weakened or invented for any line above - this
 // table describes what the code already does.
@@ -159,6 +169,24 @@
 //   * SA-26-2 [boundary] - the six characters that are NOT line breaks stay
 //     RECORDED: a boundary pin by MEASUREMENT, green both before and after,
 //     written so the floor is not re-opened as a finding.
+//
+// ROUND 14 ADDS TWO SUB-CASES TO SA-26-2 (route coverage, sweep 27 finding
+// F-27-1), through the same shipped CLI and importing nothing new: the SAME
+// fail-open reached by a U+0085 NEL PREFIXED to every heading line, and by a
+// U+0085 NEL placed INTERIOR to the line the gates read (immediately before each
+// "## " marker, LF retained). Round 13 closed all three routes with one
+// contentLines() edit, but only the whole-document route had a case, so an edit
+// that broke either of the other two alone would have sailed through the suite.
+// Both carry the identical 22-cause refusal measured at fix round 14, and both
+// were RECORDED at 7e166cb, 5589a63 and 8f155a4 with lastBriefingDate advanced -
+// so both are RED on all three revisions ('not ok 6' in each whole-file run;
+// raw TAP .hardening/fix-round-14-impl/out-pin-<rev>.tap, and out-pin-m3a.tap
+// for the M3a mutation that drops U+0085 from the shipped contentLines(), where
+// '3 of 10 case(s) did not hold' names both routes). With the whole-document NEL
+// row REMOVED so the routes alone are under test, the run is GREEN on the
+// shipped split set and RED with exactly those two rows under M3a
+// (out-isolated-pristine.tap, out-isolated-m3a.tap). No existing sub-case,
+// premise, assertion or fixture was weakened, renumbered or replaced.
 //
 // Every assertion executes the real CLI and reads the artefact it may have
 // produced (exit code, the state-file bytes, the refusal text). Scratch
@@ -777,14 +805,76 @@ test("SA-26-2: VT, FF and NEL - Unicode's other mandatory line breaks - must not
     const entry = refusedCaseEntry(c, upd, run);
     if (entry) failures.push(entry);
   }
+
+  // ---------------------------------------------------------------------------
+  // ROUTE COVERAGE (fix round 14, F-27-1, sweep 27). The loop above reaches the
+  // same fail-open by ONE of the three routes a mandatory break can take into the
+  // guard: the break as the WHOLE-DOCUMENT separator (refusedLines.join(sep)).
+  // The same fail-open is reachable, with the identical 22-cause refusal, by the
+  // break PREFIXED to every heading line and by the break placed INTERIOR to the
+  // line the GATES read - immediately before each "## " marker, LF retained.
+  // Both were LIVE at 8f155a4 (exit 0, RECORDED, lastBriefingDate advanced) and
+  // both are refused at 3308ae9, but neither was in any case, so a later edit
+  // that broke one route alone would have sailed through the whole suite (sweep
+  // 27 mutation matrix M3a). The two rows below are ADDITIONS: no existing
+  // sub-case, premise, assertion or fixture is weakened, renumbered or replaced.
+  // ---------------------------------------------------------------------------
+  const routes = [
+    {
+      name: "route PREFIX: U+0085 NEL before EVERY heading line (LF kept between lines)",
+      causes: 22,
+      md: refusedLines.map((l) => /^#{1,2} /.test(l) ? "\u0085" + l : l).join("\n"),
+    },
+    {
+      name: "route INTERIOR: U+0085 NEL immediately before each \"## \" marker (LF kept)",
+      causes: 22,
+      md: refusedLines.map((l) => l.startsWith("## ") ? "\u0085" + l : l).join("\n"),
+    },
+  ];
+  for (const c of routes) {
+    // PREMISE, the mechanism: the SHARED heading reader does NOT skip a leading
+    // U+0085 - it is absent from the ECMAScript WhiteSpace set - so if
+    // contentLines() stops splitting on NEL the heading line is unreadable, the
+    // guard sees no briefing, and the run RECORDS. That is exactly what 8f155a4
+    // did with these bytes (measured: exit 0, lastBriefingDate 2026-10-11 ->
+    // 2026-10-12), and what the M3a mutation reproduces at HEAD.
+    const h2 = refusedLines.find((l) => l.startsWith("## "));
+    assert.equal(readHeading("\u0085" + refusedLines[0]), null, "fixture premise: [" + c.name + "] the shared"
+      + " reader must NOT skip a leading U+0085 - that absence is the collapse this route pins");
+    assert.equal(readHeading("\u0085" + h2), null, "fixture premise: [" + c.name + "] a \"## \" heading behind a"
+      + " leading U+0085 must be unreadable to the shared reader for the same reason");
+    // PREMISE, the fixing reader: the NEL split restores the LF reference's own
+    // seven "## " sections, so the guard is not blind and the refusal below is
+    // the gates' verdict on these bytes.
+    const shape = guardShape(c.md);
+    assert.equal(shape.headings, 7, "fixture premise: [" + c.name + "] the fixing reader must see the LF"
+      + " reference's seven \"## \" sections. Observed: " + JSON.stringify(shape));
+    assert.equal(shape.contractSections, 7, "fixture premise: [" + c.name + "] all seven must name a contract"
+      + " section, so the refusal below is the gates' and not the guard's blindness. Observed: " + JSON.stringify(shape));
+    // PREMISE: the gates refuse these bytes with the measured 22 causes.
+    const causes = refusedByVerdict(c.md, "[" + c.name + "] the document");
+    assert.equal(causes, c.causes, "fixture premise: [" + c.name + "] must be refused with exactly " + c.causes
+      + " causes (measured at fix round 14); observed " + causes + ": "
+      + [...new Set(gateVerdict(c.md).map((p) => p.kind))].sort().join(", "));
+    const run = makeRun(t, "dnb-sa262-route-", {
+      extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: c.md },
+    });
+    const upd = runUpdate(run);
+    assertVerdictCase(upd, "[" + c.name + "] the run");
+    const entry = refusedCaseEntry(c, upd, run);
+    if (entry) failures.push(entry);
+  }
   assert.equal(failures.length, 0, "SA-26-2: Unicode's mandatory line breaks are exactly U+000A LF, U+000B VT,"
     + " U+000C FF, U+000D CR, U+0085 NEL, U+2028 LS and U+2029 PS (LineBreak classes LF, BK, CR, NL). contentLines()"
     + " read only LF, CR, LS and PS, so a refused briefing whose breaks are VT, FF or NEL was ONE line to the guard -"
     + " contentLines() answered 1, titleHeadingBeyondColumns() answered null (the '.' in /^#\\s+(.*)$/ cannot cross"
     + " the separator), no line carried an H2 - and the run was RECORDED with lastBriefingDate advanced on bytes"
     + " gateVerdict() refuses with 8 causes, the identical row SA-25-1 recorded. The GUARD must read them; the GATES"
-    + " name no kind for them (they are not CommonMark line endings) and lineEndingProblems() is unchanged. "
-    + failures.length + " of " + mandatory.length + " case(s) did not hold:\n\n" + failures.join("\n\n"));
+    + " name no kind for them (they are not CommonMark line endings) and lineEndingProblems() is unchanged. The last"
+    + " two cases are the ROUTE-COVERAGE additions (fix round 14, F-27-1): the same fail-open reached by a NEL"
+    + " prefixed to every heading line and by a NEL interior to the line the gates read, both with the identical"
+    + " 22-cause refusal. "
+    + failures.length + " of " + (mandatory.length + routes.length) + " case(s) did not hold:\n\n" + failures.join("\n\n"));
 });
 
 test("SA-26-2 [boundary]: the six characters that are NOT line breaks stay RECORDED, exactly as before", (t) => {
@@ -837,7 +927,7 @@ test("SA-26-2 [boundary]: the six characters that are NOT line breaks stay RECOR
 
 // ===========================================================================
 // SA-26-1 [MEDIUM, coverage] (sweep 26) - the TITLED shape test's SECOND
-// disjunct. update-state.mjs:199 is
+// disjunct. update-state.mjs:220 is
 //
 //     return contractSections >= 1 || sections.length >= 2;
 //
@@ -896,12 +986,12 @@ test("SA-26-1 [MEDIUM, coverage]: the titled branch reads a document with TWO co
   assertVerdictCase(upd, "[title + two NON-contract \"## \" headings] the run");
   const entry = refusedCaseEntry({ name: "title + two NON-contract \"## \" headings" }, upd, run);
   assert.equal(entry, null, "SA-26-1: the titled shape test is \"contractSections >= 1 || sections.length >= 2\""
-    + " (update-state.mjs:199). A titled document with TWO counted \"## \" headings that are not contract section"
+    + " (update-state.mjs:220). A titled document with TWO counted \"## \" headings that are not contract section"
     + " names carries NO contract section, so ONLY the second disjunct can read it - and the gates refuse the same"
     + " bytes with 31 causes, so a recorded run here is a live fail-open. Sweep 26 measured that raising that one"
     + " disjunct to \">= 3\" left the whole 542-test suite GREEN (mutation M7) while this document was RECORDED with"
     + " lastBriefingDate advanced, because every existing titled-branch fixture keeps a contract heading first and the"
-    + " first disjunct always decided. reference/output-contract.md and the comment at update-state.mjs:98-121 state"
+    + " first disjunct always decided. reference/output-contract.md and the comment at update-state.mjs:98-142 state"
     + " both disjuncts.\n" + (entry || ""));
 });
 

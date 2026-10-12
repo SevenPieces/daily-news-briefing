@@ -145,7 +145,7 @@ function twoSiteDoc(citedA, citedB, listed, label = OUTLET_LABEL) {
 }
 
 test("DEFECT-1 control: an outlet cited on two sites whose Sources line names the second is still accepted", (t) => {
-  // scripts/lib/sections.mjs:878-882 compares against the set of URLs cited for
+  // scripts/lib/sections.mjs:906-910 compares against the set of URLs cited for
   // the label (known.has(e.url) or some(urlSite(u) === urlSite(e.url))), never
   // only the first in document order. An acceptance fix that narrows that back
   // to the first cited site would regress this shape, which is live in the
@@ -208,7 +208,7 @@ test("DEFECT-3: the sources-url-mismatch refusal does not claim the briefing nev
       + "\n  the refusal still says \"a site this briefing never cited that outlet on\", although the listed host"
       + " is the outlet's own variant of the cited host:\n  " + gateDump(r).split("\n").join("\n  "));
   }
-  assert.equal(offenders.length, 0, "the sources-url-mismatch message (scripts/lib/sections.mjs:904-908, printed by"
+  assert.equal(offenders.length, 0, "the sources-url-mismatch message (scripts/lib/sections.mjs:932-936, printed by"
     + " describeSourcesProblems()) must not state a false reason: for a line whose host is the outlet's own variant,"
     + " \"a site this briefing never cited that outlet on\" is untrue. " + offenders.length + " false claim(s):"
     + "\n\n" + offenders.join("\n\n"));

@@ -161,7 +161,7 @@ function isBriefingDocument(text) {
     // no section at all and the guard saw no briefing while gateVerdict()
     // refused the document.
     if (titleHeadingBeyondColumns(line) !== null) {
-      if (!title) title = true;
+      title = true;
       continue;
     }
     {

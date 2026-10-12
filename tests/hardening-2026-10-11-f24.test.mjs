@@ -195,6 +195,32 @@
 // (out-isolated-pristine.tap, out-isolated-m3a.tap). No existing sub-case,
 // premise, assertion or fixture was weakened, renumbered or replaced.
 //
+// ROUND 17 ADDS TWO BEHAVIOURAL PINS (sweep 29 findings C1 and C2), through the
+// same shipped CLI and importing nothing new, and corrects three prose claims:
+//   * SA-29-1 [MEDIUM, coverage] - the FIRST disjunct of the titled branch. Its
+//     fixture keeps the refused briefing's H1, demotes EVERY contract "## "
+//     heading, and adds ONE counted "## " heading that IS a contract section
+//     name ("## Sources") plus the refusal route's own trailing Sources line, so
+//     contractSections is 1 and sections.length is 1: contractSections >= 1 is
+//     the ONLY disjunct that can read it. RED under mutation X1 (that disjunct
+//     deleted, leaving "return sections.length >= 2;"), green on the shipped
+//     revision. Measured: 39 gate causes, exit 2, state untouched.
+//   * SA-29-2 [LOW, coverage] - the UPPER side of the comparison. Its fixture
+//     keeps the H1, demotes every contract "## " heading, and adds THREE counted
+//     non-contract "## " headings, so contractSections is 0 and sections.length
+//     is 3: only an AT-LEAST comparison reads it. RED under mutation X5
+//     ("sections.length >= 2" -> "=== 2") and under M8 (the second disjunct
+//     deleted), green on the shipped revision. Measured: 32 gate causes, exit 2,
+//     state untouched.
+//   * CORRECTED: this header's table above describes the ten cases the file had
+//     before round 17. The two rows above bring it to twelve, and the three prose
+//     claims corrected this round are the RATIFIED TITLED THRESHOLD header's
+//     "EITHER direction" (false on the upper side until SA-29-2 landed), its
+//     assertion message's "both sides ... cannot move it silently" (the same
+//     over-claim), and its mutation note's description of L0's red list (L0
+//     reddens the pre-existing SA-26-2 [boundary] pin as well). Every red list
+//     quoted in this file was re-measured sequentially on copies this round.
+//
 // ROUND 16 ADDS ONE BOUNDARY PIN (sweep 28 finding F-28-1), through the same
 // shipped CLI and importing nothing new: RATIFIED TITLED THRESHOLD, the LOWER
 // boundary of the titled branch's threshold of 2 - a TITLED document with ZERO
@@ -1028,19 +1054,30 @@ test("SA-26-1 [MEDIUM, coverage]: the titled branch reads a document with TWO co
 // briefing, and a threshold of 1 would refuse every stray Markdown carrying an
 // H1 and a single "## " heading. The orchestrator RATIFIED that boundary
 // (hardening-report-2026-10-11.md addendum; .hardening/progress.md:1416), and
-// this pin freezes it so it cannot drift silently in EITHER direction.
+// this pin freezes the LOWER side of that threshold: raising it reddens the two
+// rows below, and RAISING the count is not the only way to move the boundary.
+// The round-16 wording claimed the pin froze the boundary in EITHER direction;
+// sweep 29 (findings C1 and C2) disproved that on BOTH sides - deleting the
+// OTHER disjunct, and narrowing the comparison from ">= 2" to "=== 2", each left
+// the whole suite GREEN. Both are closed by SA-29-1 and SA-29-2 below, whose
+// measured red lists are recorded in the round-17 header note.
 //
-// MEASURED on the shipped revision (raw CLI, probe-titled-threshold.mjs,
-// out-probe-titled.txt):
+// MEASURED on the shipped revision (the 29 / 30 / 31 cause counts come from the
+// IN-PROCESS gateVerdict(), called by probe-titled-threshold.mjs, whose output is
+// out-probe-titled.txt; they are not the output of any CLI command):
 //   TITLED, 0 counted "## " headings        RECORDED, 29 gate causes
 //   TITLED, 1 counted NON-contract "## "    RECORDED, 30 gate causes
 //   TITLED, 2 counted NON-contract "## "    REFUSED,  31 gate causes  <- SA-26-1
 //
 // A FROZEN RATIFIED BOUNDARY pin, NOT a defect pin: no shipped revision is red
 // here and it must not be read as evidence that one was. It is RED only under a
-// mutation of the threshold on a COPY (raw TAP .hardening/fix-round-16/):
+// mutation of the threshold on a COPY (raw TAP .hardening/fix-round-16/, and
+// re-measured for fix round 17 in .hardening/fix-round-17/tap-verify-L0.txt and
+// tap-verify-L1.txt):
 //   L1  "sections.length >= 2" -> ">= 1"   the ONE-heading row reddens
-//   L0  "sections.length >= 2" -> ">= 0"   BOTH new rows redden
+//   L0  "sections.length >= 2" -> ">= 0"   BOTH new rows redden, AND the
+//                                          pre-existing SA-26-2 [boundary] pin
+//                                          reddens with them (2 fails, 547 pass)
 // ===========================================================================
 
 test("RATIFIED TITLED THRESHOLD [boundary]: a TITLED document records with 0 counted \"## \" headings and with exactly ONE non-contract heading (the two-heading refusal is SA-26-1)", (t) => {
@@ -1091,8 +1128,10 @@ test("RATIFIED TITLED THRESHOLD [boundary]: a TITLED document records with 0 cou
     + " BELOW the two counted headings the titled branch requires, so it is not the run's document and the run RECORDS"
     + " with the gates' 29 / 30 causes. That is the accepted price of the threshold - a lower one would refuse every"
     + " stray Markdown carrying an H1 and a single \"## \" heading - and NOT a fail-open. The boundary's upper edge"
-    + " (TWO such headings -> REFUSED with 31 causes) is pinned by SA-26-1 above. This pin freezes both sides of the"
-    + " threshold so a later change cannot move it silently. "
+    + " (TWO such headings -> REFUSED with 31 causes) is pinned by SA-26-1 above. This pin freezes the LOWER side of"
+    + " the threshold only: raising it (>= 3) reddens SA-26-1, and lowering it (>= 1, >= 0) reddens the rows here. The"
+    + " UPPER side and the OTHER disjunct were unpinned until fix round 17 measured both fails - widening reads the"
+    + " document SA-29-2 pins, and deleting \"|| contractSections >= 1\" reads the one SA-29-1 pins. "
     + failures.length + " of " + cases.length + " case(s) did not hold:\n\n" + failures.join("\n\n"));
 });
 
@@ -1137,6 +1176,136 @@ test("RATIFIED FLOOR [boundary]: a title-less document records with 0 and with 2
     + " three it is read so the gates' refusal governs. This pin exists so the boundary cannot drift silently in"
     + " either direction while F-24-1 and F-24-2 are fixed. "
     + failures.length + " of " + cases.length + " case(s) did not hold:\n\n" + failures.join("\n\n"));
+});
+
+// ===========================================================================
+// THE TITLED BRANCH'S TWO DISJUNCTS AND BOTH SIDES OF ITS COMPARISON - each
+// pinned so it is individually decisive. The branch is
+//
+//     return contractSections >= 1 || sections.length >= 2;   // update-state.mjs:220
+//
+// Every TITLED fixture this suite carried before fix round 17 satisfied BOTH
+// disjuncts at once (a contract "## " heading AND at least two counted "## "
+// headings), so neither disjunct could be shown to be the one that read the
+// document, and the comparison's upper side was never exercised. Sweep 29
+// measured the consequence on the 547-test baseline: deleting the first
+// disjunct entirely (mutation X1 -> "return sections.length >= 2;") left the
+// suite 547/547 GREEN, and changing the comparison to equality (mutation X5 ->
+// "sections.length === 2") left it 547/547 GREEN as well, while each mutation
+// RECORDED a gate-refused document (exit 0, lastBriefingDate 2026-10-11 ->
+// 2026-10-12) that the shipped revision refused at exit 2.
+//
+// The two cases below are the shapes neither mutation can survive. MEASURED
+// sequentially on copies of this revision in .hardening/fix-round-17/, whole
+// suite each time (raw TAP tap-pristine-round17.txt, tap-X1-round17.txt,
+// tap-X5-round17.txt):
+//   X1 "return sections.length >= 2;"        -> SA-29-1 red (549 tests, 548
+//                                               pass, 1 fail), SA-29-2 green
+//   X5 "contractSections >= 1 || sections.length === 2;"
+//                                            -> SA-29-2 red (549 tests, 548
+//                                               pass, 1 fail), SA-29-1 green
+//   M8 "return contractSections >= 1;"       -> SA-29-2 red together with SA-26-1
+//                                               (549 tests, 547 pass, 2 fail)
+// The shipped revision is GREEN on both rows (tap-verify-pristine.txt: 549
+// tests, 549 pass, 0 fail).
+// ===========================================================================
+
+test("SA-29-1 [MEDIUM, coverage]: a TITLED, gate-refused document with exactly ONE counted \"## \" heading, and it NAMES a contract section, must not be recorded", (t) => {
+  const refused = refusedBriefing();
+  refusedByVerdict(refused, "the refused fixture");
+  const title = refused.split("\n")[0];
+  // EVERY contract "## " heading of the fixture demoted, so the document's only
+  // counted heading is the one this case adds.
+  const demoted = refused.split("\n")
+    .map((line) => (line.startsWith("## ") ? line.replace(/^## /, "### ") : line)).join("\n");
+  const h2 = (refused.match(/^## /gm) || []).length;
+  assert.equal(h2, 7, "fixture premise: the refused fixture must carry seven \"## \" headings, because this pin"
+    + " demotes ALL of them so the only counted heading left is the contract one this case adds");
+  const body = demoted.split("\n").slice(1).join("\n");
+  // The trailing Sources line is the refusal route's own line (the one
+  // refusedBriefing() rewrote), so this document reproduces the shape sweep 29
+  // measured at 39 causes: one counted contract heading AND a duplicate outlet
+  // citation.
+  const sourcesTail = "- \u5149\u660e\u7f51 - https://totally.example/other";
+  const md = [title, "## Sources", body, sourcesTail].join("\n");
+
+  const shape = guardShape(md);
+  assert.equal(shape.headings, 1, "fixture premise: the document must carry exactly ONE counted \"## \" heading, so"
+    + " \"sections.length >= 2\" CANNOT decide and \"contractSections >= 1\" is the only disjunct that can read it."
+    + " Observed: " + JSON.stringify(shape));
+  assert.equal(shape.contractSections, 1, "fixture premise: that single heading must be a RECOGNISED contract section"
+    + " name (\"Sources\"), so the first disjunct decides it. Observed: " + JSON.stringify(shape));
+  const causes = gateVerdict(md);
+  assert.ok(causes.length > 0, "fixture premise: the document must be REFUSED by gateVerdict(), so recording it below"
+    + " is a fail-open. Kinds: " + [...new Set(causes.map((c) => c.kind))].join(", "));
+  // MEASURED on the shipped revision with .hardening/fix-round-17/probe-causes.mjs:
+  // this exact shape carries 39 causes. The count is a property of the shipped
+  // example, so this equality is the tripwire that fires if
+  // examples/sample-briefing.md changes under the fixture.
+  assert.equal(causes.length, 39, "fixture premise: the one-contract-heading document must be heavily refused"
+    + " (measured 39 causes on the shipped revision). Kinds: "
+    + [...new Set(causes.map((c) => c.kind))].sort().join(", "));
+
+  const run = makeRun(t, "dnb-sa291-", {
+    extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: md },
+  });
+  const upd = runUpdate(run);
+  assertVerdictCase(upd, "[title + ONE contract \"## \" heading] the run");
+  const entry = refusedCaseEntry({ name: "title + ONE contract \"## \" heading" }, upd, run);
+  assert.equal(entry, null, "SA-29-1: the titled shape test is \"contractSections >= 1 || sections.length >= 2\""
+    + " (update-state.mjs:220). A titled document whose ONLY counted \"## \" heading is a contract section name"
+    + " carries ONE section, so ONLY the FIRST disjunct can read it - and the gates refuse the same bytes with"
+    + " 39 causes, so a recorded run here is a live fail-open. Measured by sweep 29 (finding C1) and re-measured in"
+    + " .hardening/fix-round-17/: deleting \"|| contractSections >= 1\" from that line left the whole 547-test"
+    + " suite GREEN while this document was RECORDED with lastBriefingDate advanced. Every earlier TITLED fixture"
+    + " kept a contract heading AND two counted headings at once, so the two disjuncts were indistinguishable."
+    + "\n" + (entry || ""));
+});
+
+test("SA-29-2 [LOW, coverage]: a TITLED, gate-refused document with 0 contract-section headings and THREE counted non-contract \"## \" headings must not be recorded", (t) => {
+  const refused = refusedBriefing();
+  refusedByVerdict(refused, "the refused fixture");
+  const title = refused.split("\n")[0];
+  // EVERY contract "## " heading demoted, so the document carries no contract
+  // section name at all and the first disjunct cannot decide.
+  const demoted = refused.split("\n")
+    .map((line) => (line.startsWith("## ") ? line.replace(/^## /, "### ") : line)).join("\n");
+  const h2 = (refused.match(/^## /gm) || []).length;
+  assert.equal(h2, 7, "fixture premise: the refused fixture must carry seven \"## \" headings, because this pin"
+    + " demotes ALL of them so no contract section heading is left");
+  const body = demoted.split("\n").slice(1).join("\n");
+  const md = [title, "## Alpha", "## Beta", "## Gamma", body].join("\n");
+
+  const shape = guardShape(md);
+  assert.equal(shape.headings, 3, "fixture premise: the document must carry exactly THREE counted \"## \" headings,"
+    + " which is ABOVE the titled threshold of 2 and BELOW the title-less floor's read side - so only the second"
+    + " disjunct, read as an at-least comparison, can decide it. Observed: " + JSON.stringify(shape));
+  assert.equal(shape.contractSections, 0, "fixture premise: NONE of the three headings may be a contract section"
+    + " name, so \"contractSections >= 1\" cannot decide and the counted-heading comparison is the only disjunct that"
+    + " can. Observed: " + JSON.stringify(shape));
+  const causes = gateVerdict(md);
+  assert.ok(causes.length > 0, "fixture premise: the document must be REFUSED by gateVerdict(), so recording it below"
+    + " is a fail-open. Kinds: " + [...new Set(causes.map((c) => c.kind))].join(", "));
+  // MEASURED on the shipped revision with .hardening/fix-round-17/probe-causes.mjs:
+  // this exact shape carries 32 causes (SA-26-1's two-heading row carries 31).
+  assert.equal(causes.length, 32, "fixture premise: the three-non-contract-heading document must be heavily refused"
+    + " (measured 32 causes on the shipped revision). Kinds: "
+    + [...new Set(causes.map((c) => c.kind))].sort().join(", "));
+
+  const run = makeRun(t, "dnb-sa292-", {
+    extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: md },
+  });
+  const upd = runUpdate(run);
+  assertVerdictCase(upd, "[title + THREE NON-contract \"## \" headings] the run");
+  const entry = refusedCaseEntry({ name: "title + THREE NON-contract \"## \" headings" }, upd, run);
+  assert.equal(entry, null, "SA-29-2: the titled shape test is \"contractSections >= 1 || sections.length >= 2\""
+    + " (update-state.mjs:220). A titled document with THREE counted non-contract headings and no contract section"
+    + " carries zero contract sections, so the second disjunct is the only path that can read it - and the gates"
+    + " refuse the same bytes with 32 causes, so a recorded run here is a live fail-open. Measured by sweep 29"
+    + " (finding C2) and re-measured in .hardening/fix-round-17/: narrowing that comparison to \"sections.length"
+    + " === 2\" left the whole 547-test suite GREEN while this document was RECORDED with lastBriefingDate"
+    + " advanced. SA-26-1 freezes the threshold's lower edge, SA-29-2 its upper."
+    + "\n" + (entry || ""));
 });
 
 test("RATIFIED DEMOTION [boundary]: a title-less document whose seven \"## \" headings were demoted to \"### \" records with 29 causes", (t) => {

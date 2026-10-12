@@ -538,9 +538,21 @@ contract names its document `briefing-YYYY-MM-DD.md`.
 Whatever the run names, the verdict is re-read on the document that
 is actually there: a refused briefing is not recorded
 because it was moved or renamed, since neither changes what the document says.
-The guard is not blinded by the shape a refused document arrives in either: a
-document the gates refuse is read when its title sits in four or more columns or
-is absent altogether (both are gate refusals), and a symbolic link is followed
+The guard is not blinded by the shape a refused document arrives in either. A
+title indented four or more columns is not itself a gate refusal: a clean
+document with such a title produces no gate cause at all, and the same refused
+document carries the identical causes whether its title sits in three columns or
+in four. What the gates refuse in that shape is the document's own structure
+indented into a code block. The measure is CommonMark's: up to three columns of
+indentation are not content, and four or more is an indented code block. The
+guard's title reader carries that same measure one column further, so a title
+the shared readers answer null for, the guard still reads. An absent title is not
+a gate refusal either: the gates do not require a title at all, and a clean
+document with its `# ` line removed gives no cause. What the guard does with a
+title-less document is a SHAPE test of its own: it counts the document's `## `
+section headings and reads it when there are three or more, so a
+briefing-shaped document is read whether or not it carries a title, and the
+gates' verdict on it governs the record. A symbolic link is followed
 exactly as the same target under its own name is. A **file link is still
 followed unconditionally**: one target has one answer however it is named, so a
 refused briefing is not escaped by naming it through a link. A **directory link

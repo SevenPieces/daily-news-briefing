@@ -20,11 +20,18 @@
 //          run's own document and must not be recorded.
 //   F14-3 [LOW, fail-open] isBriefingDocument() identifies a document by its
 //          title through titleHeading(), whose contentLine() normalises at most
-//          three columns, so a document whose title is indented four or more
-//          columns (or absent) is not identified at all while gateVerdict()
-//          refuses it. Property: when the verdict function refuses the only
-//          briefing-shaped document in the run's own directory, the guard must
-//          read it.
+//          three columns, so a refused document whose TITLE and section headings
+//          all sit in four or more columns is not identified by either of the
+//          guard's shared readers, while gateVerdict() refuses it for the
+//          indented structure. The indentation is not itself a gate refusal, and
+//          neither is an ABSENT title: measured, a clean document with its H1
+//          removed gives ZERO gate causes and the same refused fixture keeps its
+//          single cause with and without its H1 (fix round 10, probe
+//          `.hardening/fix-round-10-impl/probe-gate-title2.out`). Property: the
+//          guard must read the run's own refused document in every such shape -
+//          the indented-title one through its own title reader, the title-less
+//          one through its section-heading count - and its refusal must govern
+//          the record.
 //   F-23-1 [MEDIUM, fail-open] the same test, one revision later: the title-less
 //          half of the branch counted only headings that NAME a contract section
 //          (contractSections >= 3), so a refused document with its H1 removed
@@ -124,7 +131,7 @@ function guardShape(doc) {
  * heading that names no contract section, keeping the heading LEVEL and count.
  * This is the F-23-1 shape: the section half is the only evidence a title-less
  * document offers, and this one offers it in a vocabulary the guard's
- * recognised-name test does not know.
+ * recognised-name test did not know (the test is structural now).
  */
 function withoutTitleAndSectionNames(doc, limit = Infinity) {
   let renamed = 0;
@@ -311,8 +318,13 @@ test("F14-2 [MEDIUM]: a refused document the state cannot account for as deliver
 });
 
 // ===========================================================================
-// F14-3 [LOW, fail-open] - a title indented four or more columns, or absent,
-// blinds isBriefingDocument() while gateVerdict() refuses the document.
+// F14-3 [LOW, fail-open] - a refused document whose TITLE and section headings
+// all sit in four or more columns blinds isBriefingDocument(). The indentation
+// is not a gate refusal, and neither is an absent title: measured, a clean
+// document with its H1 removed gives ZERO gate causes, and this fixture keeps
+// its one sources-url-mismatch cause with and without its H1 (fix round 10,
+// .hardening/fix-round-10-impl/probe-gate-title2.out). What the gates refuse in
+// the indented shape is the document's own structure sitting in a code block.
 // ===========================================================================
 
 test("F14-3 [LOW] / F-23-1 [MEDIUM]: a refused document whose title is indented four columns or absent must still be read", (t) => {
@@ -327,10 +339,12 @@ test("F14-3 [LOW] / F-23-1 [MEDIUM]: a refused document whose title is indented 
     // never reached. These two reach it: the same refused document with its H1
     // removed AND its "## " headings rewritten to a vocabulary no contract
     // section name appears in. The gate verdict is unchanged in kind (both are
-    // still refused), so the guard must still read them; the shipped test counts
-    // 0 and 2 recognised names and records the run (F-23-1, measured at
-    // 0f50018). Every case asserts which side of the guard's boundary it is on
-    // before the run, so a case cannot pass by sitting on the easy side.
+    // still refused) and its CAUSE is the same one the fixture has with its H1
+    // (sources-url-mismatch; the title is not what any gate refuses), so the
+    // guard must still read them; the shipped test counts 0 and 2 recognised
+    // names and records the run (F-23-1, measured at 0f50018). Every case
+    // asserts which side of the guard's boundary it is on before the run, so a
+    // case cannot pass by sitting on the easy side.
     { name: "the title absent and no heading names a contract section",
       md: withoutTitleAndSectionNames(refused), boundary: { contractSections: 0, headingsAtLeast: 3 } },
     { name: "the title absent and two headings name a contract section (the third recognised name is the boundary)",
@@ -363,17 +377,22 @@ test("F14-3 [LOW] / F-23-1 [MEDIUM]: a refused document whose title is indented 
         + "\n  " + updateDump(upd).split("\n").join("\n  "));
     }
   }
-  assert.equal(failures.length, 0, "isBriefingDocument() identifies a document by asking titleHeading() for its"
-    + " title; contentLine() normalises at most three columns and answers null beyond them, so a refused document"
-    + " whose title sits in four or more columns is not identified as a briefing at all, the guard reads nothing,"
-    + " and the run is recorded while gateVerdict() refuses the same document (indented-structure). A title-less"
-    + " document has no title to ask, so the section half is the only evidence there is - and while that half was"
-    + " read as 'how many headings NAME a contract section' (contractSections), a refused document whose H1 is gone"
-    + " and whose headings use any other words carried none of them and was RECORDED (F-23-1: measured at 0f50018,"
-    + " exit 0 with lastBriefingDate advanced, against exit 2 for the same document with its H1). The reading is"
-    + " structural now: at least as many \"## \" section headings as a briefing carries. The guard must not be"
-    + " blinded to a document the verdict function refuses. " + failures.length + " of " + cases.length
-    + " case(s) recorded a refused run:\n\n" + failures.join("\n\n"));
+  assert.equal(failures.length, 0, "isBriefingDocument() identifies a document by asking the shared readers for"
+    + " its title and its \"## \" section headings; each normalises at most three columns and answers null beyond"
+    + " them, so a refused document whose title and structure all sit in four or more columns is not identified by"
+    + " either reader, the guard reads nothing, and the run is recorded while gateVerdict() refuses the same"
+    + " document for that INDENTED STRUCTURE. The indentation is not a gate refusal on its own, and neither is an"
+    + " absent title: measured (fix round 10, .hardening/fix-round-10-impl/probe-gate-title2.out), a clean document"
+    + " with its H1 removed gives ZERO gate causes, and this refused fixture carries the same single cause"
+    + " (sources-url-mismatch) with and without its H1 - the gates do not require a title at all. What decides the"
+    + " record is the guard's OWN shape test. With a title it is the title branch; a title-less document has no"
+    + " title to ask, so the section headings are the only evidence there is, and while that half was read as 'how"
+    + " many headings NAME a contract section' (contractSections), a refused document whose H1 is gone and whose"
+    + " headings use any other words carried none of them and was RECORDED (F-23-1: measured at 0f50018, exit 0"
+    + " with lastBriefingDate advanced, against exit 2 for the same document with its H1). The reading is"
+    + " structural now: at least as many \"## \" section headings as a briefing carries, at least three. The"
+    + " guard must not be blinded to a document the verdict function refuses. " + failures.length + " of "
+    + cases.length + " case(s) recorded a refused run:\n\n" + failures.join("\n\n"));
 });
 
 // ===========================================================================

@@ -143,6 +143,13 @@
 //                                           is a missing pin, not a shipped
 //                                           defect). RED under mutation M7 (the
 //                                           second disjunct raised to >= 3).
+//   RATIFIED TITLED THRESHOLD [boundary]    NO shipped revision - a FROZEN
+//                                           RATIFIED BOUNDARY pin, declared in
+//                                           its own header. RED under the
+//                                           threshold-lowering mutations L1
+//                                           (">= 2" -> ">= 1", the ONE-heading
+//                                           row) and L0 (">= 2" -> ">= 0", both
+//                                           new rows)
 //   RATIFIED FLOOR [boundary]               NO shipped revision - a FROZEN
 //                                           RATIFIED BOUNDARY pin
 //   RATIFIED DEMOTION [boundary]            NO shipped revision - a FROZEN
@@ -150,7 +157,7 @@
 //
 // So: FIVE test IDs across four findings catch a REGRESSION on a past revision
 // (F-24-1 x2 and F-24-2 at 7e166cb, SA-25-1 at 7e166cb and 5589a63, SA-26-2 at
-// 7e166cb, 5589a63 and 8f155a4) and the other five freeze a boundary or a
+// 7e166cb, 5589a63 and 8f155a4) and the other six freeze a boundary or a
 // property that only a MUTATION can move, as the round-11 boundary pins do.
 // A frozen pin is not evidence that a defect once shipped, and must not be read
 // as one; an assertion was not weakened or invented for any line above - this
@@ -187,6 +194,21 @@
 // shipped split set and RED with exactly those two rows under M3a
 // (out-isolated-pristine.tap, out-isolated-m3a.tap). No existing sub-case,
 // premise, assertion or fixture was weakened, renumbered or replaced.
+//
+// ROUND 16 ADDS ONE BOUNDARY PIN (sweep 28 finding F-28-1), through the same
+// shipped CLI and importing nothing new: RATIFIED TITLED THRESHOLD, the LOWER
+// boundary of the titled branch's threshold of 2 - a TITLED document with ZERO
+// counted "## " headings, and a TITLED document with exactly ONE non-contract
+// "## " heading, both RECORD (29 and 30 gate causes). The upper edge (TWO such
+// headings -> REFUSED, 31 causes) is SA-26-1 immediately above. NO shipped
+// revision is red here: it is a FROZEN RATIFIED BOUNDARY pin and must not be
+// read as evidence that a defect once shipped. It is RED under the
+// threshold-lowering mutations applied to a COPY of this revision (raw TAP in
+// .hardening/fix-round-16/): L1, update-state.mjs's
+// "sections.length >= 2" -> ">= 1", reddens the ONE-heading row; L0,
+// ">= 2" -> ">= 0", reddens both new rows; the shipped revision is green under
+// both. Measured at this revision by
+// .hardening/fix-round-16/probe-titled-threshold.mjs.
 //
 // Every assertion executes the real CLI and reads the artefact it may have
 // produced (exit code, the state-file bytes, the refusal text). Scratch
@@ -993,6 +1015,85 @@ test("SA-26-1 [MEDIUM, coverage]: the titled branch reads a document with TWO co
     + " lastBriefingDate advanced, because every existing titled-branch fixture keeps a contract heading first and the"
     + " first disjunct always decided. reference/output-contract.md and the comment at update-state.mjs:98-142 state"
     + " both disjuncts.\n" + (entry || ""));
+});
+
+// ===========================================================================
+// RATIFIED TITLED THRESHOLD [boundary] (fix round 16, sweep 28 finding F-28-1).
+// The TITLED branch of the record guard's shape test reads a document when
+//
+//     return contractSections >= 1 || sections.length >= 2;   // update-state.mjs:220
+//
+// so its counted-heading threshold is 2 - deliberately ONE BELOW the title-less
+// floor of 3. The title is itself evidence that the document means to be a
+// briefing, and a threshold of 1 would refuse every stray Markdown carrying an
+// H1 and a single "## " heading. The orchestrator RATIFIED that boundary
+// (hardening-report-2026-10-11.md addendum; .hardening/progress.md:1416), and
+// this pin freezes it so it cannot drift silently in EITHER direction.
+//
+// MEASURED on the shipped revision (raw CLI, probe-titled-threshold.mjs,
+// out-probe-titled.txt):
+//   TITLED, 0 counted "## " headings        RECORDED, 29 gate causes
+//   TITLED, 1 counted NON-contract "## "    RECORDED, 30 gate causes
+//   TITLED, 2 counted NON-contract "## "    REFUSED,  31 gate causes  <- SA-26-1
+//
+// A FROZEN RATIFIED BOUNDARY pin, NOT a defect pin: no shipped revision is red
+// here and it must not be read as evidence that one was. It is RED only under a
+// mutation of the threshold on a COPY (raw TAP .hardening/fix-round-16/):
+//   L1  "sections.length >= 2" -> ">= 1"   the ONE-heading row reddens
+//   L0  "sections.length >= 2" -> ">= 0"   BOTH new rows redden
+// ===========================================================================
+
+test("RATIFIED TITLED THRESHOLD [boundary]: a TITLED document records with 0 counted \"## \" headings and with exactly ONE non-contract heading (the two-heading refusal is SA-26-1)", (t) => {
+  const refused = refusedBriefing();
+  refusedByVerdict(refused, "the refused fixture");
+  const title = refused.split("\n")[0];
+  // EVERY contract "## " heading demoted, so contractSections is 0 and the
+  // recognised-name half of the shape test cannot decide.
+  const demoted = refused.split("\n")
+    .map((line) => (line.startsWith("## ") ? line.replace(/^## /, "### ") : line)).join("\n");
+  const h2 = (refused.match(/^## /gm) || []).length;
+  assert.equal(h2, 7, "fixture premise: the refused fixture must carry seven \"## \" headings, because this pin"
+    + " demotes ALL of them so no contract section heading is left");
+  const body = demoted.split("\n").slice(1).join("\n");
+
+  const cases = [
+    { name: "TITLED, 0 counted \"## \" headings (every \"## \" demoted, H1 kept)",
+      md: [title, body].join("\n"), headings: 0, causes: 29 },
+    { name: "TITLED, exactly 1 counted NON-contract \"## \" heading",
+      md: [title, "## Alpha", body].join("\n"), headings: 1, causes: 30 },
+  ];
+
+  const failures = [];
+  for (const c of cases) {
+    const shape = guardShape(c.md);
+    assert.equal(shape.headings, c.headings, "fixture premise: [" + c.name + "] must carry exactly " + c.headings
+      + " counted \"## \" headings, so it sits on the side of the titled threshold of 2 that the case claims."
+      + " Observed: " + JSON.stringify(shape));
+    assert.equal(shape.contractSections, 0, "fixture premise: [" + c.name + "] must carry NO contract section name, so"
+      + " \"contractSections >= 1\" cannot decide and the counted-heading threshold is the only disjunct that could"
+      + " read it. Observed: " + JSON.stringify(shape));
+    const causes = refusedByVerdict(c.md, "[" + c.name + "] the document");
+    // The count is a property of the shipped example, so this equality is the
+    // tripwire that fires if examples/sample-briefing.md changes under the fixture.
+    assert.equal(causes, c.causes, "fixture premise: [" + c.name + "] must carry the measured " + c.causes
+      + " gate causes (the two-heading row SA-26-1 pins carries 31). Kinds: "
+      + [...new Set(gateVerdict(c.md).map((p) => p.kind))].sort().join(", "));
+    const run = makeRun(t, "dnb-rtt-", {
+      extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: c.md },
+    });
+    const upd = runUpdate(run);
+    assertVerdictCase(upd, "[" + c.name + "] the run");
+    const entry = recordedCaseEntry(c, upd, run);
+    if (entry) failures.push(entry + "\n  gate causes: " + causes);
+  }
+  assert.equal(failures.length, 0, "THE TITLED THRESHOLD OF 2 IS RATIFIED, and these rows are its LOWER boundary."
+    + " A TITLED document with zero counted \"## \" headings, or with exactly one non-contract \"## \" heading, sits"
+    + " BELOW the two counted headings the titled branch requires, so it is not the run's document and the run RECORDS"
+    + " with the gates' 29 / 30 causes. That is the accepted price of the threshold - a lower one would refuse every"
+    + " stray Markdown carrying an H1 and a single \"## \" heading - and NOT a fail-open. The boundary's upper edge"
+    + " (TWO such headings -> REFUSED with 31 causes) is pinned by SA-26-1 above. This pin freezes both sides of the"
+    + " threshold so a later change cannot move it silently. "
+    + failures.length + " of " + cases.length + " case(s) did not hold:\n\n" + failures.join("\n\n"));
 });
 
 // ===========================================================================

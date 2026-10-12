@@ -146,7 +146,7 @@ function twoSiteDoc(citedA, citedB, listed, label = OUTLET_LABEL) {
 }
 
 test("DEFECT-1 control: an outlet cited on two sites whose Sources line names the second is still accepted", (t) => {
-  // scripts/lib/sections.mjs:906-910 compares against the set of URLs cited for
+  // scripts/lib/sections.mjs sourcesProblems() compares against the set of URLs cited for
   // the label (known.has(e.url), else [...known].some((u) => sameSite(u, e.url))), never
   // only the first in document order. An acceptance fix that narrows that back
   // to the first cited site would regress this shape, which is live in the

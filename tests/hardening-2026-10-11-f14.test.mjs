@@ -533,7 +533,7 @@ test("F13-1 pin: with no document for the run's own date the state's delivered d
   assert.equal(upd.status, 2, "with no document for the run's own date, a refused document carrying the state's"
     + " lastBriefingDate must be read under the stated rule. Observed: " + updateDump(upd));
   assert.ok(!upd.recorded, "the run must not be recorded when the state's delivered document is refused. "
-    + "Note: reference/output-contract.md:508-511 says a run whose directories carry no briefing is recorded as it"
+    + "Note: reference/output-contract.md:662-665 says a run whose directories carry no briefing is recorded as it"
     + " always was; the stated rule narrows that claim to a document for either date. "
     + updateDump(upd));
 });

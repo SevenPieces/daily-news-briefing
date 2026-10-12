@@ -81,12 +81,14 @@
 //
 // THE PINS MUST NOT IMPORT A NEW EXPORT. Round 11 added contentLines() to
 // scripts/lib/sections.mjs and a shared unbounded title reader; round 12 extends
-// contentLines() to U+2028/U+2029. This file deliberately imports NEITHER: a pin
+// contentLines() to U+2028/U+2029 and round 13 to the whole Unicode mandatory-break
+// set. This file deliberately imports NEITHER: a pin
 // that imported one would fail to LOAD at 7e166cb (the export does not exist
 // there), and every case would be red for a module error instead of for the
 // defect it names. This file carries its own content-splitter (contentLines
-// below) that implements the fixing rule /\r\n|\r|\n|\u2028|\u2029/, and asserts
-// the guard's reading through the shipped CLI.
+// below) that implements the fixing rule - round 11's lone CR, round 12's
+// U+2028 and U+2029, round 13's VT, FF and NEL - and asserts the guard's
+// reading through the shipped CLI.
 //
 // ROUND 12 ADDS TWO BEHAVIOURAL PINS, both through that same shipped CLI and both
 // importing nothing new: (a) the F-24-2 follow-up case puts the title behind 200
@@ -97,6 +99,66 @@
 // by mutation on a COPY, raw TAP in .hardening/fix-round-12-impl/: (a) RED under
 // a reader bounded at 40 columns and green on the shipped revision; (b) RED at
 // 5589a63, where the fail-open is live and the shipped revision is the fix.
+//
+// WHICH CASE IS RED WHERE - the classification a reader needs, per case, so no
+// pin is mistaken for evidence it is not. 'GREEN on the shipped revision' is a
+// WEAK property: a case whose fix already landed before the revision under test
+// is green there too, and so is a frozen-property pin that never was red on any
+// shipped revision. What makes a pin a pin is the revision or MUTATION it is RED
+// under, and that is stated per case below. Every line is MEASURED, raw TAP under
+// .hardening/fix-round-13-impl/ (pin-7e166cb-all.tap, pin-5589a63-all.tap,
+// pin-prefix-shipped.tap, pin-m7-round13.tap):
+//
+//   case                                    RED at
+//   F-24-1 lone-CR, refused document        7e166cb (and every revision before
+//                                           the round-11 fix); at 7e166cb
+//                                           'not ok 1'
+//   F-24-1 lone-CR, clean document          7e166cb; at 7e166cb 'not ok 2'
+//   F-24-2 BOM/NBSP/columns                 7e166cb; at 7e166cb 'not ok 3'
+//   F-24-2 follow-up, 200 columns           NO shipped revision - a FROZEN
+//                                           PROPERTY pin: the deleted private
+//                                           reader was unbounded too, so the
+//                                           bounded form never shipped. RED under
+//                                           mutation M5 (a 40-column bound).
+//   SA-25-1 U+2028/U+2029                   5589a63 and 7e166cb; at 5589a63
+//                                           'not ok 5', 4 of its 6 sub-cases
+//                                           RECORDED with lastBriefingDate
+//                                           advanced, and at 7e166cb 'not ok 5'
+//   SA-26-2 VT/FF/NEL                       5589a63 and 8f155a4; at 8f155a4
+//                                           'not ok 1'
+//   SA-26-2 [boundary] six non-breaks       NO shipped revision - a FROZEN
+//                                           RATIFIED BOUNDARY pin; its header
+//                                           declares it
+//   SA-26-1 titled branch                   NO shipped revision - a FROZEN
+//                                           PROPERTY pin (the round-13 finding
+//                                           is a missing pin, not a shipped
+//                                           defect). RED under mutation M7 (the
+//                                           second disjunct raised to >= 3).
+//   RATIFIED FLOOR [boundary]               NO shipped revision - a FROZEN
+//                                           RATIFIED BOUNDARY pin
+//   RATIFIED DEMOTION [boundary]            NO shipped revision - a FROZEN
+//                                           RATIFIED BOUNDARY pin
+//
+// So: three cases catch a REGRESSION on a past revision (F-24-1 x2, F-24-2 at
+// 7e166cb, SA-25-1 at 5589a63, SA-26-2 at 8f155a4) and five freeze a boundary or
+// a property that only a MUTATION can move, as the round-11 boundary pins do.
+// A frozen pin is not evidence that a defect once shipped, and must not be read
+// as one; an assertion was not weakened or invented for any line above - this
+// table describes what the code already does.
+//
+// ROUND 13 ADDS THREE BEHAVIOURAL CASES, all through the shipped CLI and all
+// importing nothing new (raw TAP in .hardening/fix-round-13-impl/):
+//   * SA-26-1 [MEDIUM, coverage] - the TITLED shape test's SECOND disjunct. Its
+//     fixture keeps the refused briefing's H1, demotes EVERY contract "## "
+//     heading to "### ", and keeps two NON-contract "## " headings, so
+//     contractSections is 0 and sections.length >= 2 is the only disjunct that
+//     can read it. RED under the M7 mutation (that disjunct raised to >= 3),
+//     green on the shipped revision.
+//   * SA-26-2 - the split set closed at Unicode's mandatory line breaks: VT, FF
+//     and NEL join LF/CR/LS/PS. RED on the revision before the extension.
+//   * SA-26-2 [boundary] - the six characters that are NOT line breaks stay
+//     RECORDED: a boundary pin by MEASUREMENT, green both before and after,
+//     written so the floor is not re-opened as a finding.
 //
 // Every assertion executes the real CLI and reads the artefact it may have
 // produced (exit code, the state-file bytes, the refusal text). Scratch
@@ -142,7 +204,12 @@ function refusedBriefing() {
  * no character set by itself: the SA-25-1 case below pins the SHIPPED rule
  * behaviourally, through the shipped CLI.
  */
-const contentLines = (md) => String(md).split(/\r\n|\r|\n|\u2028|\u2029/);
+// The SHIPPED rule as of round 13: every Unicode mandatory line break (LF, VT,
+// FF, CR, NEL, LS, PS). Being a copy, it pins no character set by itself - the
+// SA-25-1, SA-26-1 and SA-26-2 cases below pin the SHIPPED rule behaviourally,
+// through the shipped CLI. It is kept in step with sections.mjs so the fixture
+// premises below measure the lines the guard itself will see.
+const contentLines = (md) => String(md).split(/\r\n|\r|\n|\u2028|\u2029|\u000b|\u000c|\u0085/);
 
 /** The bytes a string writes, and how many of them are CR and LF. */
 function terminatorCounts(md) {
@@ -489,6 +556,16 @@ test("F-24-2 [LOW]: a refused document with two counted sections must be read wh
 // bounded at 40 columns passed the whole 540-test suite (sweep 25, mutation M5,
 // .hardening/adversarial/sweep25/REPORT.md SA-25-3). This case puts the title
 // far past every column count any reader would plausibly stop at: 200.
+//
+// A BOUNDARY PIN, NOT A DEFECT PIN. Like the RATIFIED FLOOR and RATIFIED
+// DEMOTION cases below, this case is GREEN on BOTH shipped revisions (5589a63
+// and 8f155a4) and on every intermediate one. The private reader the round-11
+// fix DELETED was UNBOUNDED too, so no shipped revision ever carried the bounded
+// form: the case freezes a PROPERTY the contract states ("is not bounded above")
+// and the code comment states, so a later edit cannot silently bound the reader.
+// Its mutation proof is a COPY carrying a 40-column bound (sweep 25 M5, re-run
+// in round 13), never a past revision. It is not evidence that a defect once
+// shipped, and it must not be read as one.
 // ===========================================================================
 
 test("F-24-2 [LOW] follow-up: a refused document is still read when its title sits behind 200 columns (the reader is not bounded above)", (t) => {
@@ -512,7 +589,9 @@ test("F-24-2 [LOW] follow-up: a refused document is still read when its title si
   const upd = runUpdate(run);
   assertVerdictCase(upd, "[the title at 200 columns] the run");
   const entry = refusedCaseEntry({ name: "the title at 200 columns" }, upd, run);
-  assert.equal(entry, null, "THE GUARD'S TITLE READER IS NOT BOUNDED ABOVE. A reader that stopped at 40 columns (or at"
+  assert.equal(entry, null, "THE GUARD'S TITLE READER IS NOT BOUNDED ABOVE - A PROPERTY, NOT A PAST DEFECT, which is"
+    + " why this case is green on BOTH shipped revisions rather than red on the revision before a fix: it"
+    + " freezes a stated property, not a past defect. A reader that stopped at 40 columns (or at"
     + " any other finite column count) would answer null for this document, the guard would see a title-less document"
     + " with fewer than the floor of 3 counted sections, and the run would be RECORDED while gateVerdict() refuses the"
     + " document. The round-11 contract states the property ('is not bounded above') and the code comment states it"
@@ -596,6 +675,234 @@ test("SA-25-1 [MEDIUM, fail-open]: a document spelled with U+2028 or U+2029 line
     + " for them and must not gain one; the GUARD must read them, because it must not be blind to a document the gates"
     + " rule on. The document the gates rule on is the document the guard must rule on too. "
     + failures.length + " of " + cases.length + " case(s) did not hold:\n\n" + failures.join("\n\n"));
+});
+
+// ===========================================================================
+// SA-26-2 (sweep 26, RULED BY THE ORCHESTRATOR) - the split set is CLOSED BY
+// SPECIFICATION at Unicode's MANDATORY LINE BREAKS.
+//
+// The round-12 comment claimed the guard \"reads every separator here\" /
+// \"every line break the format can be spelled with\". Measured by sweep 26, that
+// was false: a refused briefing respelled so that ONE character is its only line
+// break was still RECORDED (exit 0, lastBriefingDate advanced, the identical
+// 8-cause row as SA-25-1) for VT, FF, NEL and for six characters that are not
+// line breaks at all. The ruling: the boundary is Unicode's mandatory breaks -
+// LineBreak classes BK, CR, LF and NL, exactly U+000A LF, U+000B VT, U+000C FF,
+// U+000D CR, U+0085 NEL, U+2028 LS and U+2029 PS - and contentLines() reads that
+// whole set. The set is closed by specification: no further character is a
+// mandatory break.
+//
+// The GATES gain NO refusal kind and lineEndingProblems() is UNCHANGED: VT, FF,
+// NEL, LS and PS are not CommonMark line endings, so the gates correctly see one
+// line and refuse for the structure the spelling leaves missing. The GUARD reads
+// more than the shared readers ON PURPOSE - the same deliberate asymmetry as its
+// unbounded title reader - because it must never be blind to a document the gates
+// rule on.
+// ===========================================================================
+
+test("SA-26-2: VT, FF and NEL - Unicode's other mandatory line breaks - must not be recorded either", (t) => {
+  const refused = refusedBriefing();
+  refusedByVerdict(refused, "the refused fixture");
+  const refusedLines = refused.split("\n");
+
+  // Names, code points and the UTF-8 bytes each separator must actually write.
+  const mandatory = [
+    { name: "control: LF (U+000A)", sep: "\n", bytes: [0x0A], causes: 1, oneLine: false, preFix: false },
+    { name: "control: CRLF (U+000D U+000A)", sep: "\r\n", bytes: [0x0D, 0x0A], causes: 1, oneLine: false, preFix: false },
+    { name: "control: a lone CR (U+000D)", sep: "\r", bytes: [0x0D], causes: 9, oneLine: false, preFix: false },
+    { name: "control: U+2028 LS", sep: "\u2028", bytes: [0xE2, 0x80, 0xA8], causes: 8, oneLine: true, preFix: false },
+    { name: "control: U+2029 PS", sep: "\u2029", bytes: [0xE2, 0x80, 0xA9], causes: 8, oneLine: true, preFix: false },
+    { name: "U+000B VT (mandatory break, BK)", sep: "\u000b", bytes: [0x0B], causes: 8, oneLine: true, preFix: true },
+    { name: "U+000C FF (mandatory break, BK)", sep: "\u000c", bytes: [0x0C], causes: 8, oneLine: true, preFix: true },
+    { name: "U+0085 NEL (mandatory break, NL)", sep: "\u0085", bytes: [0xC2, 0x85], causes: 8, oneLine: true, preFix: true },
+  ];
+
+  for (const c of mandatory) {
+    const md = refusedLines.join(c.sep);
+    // PREMISE, byte level: the separator's own bytes are present and no LF byte
+    // is, for every spelling but the LF and CRLF controls.
+    if (c.sep !== "\n" && c.sep !== "\r\n") {
+      const bytes = Buffer.from(md, "utf8");
+      assert.equal(bytes.indexOf(0x0A), -1, "fixture premise: [" + c.name + "] must carry no LF byte");
+    }
+    for (const b of c.bytes) {
+      assert.ok(Buffer.from(md, "utf8").includes(Buffer.from([b])),
+        "fixture premise: [" + c.name + "] must carry the separator's own byte 0x" + b.toString(16).toUpperCase());
+    }
+    // PREMISE, the mechanism: for the three spellings round 13 adds, these bytes
+    // are ONE line to the split set this guard read BEFORE the extension - the
+    // collapse that is the fail-open - and a whole document to the fixing reader.
+    // The five controls are read by every revision and only pin that the
+    // extension changed nothing for LF, CRLF, a lone CR, U+2028 or U+2029.
+    if (c.preFix) {
+      assert.equal(md.split(/\r\n|\r|\n|\u2028|\u2029/).length, 1,
+        "fixture premise: [" + c.name + "] must collapse to a single line under the pre-fix split set - that collapse"
+        + " is the fail-open");
+    }
+    assert.deepEqual(contentLines(md), refusedLines, "fixture premise: [" + c.name + "] must carry the same content"
+      + " lines as its LF reference document; only the line terminator differs");
+    // PREMISE: the gates refuse these very bytes, so a recorded run below is a
+    // fail-open rather than the ratified floor.
+    const causes = refusedByVerdict(md, "[" + c.name + "] the document");
+    // MEASURED per row (sweep 26 sep-probe.mjs, re-run in round 13): the LF and
+    // CRLF controls carry the fixture's own 1 source-rule cause, the lone-CR
+    // control adds lone-carriage-return to the 8, and every spelling that makes
+    // the document ONE line carries the identical 8-cause SA-25-1 list
+    // (coverage-note-missing, missing-section, no-story-lines).
+    assert.equal(causes, c.causes, "fixture premise: [" + c.name + "] must be refused with exactly " + c.causes
+      + " causes (measured on the shipped revision); observed " + causes + " causes: "
+      + [...new Set(gateVerdict(md).map((p) => p.kind))].sort().join(", "));
+    // The one-line spellings are refused for the structure the spelling leaves
+    // missing, and the three causes below are the whole of that refusal; the LF
+    // and CRLF controls are a complete briefing refused only by the fixture's own
+    // source rule, and the lone-CR spelling is refused by the gate's own
+    // lone-carriage-return.
+    if (c.oneLine) {
+      const kinds = [...new Set(gateVerdict(md).map((p) => p.kind))].sort();
+      for (const kind of ["coverage-note-missing", "missing-section", "no-story-lines"]) {
+        assert.ok(kinds.includes(kind), "fixture premise: [" + c.name + "] must carry the SA-25-1 cause " + kind
+          + " - its bytes are ONE line to the gate grammar. Kinds: " + kinds.join(", "));
+      }
+    }
+  }
+
+  const failures = [];
+  for (const c of mandatory) {
+    const md = refusedLines.join(c.sep);
+    const run = makeRun(t, "dnb-sa262-", {
+      extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: md },
+    });
+    const upd = runUpdate(run);
+    assertVerdictCase(upd, "[" + c.name + "] the run");
+    const entry = refusedCaseEntry(c, upd, run);
+    if (entry) failures.push(entry);
+  }
+  assert.equal(failures.length, 0, "SA-26-2: Unicode's mandatory line breaks are exactly U+000A LF, U+000B VT,"
+    + " U+000C FF, U+000D CR, U+0085 NEL, U+2028 LS and U+2029 PS (LineBreak classes LF, BK, CR, NL). contentLines()"
+    + " read only LF, CR, LS and PS, so a refused briefing whose breaks are VT, FF or NEL was ONE line to the guard -"
+    + " contentLines() answered 1, titleHeadingBeyondColumns() answered null (the '.' in /^#\\s+(.*)$/ cannot cross"
+    + " the separator), no line carried an H2 - and the run was RECORDED with lastBriefingDate advanced on bytes"
+    + " gateVerdict() refuses with 8 causes, the identical row SA-25-1 recorded. The GUARD must read them; the GATES"
+    + " name no kind for them (they are not CommonMark line endings) and lineEndingProblems() is unchanged. "
+    + failures.length + " of " + mandatory.length + " case(s) did not hold:\n\n" + failures.join("\n\n"));
+});
+
+test("SA-26-2 [boundary]: the six characters that are NOT line breaks stay RECORDED, exactly as before", (t) => {
+  const refused = refusedBriefing();
+  refusedByVerdict(refused, "the refused fixture");
+  const refusedLines = refused.split("\n");
+
+  // The ratified floor's boundary, pinned BY MEASUREMENT so it is not re-opened:
+  // none of these is a line break in any standard (Unicode LineBreak GL, ZW, WJ
+  // and BA respectively). Every consumer of the shared grammar - guard, gates,
+  // renderer and indexer - sees ONE line, so such a document genuinely is not
+  // briefing-shaped and the run records. This is the accepted price, not a defect.
+  const notBreaks = [
+    { name: "U+200B ZWSP (ZW)", sep: "\u200b" },
+    { name: "U+2060 WJ (WJ)", sep: "\u2060" },
+    { name: "U+00A0 NBSP (GL)", sep: "\u00a0" },
+    { name: "U+3000 IDEOGRAPHIC SPACE (BA)", sep: "\u3000" },
+    { name: "U+180E MONGOLIAN VOWEL SEPARATOR (GL)", sep: "\u180e" },
+    { name: "U+FEFF ZWNBSP mid-document", sep: "\ufeff" },
+  ];
+
+  const failures = [];
+  for (const c of notBreaks) {
+    const md = refusedLines.join(c.sep);
+    // PREMISE, the mechanism, still true after round 13: ONE line to the fixing
+    // reader, because no mandatory break is present.
+    assert.equal(contentLines(md).length, 1, "fixture premise: [" + c.name + "] must still be ONE content line to"
+      + " the guard's reader - it carries no mandatory line break");
+    assert.equal(md.split(/\r\n|\r|\n|\u2028|\u2029|\u000b|\u000c|\u0085/).length, 1,
+      "fixture premise: [" + c.name + "] must be ONE line to the gates' own split as well");
+    const causes = refusedByVerdict(md, "[" + c.name + "] the document");
+    assert.equal(causes, 8, "fixture premise: [" + c.name + "] must be refused with the same 8 causes");
+    const run = makeRun(t, "dnb-sa262b-", {
+      extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: md },
+    });
+    const upd = runUpdate(run);
+    assertVerdictCase(upd, "[" + c.name + "] the run");
+    const entry = recordedCaseEntry(c, upd, run);
+    if (entry) failures.push(entry);
+  }
+  assert.equal(failures.length, 0, "THE RATIFIED FLOOR'S BOUNDARY, pinned deliberately. U+200B, U+2060, U+00A0,"
+    + " U+3000, U+180E and U+FEFF are NOT line breaks - Unicode's LineBreak property gives them GL, ZW, WJ and BA - so"
+    + " a document whose only separators are one of them is ONE line to the guard, to both gates, to the renderer and"
+    + " to the indexer alike, and a one-line document is not briefing-shaped. Recording such a run is the accepted"
+    + " price of the floor, not a fail-open: the measurement (sweep 26 sep-probe.mjs, re-run for round 13) shows the"
+    + " identical row before and after the round-13 extension of contentLines() to VT/FF/NEL. This pin exists so the"
+    + " next reader does not re-open them; it must not be read as a defect pin. "
+    + failures.length + " of " + notBreaks.length + " case(s) did not hold:\n\n" + failures.join("\n\n"));
+});
+
+// ===========================================================================
+// SA-26-1 [MEDIUM, coverage] (sweep 26) - the TITLED shape test's SECOND
+// disjunct. update-state.mjs:199 is
+//
+//     return contractSections >= 1 || sections.length >= 2;
+//
+// for a document that HAS a title. Every pre-existing pin that reaches the
+// titled branch keeps a contract section heading first (the F-24-2 fixture keeps
+// \"## Top stories\" and \"## Market snapshot\"), so \"contractSections >= 1\" always
+// decides and \"sections.length >= 2\" is NEVER exercised. Measured by sweep 26:
+// raising JUST that disjunct to \">= 3\" leaves the 542-test suite GREEN (exit 0,
+// no red) while a gate-refused titled document with exactly two NON-contract
+// \"## \" headings is RECORDED with the date advanced.
+//
+// The case below is the one shape no shipped pin contained: the refused
+// fixture's H1 kept, EVERY contract \"## \" heading demoted to \"### \", and exactly
+// two non-contract \"## \" headings inserted. contractSections is 0 and sections
+// is 2, so the second disjunct is the ONLY path that can read the document - and
+// the gates refuse the same bytes with 31 causes (sweep 26 §2.3). It is an
+// ADDITION: no existing case, assertion or fixture is touched.
+// ===========================================================================
+
+test("SA-26-1 [MEDIUM, coverage]: the titled branch reads a document with TWO counted NON-contract sections and no contract section at all", (t) => {
+  const refused = refusedBriefing();
+  refusedByVerdict(refused, "the refused fixture");
+  const title = refused.split("\n")[0];
+  // EVERY contract "## " heading demoted, so contractSections is 0 and the
+  // recognised-name half of the shape test cannot decide.
+  const demoted = refused.split("\n")
+    .map((line) => (line.startsWith("## ") ? line.replace(/^## /, "### ") : line)).join("\n");
+  const h2 = (refused.match(/^## /gm) || []).length;
+  assert.equal(h2, 7, "fixture premise: the refused fixture must carry seven \"## \" headings, because this pin demotes"
+    + " ALL of them so no contract section heading is left");
+  // Two section headings that are NOT contract names, in the place the H1 gave up.
+  const body = demoted.split("\n").slice(1).join("\n");
+  const md = [title, "## Alpha", "## Beta", body].join("\n");
+
+  const shape = guardShape(md);
+  assert.equal(shape.headings, 2, "fixture premise: the document must carry exactly two counted \"## \" headings, so"
+    + " the title-less floor of 3 CANNOT be the path that reads it. Observed: " + JSON.stringify(shape));
+  assert.equal(shape.contractSections, 0, "fixture premise: NEITHER kept heading may be a contract section name, so"
+    + " the titled branch's \"contractSections >= 1\" disjunct cannot decide and \"sections.length >= 2\" is the only"
+    + " disjunct that can. Observed: " + JSON.stringify(shape));
+  const causes = gateVerdict(md);
+  assert.ok(causes.length > 0, "fixture premise: the document must be REFUSED by gateVerdict(), so recording it below"
+    + " is a fail-open. Kinds: " + [...new Set(causes.map((c) => c.kind))].join(", "));
+  // MEASURED by sweep 26 §2.3 and re-measured by the round-13 ITEM 1 probe on the
+  // shipped revision: this exact shape carries 31 causes. The count is a property
+  // of the shipped example, so this equality is the tripwire that fires if
+  // examples/sample-briefing.md changes under the fixture.
+  assert.equal(causes.length, 31, "fixture premise: the two-non-contract-heading document must be heavily refused"
+    + " (measured 31 causes on the shipped revision). Kinds: "
+    + [...new Set(causes.map((c) => c.kind))].sort().join(", "));
+
+  const run = makeRun(t, "dnb-sa261-", {
+    extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: md },
+  });
+  const upd = runUpdate(run);
+  assertVerdictCase(upd, "[title + two NON-contract \"## \" headings] the run");
+  const entry = refusedCaseEntry({ name: "title + two NON-contract \"## \" headings" }, upd, run);
+  assert.equal(entry, null, "SA-26-1: the titled shape test is \"contractSections >= 1 || sections.length >= 2\""
+    + " (update-state.mjs:199). A titled document with TWO counted \"## \" headings that are not contract section"
+    + " names carries NO contract section, so ONLY the second disjunct can read it - and the gates refuse the same"
+    + " bytes with 31 causes, so a recorded run here is a live fail-open. Sweep 26 measured that raising that one"
+    + " disjunct to \">= 3\" left the whole 542-test suite GREEN (mutation M7) while this document was RECORDED with"
+    + " lastBriefingDate advanced, because every existing titled-branch fixture keeps a contract heading first and the"
+    + " first disjunct always decided. reference/output-contract.md and the comment at update-state.mjs:98-121 state"
+    + " both disjuncts.\n" + (entry || ""));
 });
 
 // ===========================================================================

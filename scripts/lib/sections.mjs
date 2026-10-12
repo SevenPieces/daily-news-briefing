@@ -140,9 +140,26 @@ export function lineEndingProblems(md) {
 }
 
 /**
- * THE content splitter: a document's lines, with every line break the format
- * can be spelled with - CRLF, a lone CR, a lone LF - honoured as a break - and
- * the two ECMAScript line terminators, U+2028 and U+2029, honoured as one too.
+ * THE content splitter: a document's lines, over the COMPLETE set of Unicode's
+ * mandatory line breaks - nothing less, and deliberately nothing more.
+ *
+ * THE BOUNDARY IS CLOSED BY SPECIFICATION. Unicode's Line_Break property assigns
+ * a Mandatory Break (classes BK, CR, LF and NL) to exactly seven code points:
+ *
+ *     U+000A LF   U+000B VT   U+000C FF   U+000D CR
+ *     U+0085 NEL  U+2028 LS   U+2029 PS
+ *
+ * and this function reads all seven. That list is the whole class, so no further
+ * character can be found to read: U+00A0 NBSP (GL), U+180E MVS (GL), U+200B ZWSP
+ * (ZW), U+2060 WJ (WJ), U+3000 IDEOGRAPHIC SPACE (BA) and U+FEFF ZWNBSP (WJ) are
+ * NOT line breaks in any standard (the parenthesised Line_Break property), and a
+ * document whose only separators are one of them is ONE line to every
+ * consumer of the shared grammar - guard, gates, renderer and indexer - and such
+ * a document genuinely is not briefing-shaped, so recording it stays the
+ * ratified floor's accepted price and is NOT a finding. Round 12 wrote "reads
+ * every separator here" and "every line break the format can be spelled with";
+ * that was measurably FALSE (VT, FF, NEL and those six each still produced a
+ * RECORDED run on gate-refused bytes) and the sentence is replaced by this one.
  *
  * TWO deliberate splittings live here, one purpose each:
  *   * THIS one reads a document's CONTENT. A lone carriage return IS a line
@@ -159,29 +176,34 @@ export function lineEndingProblems(md) {
  * The two are not two spellings of one accident; each is the only splitting
  * that answers its own question, so neither is derived from the other.
  *
- * WHY U+2028 AND U+2029 ARE HERE AND NOT IN THE GATES (round 12, SA-25-1).
- * Measured through the shipped CLI at 5589a63: a briefing respelled with U+2028
- * (or U+2029) as its only line break was ONE line to this guard - contentLines()
+ * THE GUARD DELIBERATELY READS MORE THAN THE SHARED READERS. CommonMark's line
+ * endings are LF, CR and CRLF, and lineEndingProblems() keeps its '/\r?\n/'
+ * split, so of the seven mandatory breaks only a lone CR is a spelling the GATES
+ * can refuse by name (D13, lone-carriage-return); VT, FF, NEL, LS and PS are not
+ * CommonMark line endings, so the gates see one line and refuse the document for
+ * the structure the spelling leaves missing, and they gain no refusal kind for
+ * any of them. The guard's duty is the opposite one: it must never be blind to a
+ * document the gates rule on, so it reads EVERY mandatory break and the gates'
+ * verdict then governs the record. That asymmetry is deliberate and is the same
+ * one titleHeadingBeyondColumns() carries for columns: the guard reads wider
+ * than the shared readers, on purpose, so it cannot answer "not the run's
+ * document" about a document the gates refused.
+ *
+ * WHY U+2028, U+2029, VT, FF AND NEL ARE HERE AND NOT IN THE GATES.
+ * Round 12 measured it for the first two (SA-25-1) and round 13 for the rest
+ * (SA-26-2), both through the shipped CLI: a refused briefing respelled with one
+ * of these as its only line break was ONE line to this guard - contentLines()
  * answered 1, titleHeadingBeyondColumns() answered null because the '.' in
  * /^#\s+(.*)$/ cannot cross the separator and the trailing '$' then fails, and
  * no line carried an H2 - so isBriefingDocument() was false, the document was
  * never a candidate, and the run was RECORDED (exit 0, lastBriefingDate
- * advanced) on bytes gateVerdict() refused with 8 causes. That is F-24-1's
- * fail-open reached by another spelling, so this function reads them.
- *
- * The decision was made rather than left open: the GUARD must read these
- * terminators, the GATES must NOT name them. CommonMark's line endings are LF,
- * CR and CRLF. A lone CR IS one of them and this splitter missed it, which is
- * why D13 named lone-carriage-return and why the gates refusing that spelling is
- * right. U+2028 and U+2029 are NOT CommonMark line endings at all, so the gates
- * correctly see one line and refuse the document for the structure the spelling
- * leaves missing; there is no spelling for them to name, and
- * lineEndingProblems() therefore gains no kind. The guard's duty is different
- * from the gates': it must not be NOTHING when the gates rule on a document, so
- * it reads every separator here and the gates' verdict then governs the record.
+ * advanced, before the fix) on bytes gateVerdict() refused with 8 causes. VT, FF
+ * and NEL produced the IDENTICAL row and the identical cause list as U+2028, so
+ * they are the same fail-open reached by another spelling and this function
+ * reads them too.
  */
 export function contentLines(md) {
-  return String(md).split(/\r\n|\r|\n|\u2028|\u2029/);
+  return String(md).split(/\r\n|\r|\n|\u2028|\u2029|\u000b|\u000c|\u0085/);
 }
 
 /**

@@ -157,6 +157,21 @@ Node 24 `node --test tests/` treats `tests` as a literal test-file path and
 exits 1 with `MODULE_NOT_FOUND`, where Node 20 recursed into a directory
 argument.
 
+**The full suite needs the untracked `briefings/` directory - it is a data
+prerequisite, not a code defect.** `briefings/` is this skill's own output
+directory and is gitignored, so a bare checkout - a fresh `git clone`, or
+`git archive HEAD | tar -x` - does not carry it. Seventeen cases read the
+delivered state and corpus through it; `tests/hardening-2026-10-11-site.test.mjs`
+binds the production state by absolute path (`briefings/briefing-state.json`) and
+copies it into each scratch run, so without `briefings/` those cases fail with
+ENOENT - the first red case with `stat '.../briefings'`, and every `updateLeg`
+call with `lstat '.../briefings/briefing-state.json'`.
+On a clean tracked tree the suite is **525 pass / 542 / 17 fail, exit 1**;
+with `briefings/` present it is **542 / 542 / 0**. Run it where the skill's output
+directory exists, or restore that directory first. No test skips, weakens or
+conditionally passes when `briefings/` is missing, and none should be made to:
+the failure is the honest signal that a data prerequisite is absent.
+
 ## Sourcing rules
 
 - Two source tiers: fetch-verified primaries (BBC, SCMP, The Guardian, Al

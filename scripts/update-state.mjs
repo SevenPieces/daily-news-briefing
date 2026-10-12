@@ -96,13 +96,34 @@ const BRIEFING_DOC = /\.md$/i;
 const ANY_DEPTH = Number.POSITIVE_INFINITY;
 
 /**
- * Whether a document is a briefing this guard may rule on: it carries the
- * contract's "# " title and at least one "## " heading naming a contract
- * section. The clause is what stops the guard ruling on the run's other
- * Markdown - a README, a note, a state dump - and refusing a correct run for
- * it, and it is what keeps a briefing READABLE after a refusal about the
- * section contract took whole sections away: the title, and the sections that
- * are still there, are what identify the document.
+ * Whether a document is a briefing this guard may rule on. The answer is a SHAPE
+ * test of the document's own content, and it has two branches (the "return" pair
+ * at the end).
+ *
+ *   * A TITLE-LESS document (no "# " title line) is read when it carries at
+ *     least A_BRIEFING_SECTION_COUNT counted "## " section headings - the
+ *     ratified floor of 3, whatever those headings are called. Fewer than three
+ *     is not this guard's document and the run records; that floor and its
+ *     accepted price are RATIFIED and pinned in tests (see the constant below).
+ *   * A TITLED document is read when EITHER disjunct holds: at least one of its
+ *     "## " section headings NAMES a contract section (contractSections >= 1),
+ *     OR it carries at least TWO counted "## " section headings, whatever they
+ *     are called, contract names or not (sections.length >= 2). SA-26-1
+ *     (round 13) records why the second disjunct is stated here: every
+ *     pre-existing titled-branch fixture keeps a contract heading first, so the
+ *     first disjunct always decided and the second was never exercised - a
+ *     mutation raising it to ">= 3" left the whole suite green while a
+ *     gate-refused titled document with two non-contract "## " headings was
+ *     RECORDED (31 gate causes on both sides). The disjunct is deliberate: a
+ *     refused briefing whose headings were rewritten out of the contract's
+ *     vocabulary is still the run's document, and the gates' verdict on it
+ *     governs the record.
+ *
+ * The clause is what stops the guard ruling on the run's other Markdown - a
+ * README, a note, a state dump - and refusing a correct run for it, and it is
+ * what keeps a briefing READABLE after a refusal about the section contract took
+ * whole sections away: the title, and the sections that are still there, are
+ * what identify the document.
  *
  * F14-3: the shared title reader (lib/sections.mjs titleHeading) normalises up
  * to three columns of indentation and answers null beyond them - four or more

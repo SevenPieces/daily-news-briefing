@@ -549,20 +549,57 @@ guard's title reader applies that same measure with no column bound: the toleran
 the shared readers answer null for, the guard still reads. An absent title is not
 a gate refusal either: the gates do not require a title at all, and a clean
 document with its `# ` line removed gives no cause. What the guard does with a
-title-less document is a SHAPE test of its own: it counts the document's `## `
-section headings and reads it when there are three or more, so a
-briefing-shaped document is read whether or not it carries a title, and the
-gates' verdict on it governs the record. The document's line breaks are read
-the same way: CRLF, a lone CR, a lone LF, and the two ECMAScript line terminators
-U+2028 and U+2029, which are not CommonMark line endings but ARE breaks to this
-guard, so a briefing spelled with either separator is the same document - the
-same lines, the same headings - to the guard and its gate refusal governs the
-record. The gates themselves name no kind for those two: a document written with
-them is one line to the gate grammar, so the gates refuse it for the structure
-the spelling leaves missing, and there is no spelling for the refusal vocabulary
-to name. `lineEndingProblems()` keeps its own CR-optional-LF split and gains no
-kind; the guard's duty runs the other way, because it must not be blind to a
-document the gates rule on. A symbolic link is followed
+**title-less** document is a SHAPE test of its own: it counts the document's `## `
+section headings, whatever they are called, and reads it when there are three or
+more - the ratified floor - so a briefing-shaped document is read whether or not
+it carries a title, and the gates' verdict on it governs the record. That floor
+is a boundary, not a defect: a title-less document with fewer than three counted
+`## ` headings is not this guard's document and the run records, however its
+headings went missing.
+
+A **titled** document is read when either of two things holds: at least one of its
+`## ` section headings NAMES a contract section, **or** it carries at least TWO
+counted `## ` section headings, contract names or not. The second disjunct is
+stated here because it is what reads a refused briefing whose headings were
+rewritten out of the contract's vocabulary, and because it was unpinned until
+round 13: every titled-branch fixture kept a contract heading first, so the first
+disjunct always decided. A titled document carrying exactly two counted `## `
+headings that are not contract sections - `## Alpha`, `## Beta` - is read, and the
+gates' refusal of the same bytes (31 causes, on the refused fixture) governs the
+record rather than the run being recorded. Both branches are the same rule: the
+document the gates rule on is the document this guard must rule on too.
+
+The document's line breaks are read the same way, over the COMPLETE set of
+Unicode's mandatory line breaks - the seven code points whose `Line_Break`
+property is a Mandatory Break (classes BK, CR, LF and NL):
+
+    U+000A LF   U+000B VT   U+000C FF   U+000D CR
+    U+0085 NEL  U+2028 LS   U+2029 PS
+
+That set is **closed by specification** - no further code point is a mandatory
+break - so a briefing spelled with any one of the seven as its only line break is
+the same document - the same lines, the same headings, the same sections - to the
+guard, and its gate refusal governs the record. This is deliberate asymmetry with
+the shared readers, and it is the same asymmetry the guard's title reader carries
+for columns: the guard reads WIDER than the gates on purpose, because it must
+never be blind to a document the gates rule on.
+
+Of those seven, only a lone CR is a spelling the GATES can refuse by name
+(`lone-carriage-return`), because CommonMark's line endings are LF, CR and CRLF.
+VT, FF, NEL, U+2028 and U+2029 are not CommonMark line endings at all, so a
+document written with one of them is one line to the gate grammar: the gates
+refuse it for the structure the spelling leaves missing, there is no spelling for
+the refusal vocabulary to name, and `lineEndingProblems()` keeps its own
+CR-optional-LF split and **gains no kind**. The characters that are NOT line
+breaks stay outside the boundary and are named here so they are not re-opened as
+findings: U+00A0 NBSP (GL), U+180E MONGOLIAN VOWEL SEPARATOR (GL), U+200B ZERO
+WIDTH SPACE (ZW), U+2060 WORD JOINER (WJ), U+3000 IDEOGRAPHIC SPACE (BA) and
+U+FEFF ZWNBSP (WJ) - a document whose only separators are one of them is ONE
+line to the guard, to both gates, to the renderer and to the indexer alike, and a
+one-line document genuinely is not briefing-shaped, so recording it
+is the accepted price of the floor. The guard's duty runs the other way for the
+seven mandatory breaks, because it must not be blind to a document the gates rule
+on. A symbolic link is followed
 exactly as the same target under its own name is. A **file link is still
 followed unconditionally**: one target has one answer however it is named, so a
 refused briefing is not escaped by naming it through a link. A **directory link

@@ -4,7 +4,8 @@
 // (ba852d593804dd02905129bdafa152679f1b528d) does not hold:
 //
 //   DEFECT-1  the Sources URL clause over-refuses the outlet's own host
-//             variants: urlSite() strips only "www.", so m./sc./international./
+//             variants: normalHost() (line 981) strips only the port and a trailing
+//             root dot, so m./sc./international./
 //             news./finance./regional subdomains of the host the briefing DID
 //             cite for that outlet are refused as "a different outlet's site",
 //             while reference/output-contract.md:84-86 promises such a line is
@@ -19,7 +20,7 @@
 //   F11-3     the update-state refusal is escaped the same way: a refused
 //             briefing that is moved, renamed, or whose --date is shifted by
 //             one is still recorded in the state file.
-//   README    README.md:186-188 claims a refusal "records nothing and publishes
+//   README    README.md:205-206 claims a refusal "records nothing and publishes
 //             nothing" while reference/output-contract.md:458-477 discloses
 //             both scope limits; the two must agree.
 //
@@ -120,7 +121,7 @@ test("DEFECT-1: a Sources line on another host of the outlet's own site is accep
       + "\n  " + gateDump(r).split("\n").join("\n  "));
   }
   assert.equal(failures.length, 0, "reference/output-contract.md:84-86 accepts \"a different page under a site the"
-    + " briefing did cite for that outlet\", but urlSite() (scripts/lib/sections.mjs:769-775) strips only \"www.\", so"
+    + " briefing did cite for that outlet\", but normalHost() (scripts/lib/sections.mjs, line 981) strips only the port and a trailing root dot, so"
     + " every one of these legitimate same-outlet host variants is refused as \"a site this briefing never cited that"
     + " outlet on\". " + failures.length + " of " + SAME_OUTLET_VARIANTS.length + " variants over-refused:"
     + "\n\n" + failures.join("\n\n"));
@@ -146,7 +147,7 @@ function twoSiteDoc(citedA, citedB, listed, label = OUTLET_LABEL) {
 
 test("DEFECT-1 control: an outlet cited on two sites whose Sources line names the second is still accepted", (t) => {
   // scripts/lib/sections.mjs:906-910 compares against the set of URLs cited for
-  // the label (known.has(e.url) or some(urlSite(u) === urlSite(e.url))), never
+  // the label (known.has(e.url), else [...known].some((u) => sameSite(u, e.url))), never
   // only the first in document order. An acceptance fix that narrows that back
   // to the first cited site would regress this shape, which is live in the
   // corpus (12 of the 31 delivered briefings cite one outlet on two sites).
@@ -208,7 +209,7 @@ test("DEFECT-3: the sources-url-mismatch refusal does not claim the briefing nev
       + "\n  the refusal still says \"a site this briefing never cited that outlet on\", although the listed host"
       + " is the outlet's own variant of the cited host:\n  " + gateDump(r).split("\n").join("\n  "));
   }
-  assert.equal(offenders.length, 0, "the sources-url-mismatch message (scripts/lib/sections.mjs:932-936, printed by"
+  assert.equal(offenders.length, 0, "the sources-url-mismatch message (scripts/lib/sections.mjs, line 1225 describeSourcesProblems(), printed by"
     + " describeSourcesProblems()) must not state a false reason: for a line whose host is the outlet's own variant,"
     + " \"a site this briefing never cited that outlet on\" is untrue. " + offenders.length + " false claim(s):"
     + "\n\n" + offenders.join("\n\n"));
@@ -290,7 +291,7 @@ test("F11-1: render-html must not publish a refused briefing when the source is 
 
 test("F11-1 boundary control: render-html still writes a preview of a refused briefing under a non-deliverable name", (t) => {
   // The fix must close the layout escapes WITHOUT turning the renderer into a
-  // blanket refusal: reference/output-contract.md:472-474 keeps the preview
+  // blanket refusal: reference/output-contract.md:700 keeps the preview
   // affordance ("a render to any other path is a preview of a draft and is
   // written as asked"), and tests/hardening-2026-10-11-f9.test.mjs:329-334
   // depends on it. A deliverable NAME is what the guard answers for.
@@ -405,7 +406,7 @@ test("F11-3 control: update-state still records an accepted briefing in the docu
 });
 
 // ---------------------------------------------------------------------------
-// README.md:186-188 vs reference/output-contract.md:458-477.
+// README.md:205-206 vs reference/output-contract.md:458-477.
 // ---------------------------------------------------------------------------
 const README = readFileSync(join(SKILL_ROOT, "README.md"), "utf8");
 const CONTRACT = readFileSync(join(SKILL_ROOT, "reference", "output-contract.md"), "utf8");

@@ -5,7 +5,7 @@
 // .hardening/fix-round-11-mandate.md must deliver and is written to FAIL where
 // that property does not hold.
 //
-//   F-24-1 [MEDIUM, fail-open] isBriefingDocument() (scripts/update-state.mjs:119)
+//   F-24-1 [MEDIUM, fail-open] isBriefingDocument() (scripts/update-state.mjs, line 143)
 //          splits the document with String(text).split(/\r?\n/), which does NOT
 //          match a lone \r, so a document written with lone-CR line endings
 //          collapses to ONE line. That one line is NEITHER a title NOR a section:
@@ -38,7 +38,7 @@
 //   F-24-2 [LOW] leadingColumns() (:237) breaks on the FIRST character, so a BOM
 //          or an NBSP before the indentation measures ZERO columns; the private
 //          titleIndentedBeyondReader() (:254) requires >= 4 columns and answers
-//          null; and the shared contentLine() (scripts/lib/sections.mjs:181)
+//          null; and the shared contentLine() (scripts/lib/sections.mjs, line 304)
 //          SKIPS that character without consuming a column and then applies its
 //          own > 3 bound, so titleHeading() answers null as well. A refused
 //          document reduced to TWO counted "## " headings - below the ratified
@@ -70,7 +70,7 @@
 // since any write changes the bytes), which is what the helper actually checks;
 // and the refusal message naming the run's OWN document path ("refusing to
 // record the run: the briefing <path> does not match the output contract"). That
-// message is printed at update-state.mjs:1688 by the loop that runs ONLY over
+// message is printed at update-state.mjs:1683 by the loop that runs ONLY over
 // the candidate list isBriefingDocument() selected, so it cannot appear unless
 // the guard read this document. Each case ALSO asserts, before the run, the
 // fixture's shape through the same heading reader the guard uses (2 counted "## "
@@ -364,7 +364,7 @@ function assertVerdictCase(upd, what) {
 
 /**
  * THE GUARD'S READING: the refusal is the record guard's own, and it names the
- * document the guard read. update-state.mjs:1688 prints this message inside the
+ * document the guard read. update-state.mjs:1683 prints this message inside the
  * loop over the candidate list isBriefingDocument() selected, so it cannot
  * appear for a document the guard did not read.
  */

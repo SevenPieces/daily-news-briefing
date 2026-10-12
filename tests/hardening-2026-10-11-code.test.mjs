@@ -526,7 +526,8 @@ test('the reported fetch timeout is the effective bound, floor included (F39)', 
   const payload = jsonOf(res.stdout);
   const effective = payload.effectiveTimeoutMs ?? payload.timeoutMs;
   assert.ok(Number.isFinite(effective), 'the payload must report the bound it used: ' + res.stdout.slice(0, 200));
-  // fetch-page.mjs gives curl -m Math.max(5, ceil(ms / 1000)) seconds, so the
+  // fetch-page.mjs gives curl -m ceil(effectiveTimeoutMs(ms) / 1000) seconds (line 743),
+  // where effectiveTimeoutMs() is max(TIMEOUT_FLOOR_MS = 5000, ms) (lines 111-114), so the
   // effective bound of a --timeout 1000 is 5000 ms, not 1000. Reporting 1000 is
   // the silent lie the documentation already contradicts.
   assert.ok(effective >= 5000,
@@ -1371,7 +1372,7 @@ function lastLineOf(md, needle) {
 // missingAspectProblems() bails out with "if (seen[key].length === 0) continue",
 // which is the only completeness check either gate runs, so deleting the whole
 // "## Global" section leaves both gates printing OK with "Global: 0 items".
-// The fixture's own missingSectionHeading knob (line 87 above) is turned by the
+// The fixture's own missingSectionHeading knob (line 115 above) is turned by the
 // test below: it exists for this case and until now no test used it.
 // ---------------------------------------------------------------------------
 
@@ -2189,7 +2190,9 @@ test('a section heading that appears twice is refused, naming the section (A2)',
 // is accepted, against the contract's note rules ("A bold or story-shaped bullet
 // in the note stays refused, always" and "refuse a story-shaped bullet anywhere
 // in the note"). The implementation exempts it as an inert sub-note
-// (sections.mjs:469 inertSubNote = indented && isStoryLine(stripped)), which is
+// (scripts/lib/sections.mjs inertSubNote, line 1428:
+// inertSubNote = indented && isStoryLine(stripped) && !noteStoryLine(stripped)),
+// which is
 // the same shape the rule names.
 //
 // Reading pinned: "a bold or story-shaped bullet in the note stays refused,
@@ -3190,7 +3193,8 @@ test('NEW-1 control: a contract-shaped briefing that carries all seven sections 
 // the Coverage note, the Watchlist bullet into China) and md-to-items indexes 7
 // of the document's 10 story-shaped bullets.
 //
-// D2: scripts/md-to-items.mjs:164 and scripts/render-html.mjs:260 strip trailing
+// D2: scripts/md-to-items.mjs rawLine = raw.replace(/\s+$/, '') (line 270) and
+// scripts/render-html.mjs line = raw.replace(/\s+$/, '') (line 315) strip trailing
 // whitespace (raw.replace(/\s+$/, '')) before calling readHeading(); the gates
 // hand the RAW line to the same reader. A heading line whose last character is
 // U+2028 or U+2029 is therefore a real heading to the indexer and the renderer
@@ -3527,7 +3531,7 @@ test('D3 control: a section whose body is emptied but whose heading is kept is s
 //       and whose content has been moved under a mapped section is refused.
 //   Control: a contract-shaped briefing passes.
 //
-// F2 [LOW]. headingText() (scripts/lib/sections.mjs:143) is a second heading
+// F2 [LOW]. headingText() (scripts/lib/sections.mjs, line 247) is a second heading
 // reader with eight divergences from readHeading(): a 4-column-indented section
 // heading is refused 2/2 while the same line plus U+2028 is accepted 0/0. The
 // matrix below pins the readers' agreement observably: for each of the seven

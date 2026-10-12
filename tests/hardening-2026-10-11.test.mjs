@@ -672,7 +672,8 @@ test('README running-the-scripts block creates the mark and passes --run-start t
 // ---------------------------------------------------------------------------
 
 test('the fetch-cost bound names the 5 s curl floor (F39)', () => {
-  // fetch-page.mjs:731 takes curl's -m in whole seconds and floors it at 5, so
+  // fetch-page.mjs:743 takes curl's -m in whole seconds, from effectiveTimeoutMs()
+  // (line 112), which floors it at TIMEOUT_FLOOR_MS = 5000, so
   // the real bound is 8 x max(5 s, --timeout), not 8 x --timeout.
   const floor = /max\(\s*5\s*(?:s|sec|seconds)|floor(?:ed|s)?[^.\n]{0,40}5\s*(?:s\b|sec|seconds)|(?:at least|minimum(?: of)?|no less than)[^.\n]{0,24}5\s*(?:s\b|sec|seconds)|5\s*(?:s\b|sec|seconds)[^.\n]{0,60}floor/i;
   const bound = /(?:8\s*(?:x|×)|up to 8|eight (?:requests|attempts|tries))/i;

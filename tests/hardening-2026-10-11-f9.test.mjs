@@ -454,8 +454,11 @@ test("F9-3 characterisation: emptied story-section bodies with the content reloc
 // ---------------------------------------------------------------------------
 
 test("F9-4: the renderer publishes the title the gates accept, for an indented or whitespace-prefixed title line", (t) => {
-  // F9-4: render-html.mjs:200 and :280 keep their own startsWith("# ") title
-  // reader. An indented (or NBSP-prefixed, or BOM+space-prefixed) title line is
+  // F9-4: render-html.mjs once kept its own startsWith("# ") title test - the
+  // historical citation numbers :200 and :280 point at neither that test nor a title
+  // reader now (F9-4's fix replaced it with the shared titleHeading() at line 254,
+  // and the test it replaced survives only as the prose at lines 246-253).
+  // An indented (or NBSP-prefixed, or BOM+space-prefixed) title line is
   // still the Markdown title of the document - the gates accept the document and
   // never refuse the line - while the renderer falls back to its default <h1>
   // and publishes the real title as a paragraph.

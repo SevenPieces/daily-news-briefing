@@ -337,7 +337,7 @@ test("V1: update-state refuses a gate-refused briefing at every title prefix the
       continue;
     }
     // The title line is the document's title to every other reader in the skill
-    // (titleHeading(), scripts/lib/sections.mjs:258); the guard must not keep its
+    // (titleHeading(), scripts/lib/sections.mjs, line 385); the guard must not keep its
     // own narrower test.
     const r = updateAttempt(t, { mdText: md, docRel: join("out", "briefing-" + RUN_DATE + ".md") });
     if (r.recorded) {
@@ -351,7 +351,7 @@ test("V1: update-state refuses a gate-refused briefing at every title prefix the
     }
   }
   assert.equal(failures.length, 0, "scripts/update-state.mjs's isBriefingDocument() tests the title with a raw"
-    + " /^#\\s+\\S/ instead of the shared titleHeading() (scripts/lib/sections.mjs:258), which normalises the prefix"
+    + " /^#\\s+\\S/ instead of the shared titleHeading() (scripts/lib/sections.mjs, line 385), which normalises the prefix"
     + " the gates and the renderer already normalise. A refused briefing whose title is BOM-prefixed, indented one to"
     + " three columns, or NBSP-prefixed is therefore not seen as a briefing and is recorded - a regression against the"
     + " previous revision. " + failures.length + " of " + forms.length + " title form(s) escaped:\n\n"
@@ -417,7 +417,7 @@ test("F12-2: a Sources line on a never-cited look-alike host is refused by both 
   assert.equal(failures.length, 0, "the Sources URL clause must refuse a line on a host the briefing never cited that"
     + " outlet on: gmw.cn and gmw.xyz are not one site, and neither are apple.com/apple.io,"
     + " whitehouse.gov/whitehouse.com or bbc.com/bbc.co.jp. sameOrganisationLabel()"
-    + " (scripts/lib/sections.mjs:927-935) accepts any /^[a-z]{2,}$/ tail as a registry suffix, so all five pass."
+    + " (scripts/lib/sections.mjs, line 1095 sameOrganisationLabel(), whose MULTI_LABEL_SUFFIX set is at lines 923-938) accepts any /^[a-z]{2,}$/ tail as a registry suffix, so all five pass."
     + " " + failures.length + " of " + spoofs.length + " look-alike host(s) wrongly accepted:\n\n"
     + failures.join("\n\n"));
 });
@@ -498,7 +498,7 @@ test("F12-4: a briefing a gate refuses for a reason outside the structural set i
     }
   }
   assert.equal(failures.length, 0, "reference/output-contract.md: the gates are the verdict and the consumers keep it."
-    + " But render-html.mjs:218 and update-state.mjs:742 re-read only refusalProblems() - the structural set - while"
+    + " But render-html.mjs (gateVerdict, line 234) and update-state.mjs (gateVerdict, line 1681) re-read only refusalProblems() - the structural set - while"
     + " check-provenance.mjs and check-diversity.mjs add their own rules (a usable [src:], exactly one [prov:*]"
     + " marker, no section resting on one outlet). A document a gate refuses for one of those is published under the"
     + " deliverable name and recorded in the state. " + failures.length + " consumer escape(s):\n\n"

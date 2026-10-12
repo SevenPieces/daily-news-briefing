@@ -727,9 +727,46 @@ function briefingCandidates(itemsPath, statePath, runStartPath, dateArg, deliver
     const dir = resolve(dirname(path));
     if (!ownDirs.includes(dir)) ownDirs.push(dir);
   };
-  addDir(itemsPath);
+  // G-1 (fix round 7): A PATH IS NOT EVIDENCE OF A DIRECTORY. dirname() is a
+  // LEXICAL operation, so a caller-supplied RELATIVE name whose dirname is '.'
+  // contributes resolve('.') - the process CWD, whatever the caller happened to
+  // be standing in. If the CWD is taken for one of the run's own directories the
+  // walk below descends everything under it, and the caller can hand the guard
+  // an arbitrarily large tree without meaning to name one. MEASURED, from the
+  // repository root: "update --run-start undefined" - a relative path that does
+  // not exist - walked .hardening/ and its ~78k-file fixture and never returned,
+  // exit 124 under a 30 s bound, real 30.041 s, user 8.076 s, sys 22.041 s, zero
+  // bytes of stderr. The same shape existed for --items and --state. Each path
+  // now contributes its directory only on the evidence the contract gives it:
+  //
+  //   --items: only when the items FILE exists. A missing index is not a
+  //     directory the run owns. This loses NO coverage in the documented layout,
+  //     because --items lives in $OUT beside the state file and --state below
+  //     adds $OUT unconditionally.
+  //   --state: ALWAYS. In the contract that directory IS the run's own output
+  //     directory whether or not the file exists yet, so it is evidence on its
+  //     own and a first run must not lose $OUT.
+  //   --run-start: only when the MARK exists. Its directory is a convenience
+  //     inclusion - the run's documents live in $OUT, not in $STAGE - and the
+  //     documented route is unaffected because Step 1 writes $STAGE/.run-start
+  //     before Step 6 reads it.
+  //
+  // The existence test is statSync().isFile(), the same one readRunStart() and
+  // the F-3 arm use: statSync() follows a symbolic link, so a link to a regular
+  // file is still the file the contract names, while a directory, a FIFO, or a
+  // name that cannot be resolved is not evidence of the run's own directory.
+  const addDirIfFile = (path) => {
+    if (!path) return;
+    try {
+      if (!statSync(path).isFile()) return;
+    } catch {
+      return; // Absent or unreadable: not evidence of one of the run's directories.
+    }
+    addDir(path);
+  };
+  addDirIfFile(itemsPath);
   addDir(statePath);
-  addDir(runStartPath);
+  addDirIfFile(runStartPath);
 
   // The run's own date, on BOTH routes. It is --date when the caller gave one,
   // and otherwise the same Shanghai day the run keys its items with (the

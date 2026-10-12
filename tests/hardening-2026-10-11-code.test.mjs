@@ -1,9 +1,37 @@
 // Regression tests for the 2026-10-11 code batch (structure, transport, state,
 // schema) plus the fix-round findings F48-F51 and F46-F47.
 //
-// Written by the independent test-design role. Every test here FAILS on the tree
-// as it stands for the reason its comment names, and PASSES once the code batch
-// carries the ruling.
+// Written by the independent test-design role. MOST tests here FAIL on the tree
+// as it stands for the reason its comment names, and PASS once the code batch
+// carries the ruling - but NOT every test in the file is such a pin.
+//
+// CORRECTED (fix round 9). The blanket claim this header used to make ("Every
+// test here FAILS on the tree as it stands for the reason its comment names") is
+// false, and it was measured, not suspected: running THIS file at its own
+// earlier revisions leaves a set of cases GREEN everywhere, because their
+// assertions hold under the defective code too. Two shapes exist:
+//
+//   * VACUOUS HALVES - a case that names a defect whose property is really
+//     carried by a sibling case. The named ones are the F2 fence-render case, the
+//     F31 'an indented aspect heading' sub-case, both F30 alternate cases
+//     (altUrl and corroboratingOutlet) and three of the twelve F19 entity cases
+//     (nbsp, numeric &#8217;, numeric &#x201C;). That is EIGHT cases, which is the
+//     count the sweep named; the sweep also listed the ninth F19 case, the
+//     undecoded-form case, and that one is not left as a vacancy - see below.
+//     Each carries an in-place note naming its sibling; the undecoded-form case
+//     was STRENGTHENED rather than merely annotated (its fixture could not reach
+//     the comparison it claimed to test).
+//   * CONTROLS - a case that exists to keep a fix from OVER-refusing (the
+//     "control" cases), which by design passes on both sides.
+//
+// The measured per-case result at each of this file's own revisions is in
+// .hardening/batches/fix-round-9-report.md (section A-2); the method was to copy
+// THIS file over each revision's tree and read the spec reporter's mark for each
+// case name.
+//
+// One consequence worth stating where the tests are: a case that passes on the
+// revision that carried the defect is not evidence of anything, so a case's
+// value here is the revision it is RED on, not the fact that it is green now.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -218,6 +246,16 @@ for (const fence of [BACKTICK_FENCE, '~~~']) {
 }
 
 test('a fenced block still renders as a code block, never as structure (F2)', (t) => {
+  // VACUOUS HALF (fix round 9, measured): this case PASSES on every revision of
+  // this file's history (554bbad, 2d83943, 29b46c5, 005ba40), including the ones
+  // that carried the fence defect, so it is NOT a pin. The property - a fenced
+  // line is inert, never a story, heading or item - is carried by its siblings
+  // "a backtick-fenced block contributes no story line, heading or item (F2)" and
+  // "a tilde-fenced block contributes no story line, heading or item (F2)", both
+  // RED at 554bbad and 2d83943; what THIS case adds is the positive half (the
+  // fence body still reaches the reader), which the two siblings cannot see
+  // because they assert absence. It is kept as that half and is not claimed as a
+  // discriminating pin.
   const f = writeFixture(t, fixtureMd({ fence: '~~~' }), 'fenced.md');
   const g = runGates(f.path, f.dir);
   assert.equal(g.render.status, 0, gateReason(g.render));
@@ -272,6 +310,17 @@ for (const c of INDENT_CASES) {
     }
     // Or the heading is recognised: the section/aspect is indexed and the counts
     // match the unindented fixture exactly.
+    //
+    // VACUOUS HALF for the 'an indented aspect heading' sub-case (fix round 9,
+    // measured): that one sub-case PASSES on every revision of this file's
+    // history (554bbad, 2d83943, 29b46c5, 005ba40), because an indented '###'
+    // aspect heading inside Global was already read correctly, so nothing it
+    // asserts discriminates. The property for the indented-heading defect is
+    // carried by the four SECTION sub-cases ("one leading space", "two leading
+    // spaces", "three leading spaces", "a leading tab") and by "four spaces
+    // before a heading is a code block, never a heading (F31)", all RED at
+    // 554bbad and 2d83943. This sub-case is kept as the aspect-side control of
+    // that set.
     const base = writeFixture(t, fixtureMd(), 'base.md');
     const gb = runGates(base.path, base.dir);
     assert.equal(g.items.status, 0, gateReason(g.items));
@@ -622,6 +671,13 @@ test('an alternate without its title provenance is refused (F30)', (t) => {
 });
 
 test('an alternate whose altUrl is not absolute http(s) is refused (F30)', (t) => {
+  // VACUOUS HALF (fix round 9, measured): PASSES on every revision of this file's
+  // history. The fixture builds the alternate with altRecord(), which supplies
+  // corroboratingOutlet and altTitle and no gateNote, so at 554bbad the record is
+  // refused by the missing-gateNote rule for reasons that have nothing to do with
+  // altUrl - the assertion below holds whether or not altUrl is checked at all.
+  // The alternate property is carried by "an alternate without its title
+  // provenance is refused (F30)", which is RED at 554bbad and 2d83943.
   const dir = tempDir(t);
   const path = writeText(join(dir, 'rec.json'),
     JSON.stringify([altRecord({ altUrl: 'www.scmp.com/news/alt' })], null, 2) + '\n');
@@ -631,6 +687,11 @@ test('an alternate whose altUrl is not absolute http(s) is refused (F30)', (t) =
 });
 
 test('an alternate missing its corroborating outlet is refused (F30)', (t) => {
+  // VACUOUS HALF (fix round 9, measured): PASSES on every revision of this file's
+  // history, for the same reason as the altUrl case beside it - altRecord() sets
+  // no gateNote, so the record is refused for the missing gateNote whatever this
+  // case does to corroboratingOutlet. Carried by "an alternate without its title
+  // provenance is refused (F30)", RED at 554bbad and 2d83943.
   const dir = tempDir(t);
   const rec = altRecord({});
   delete rec.corroboratingOutlet;
@@ -667,6 +728,23 @@ const ENTITY_CASES = [
   ['numeric &#x201C;', 'The “synthetic story', 'The &#x201C;synthetic story'],
 ];
 
+// WHICH OF THESE ACTUALLY DISCRIMINATE - measured, not assumed. Every case here
+// runs the SHIPPED check-research.mjs, so a case can only fail if the gate (a)
+// accepts the record's structure and (b) compares the headline against
+// sourceTitle. At 554bbad and 2d83943, NINE of the twelve cases are RED - the
+// nine whose sourceTitle is written with an entity reference the decoder has to
+// resolve. The other THREE are VACUOUS HALVES (fix round 9):
+//
+//   ['nbsp',           'The synthetic story here', 'The synthetic&nbsp;story here'],
+//   ['numeric &#8217;', 'The synthetic’s story',   'The synthetic&#8217;s story'],
+//   ['numeric &#x201C;', 'The “synthetic story',   'The &#x201C;synthetic story'],
+//
+// Their sourceTitle is ALREADY the decoded text (and the nbsp headline differs
+// from it by an ordinary space), so the comparison succeeds whether or not the
+// entity table exists. They are kept as the decoder's negative controls - each
+// asserts that text that is not an entity reference is not mangled - and they are
+// NOT evidence that the table decodes anything. The discriminating half is the
+// nine RED cases above, ldquo/rdquo through bull.
 for (const [label, headline, sourceTitle] of ENTITY_CASES) {
   test('the entity table decodes ' + label + ' for the headline comparison (F19)', (t) => {
     const dir = tempDir(t);
@@ -678,14 +756,23 @@ for (const [label, headline, sourceTitle] of ENTITY_CASES) {
 }
 
 test('the undecoded form and a genuinely rewritten headline still fail (F19)', (t) => {
+  // STRENGTHENED (fix round 9). As it stood this case PASSED on every revision of
+  // this file's history, including 554bbad and 2d83943 - and it passed for the
+  // wrong reason: ALT_BASE carries no altUrl, no altTitle, no corroboratingOutlet
+  // and no gateNote, so check-research refuses the record under the alternate
+  // block's all-or-nothing rule BEFORE any headline comparison happens, and every
+  // status assertion below then held whatever the comparison did. The record is
+  // now a COMPLETE alternate (altRecord()), whose only open question is the
+  // headline comparison, so a refusal below can only be the comparison's own.
   const dir = tempDir(t);
-  const same = Object.assign({}, ALT_BASE, {
+  const gateNote = 'alt title taken from the outlet own RSS item title, pubDate in-window';
+  const same = Object.assign({}, altRecord({ gateNote }), {
     headline: 'The &ldquo;synthetic&rdquo; story', sourceTitle: 'The &ldquo;synthetic&rdquo; story',
   });
   const path = writeText(join(dir, 'rec.json'), JSON.stringify([same], null, 2) + '\n');
   const res = runScript('check-research.mjs', [path], { cwd: dir });
   assert.equal(res.status, 0, 'the same undecoded string on both sides is a match: ' + gateReason(res));
-  const bad = Object.assign({}, ALT_BASE, {
+  const bad = Object.assign({}, altRecord({ gateNote }), {
     headline: 'The &ldquo;synthetic&rdquo; story', sourceTitle: 'A different title entirely',
   });
   const badPath = writeText(join(dir, 'bad.json'), JSON.stringify([bad], null, 2) + '\n');

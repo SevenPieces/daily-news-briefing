@@ -25,6 +25,18 @@
 //          refuses it. Property: when the verdict function refuses the only
 //          briefing-shaped document in the run's own directory, the guard must
 //          read it.
+//   F-23-1 [MEDIUM, fail-open] the same test, one revision later: the title-less
+//          half of the branch counted only headings that NAME a contract section
+//          (contractSections >= 3), so a refused document with its H1 removed
+//          AND its headings rewritten out of the contract vocabulary carried
+//          none of them and was RECORDED - measured at 0f50018, exit 0 with
+//          lastBriefingDate advanced, against exit 2 for the same document with
+//          its H1. The two cases the fix adds put the boundary INSIDE the pin:
+//          both are refused documents whose H1 is gone and which carry 0 and 2
+//          recognised section names over 7 section headings, and the pin asserts
+//          that shape before the run. Measured: this file at 0f50018 gives
+//          F14-3 8 pass / 1 fail (2 of 4 cases recorded a refused run); at the
+//          fix it gives 9 pass / 0 fail.
 //   F14-5 [LOW, escape] the fallback tests entry.isFile(), which is false for a
 //          symlink, while the own-name probe reads through readFileSync and
 //          follows it: the same target with the same content has two answers by
@@ -44,7 +56,7 @@ import { mkdirSync, readFileSync, symlinkSync, utimesSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { SKILL_ROOT, runScript, tempDir, writeJson, writeText } from "./helpers.mjs";
 import { state } from "./fixtures.mjs";
-import { gateVerdict } from "../scripts/lib/sections.mjs";
+import { gateVerdict, readHeading } from "../scripts/lib/sections.mjs";
 
 const RUN_DATE = "2026-10-11";
 const NEXT_DATE = "2026-10-12";
@@ -81,6 +93,47 @@ function withoutTitle(doc) {
   const lines = doc.split("\n");
   assert.match(lines[0], /^# /, "fixture premise: the first line must be the H1 title");
   return lines.slice(1).join("\n");
+}
+
+/**
+ * The record guard's OWN vocabulary, recomputed here so a case can prove which
+ * side of the guard's boundary its document sits on rather than assert it: the
+ * "## " section headings of a document, and how many of them name a contract
+ * section. Read through the same shared reader the guard and the gates use.
+ */
+const CONTRACT_SECTION_NAMES = new Set([
+  "top stories", "今日要闻", "global", "china", "中国", "watchlist", "持续关注", "观察",
+  "market snapshot", "市场快照", "coverage note", "覆盖说明", "sources", "来源",
+]);
+
+function guardShape(doc) {
+  const sections = [];
+  for (const line of String(doc).split(/\r?\n/)) {
+    const heading = readHeading(line) || readHeading(line.replace(/^\uFEFF+/, "").replace(/^[ \t]+/, ""));
+    if (heading && heading.level === 2) sections.push(heading.text);
+  }
+  return {
+    headings: sections.length,
+    contractSections: sections.filter((text) =>
+      CONTRACT_SECTION_NAMES.has(text.split("/")[0].trim().toLowerCase())).length,
+  };
+}
+
+/**
+ * The same document with its H1 removed AND every "## " heading rewritten to a
+ * heading that names no contract section, keeping the heading LEVEL and count.
+ * This is the F-23-1 shape: the section half is the only evidence a title-less
+ * document offers, and this one offers it in a vocabulary the guard's
+ * recognised-name test does not know.
+ */
+function withoutTitleAndSectionNames(doc, limit = Infinity) {
+  let renamed = 0;
+  const renamedDoc = withoutTitle(doc).split("\n").map((line) => {
+    if (!/^##\s/.test(line) || renamed >= limit) return line;
+    renamed++;
+    return "## Prose heading " + renamed;
+  }).join("\n");
+  return renamedDoc;
 }
 
 /**
@@ -262,16 +315,42 @@ test("F14-2 [MEDIUM]: a refused document the state cannot account for as deliver
 // blinds isBriefingDocument() while gateVerdict() refuses the document.
 // ===========================================================================
 
-test("F14-3 [LOW]: a refused document whose title is indented four columns or absent must still be read", (t) => {
+test("F14-3 [LOW] / F-23-1 [MEDIUM]: a refused document whose title is indented four columns or absent must still be read", (t) => {
   const refused = refusedBriefing();
   const cases = [
     { name: "the title indented four columns", md: indentHeadings(refused, 4) },
     { name: "the title absent (no H1 line)", md: withoutTitle(refused) },
+    // F-23-1. The two cases above are title-less documents that still carry
+    // SEVEN recognised contract section names, so the shipped guard's
+    // contractSections >= 3 test accepts them and the boundary this pin exists
+    // for - what a title-less document must show before the guard reads it - is
+    // never reached. These two reach it: the same refused document with its H1
+    // removed AND its "## " headings rewritten to a vocabulary no contract
+    // section name appears in. The gate verdict is unchanged in kind (both are
+    // still refused), so the guard must still read them; the shipped test counts
+    // 0 and 2 recognised names and records the run (F-23-1, measured at
+    // 0f50018). Every case asserts which side of the guard's boundary it is on
+    // before the run, so a case cannot pass by sitting on the easy side.
+    { name: "the title absent and no heading names a contract section",
+      md: withoutTitleAndSectionNames(refused), boundary: { contractSections: 0, headingsAtLeast: 3 } },
+    { name: "the title absent and two headings name a contract section (the third recognised name is the boundary)",
+      md: withoutTitleAndSectionNames(refused, 5), boundary: { contractSections: 2, headingsAtLeast: 3 } },
   ];
 
   const failures = [];
   for (const c of cases) {
     const causes = refusedByVerdict(c.md, "[" + c.name + "] the document");
+    if (c.boundary) {
+      const shape = guardShape(c.md);
+      assert.equal(shape.contractSections, c.boundary.contractSections,
+        "fixture premise: [" + c.name + "] must carry exactly " + c.boundary.contractSections
+        + " contract section names, so the boundary is the case and not the fixture. Observed: "
+        + JSON.stringify(shape) + "\n" + c.md.slice(0, 400));
+      assert.ok(shape.headings >= c.boundary.headingsAtLeast,
+        "fixture premise: [" + c.name + "] must still carry at least " + c.boundary.headingsAtLeast
+        + " \"## \" section headings, so it is a whole briefing with renamed headings and not a"
+        + " truncated document the guard has no reason to read. Observed: " + JSON.stringify(shape));
+    }
     const run = makeRun(t, "dnb-f14-title-", {
       extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: c.md },
     });
@@ -287,10 +366,14 @@ test("F14-3 [LOW]: a refused document whose title is indented four columns or ab
   assert.equal(failures.length, 0, "isBriefingDocument() identifies a document by asking titleHeading() for its"
     + " title; contentLine() normalises at most three columns and answers null beyond them, so a refused document"
     + " whose title sits in four or more columns is not identified as a briefing at all, the guard reads nothing,"
-    + " and the run is recorded while gateVerdict() refuses the same document (indented-structure). The no-title"
-    + " half is the same blindness one step further. The guard must not be blinded to a document the verdict"
-    + " function refuses. " + failures.length + " of " + cases.length + " case(s) recorded a refused run:\n\n"
-    + failures.join("\n\n"));
+    + " and the run is recorded while gateVerdict() refuses the same document (indented-structure). A title-less"
+    + " document has no title to ask, so the section half is the only evidence there is - and while that half was"
+    + " read as 'how many headings NAME a contract section' (contractSections), a refused document whose H1 is gone"
+    + " and whose headings use any other words carried none of them and was RECORDED (F-23-1: measured at 0f50018,"
+    + " exit 0 with lastBriefingDate advanced, against exit 2 for the same document with its H1). The reading is"
+    + " structural now: at least as many \"## \" section headings as a briefing carries. The guard must not be"
+    + " blinded to a document the verdict function refuses. " + failures.length + " of " + cases.length
+    + " case(s) recorded a refused run:\n\n" + failures.join("\n\n"));
 });
 
 // ===========================================================================

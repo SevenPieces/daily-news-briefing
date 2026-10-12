@@ -1,54 +1,92 @@
 // Hardening 2026-10-11 - independent test design, G16 batch (findings-driven).
 //
-// Revision under test: dce853b (branch harden/2026-10-11). The suite is 495
-// pass / 0 fail at that revision. Each test states the property the fix must
-// deliver; the two marked "fails at dce853b" are written to FAIL there, and the
-// two coverage pins are written to pass there and to stay passing after the fix.
+// Written against dce853b (branch harden/2026-10-11) and FIRST committed at
+// 1cdf9ad. The file's own history is short, and the revisions it is RED on are
+// measured, not assumed - running THIS file at each revision:
 //
-//   N1 [MEDIUM, fail-open, the priority] a refused document reachable ONLY
+//   0f50018 (HEAD)  4 pass / 0 fail
+//   1cdf9ad         3 pass / 1 fail - N1 (and only N1)
+//   dce853b         3 pass / 1 fail - DOC-1 (and only DOC-1)
+//
+// Every claim below is stated against those measurements. Two headers that used
+// to read "FAILS AT dce853b" were wrong: N1's case does NOT fail there (see its
+// own note - the link is not load-bearing), and the containment ruling moved the
+// case's baseline to 1cdf9ad. Each test states the property the fix must deliver;
+// the notes say which revision it is RED on, and the two coverage pins are
+// written to pass on both and to stay passing after the fix.
+//
+//   N1 [MEDIUM, fail-open, the priority] a refused document reachable only
 //          through a SYMLINKED subdirectory of one of the run's own directories
-//          is RECORDED. briefingsAt() descends with Dirent.isDirectory(), and a
-//          symlink's own Dirent reports isDirectory() === false even when it
-//          points at a directory, so the linked directory is never entered;
+//          was RECORDED, because briefingsAt() descended with
+//          Dirent.isDirectory() and a symlink's own Dirent reports
+//          isDirectory() === false even when it points at a directory - while
 //          file-level links ARE followed (statSync-based isReadableFile). The
-//          guard is therefore link-transparent for a file and link-opaque for a
-//          directory. Property: a refused document inside a symlinked
+//          guard was link-transparent for a file and link-opaque for a
+//          directory.
+//          TRUE BASELINE OF THE CASE THAT SHIPS: 1cdf9ad, where this file is RED
+//          on N1 and only on N1 (measured: 3 pass / 1 fail; HEAD's file gives
+//          4 pass / 0 fail there). It was NOT RED at dce853b, the revision the
+//          old header named: measured there the file gives 3 pass / 1 fail with
+//          the failure on DOC-1, and the N1 case passes.
+//
+//          WHY THE OLD "FAILS AT dce853b" CLAIM WAS HOLLOW. a6c3c81 (a ratified
+//          change) moved case 1's document into the REAL directory $OUT/inner and
+//          linked $OUT/archive to it, so the any-depth walk reaches the document
+//          through the real directory whether or not the link exists. Measured
+//          at dce853b with .hardening/fix-round-9-impl/probe-link-bearing.mjs:
+//          case 1 as shipped exits 2, the same layout with the link REMOVED
+//          exits 2, so LINK_IS_LOAD_BEARING = false. dce853b already descended
+//          real subdirectories (the real-subdirectory control is green there),
+//          so nothing in the shipped case can fail there.
+//
+//          WHAT THIS CASE PINS NOW: the CONTAINMENT boundary introduced at
+//          1cdf9ad - a directory link inside $OUT whose resolved target LEAVES
+//          the run's own directories is NOT entered, so a refused document
+//          reachable only through such a link does not decide the run (the
+//          OUTBOUND assertion at the end of the test), while a link that stays
+//          inside them IS entered (cases 1-3). At 1cdf9ad the walk did not enter
+//          IN-ROOT directory links yet, so the in-root half of the case is what
+//          fails there; at dce853b the outbound shape was REFUSED (measured:
+//          exit 2 for the outbound-only layout, where 1cdf9ad gives exit 0),
+//          which is exactly the behaviour the containment ruling replaced.
+//
+//          THE ORIGINAL N1 FAIL-OPEN IS RETIRED, NOT SILENTLY UNPINNED: no
+//          revision on which a case can discriminate the link-opacity defect
+//          (dce853b and earlier) can also assert today's behaviour, because the
+//          only link shape that discriminates there is the outbound link that
+//          the containment ruling now requires to be NOT entered. The property
+//          is therefore retired by that ruling - the guard is still
+//          link-opaque for a target outside the run's directories, only now on
+//          purpose - rather than covered by this test.
+//
+//          Property asserted: a refused document inside a symlinked
 //          subdirectory of one of the run's OWN directories - at one level and
 //          through a chained link - is REFUSED; the same document in a REAL
-//          subdirectory is refused (control, already true); an in-root symlinked
-//          subdirectory holding only CLEAN content does not refuse a clean run.
-//          The walk must also stay FINITE under a directory link pointing back
-//          to an ancestor: the run terminates with a guard verdict instead of
-//          hanging or recursing without bound.
-//          FAILS AT dce853b.
-//
-//          RATIFIED EXPECTATION CHANGE (final round, revision 1cdf9ad): case 1
-//          below used to put the linked target in an EXTERNAL directory and
-//          require the run to be REFUSED. The final ruling replaces that: a
-//          directory link is followed only while its resolved target stays
-//          INSIDE one of the run's own directories, and a link that leaves them
-//          is NOT entered - because following it made the guard inherit the
-//          verdict of DELIVERED HISTORY, the F12-1 Critical shape the contract
-//          forbids (reference/output-contract.md: "The run's output directory's
-//          parent, and every sibling of that parent, can never supply the run's
-//          own document"; "A directory's other documents are never ruled on").
-//          Case 1 therefore now uses an IN-ROOT target, and the reversed
-//          property is pinned explicitly as the OUTBOUND case at the end of this
-//          test: an outbound link carrying a refused document must RECORD.
+//          subdirectory is refused (control, already true at dce853b); an
+//          in-root symlinked subdirectory holding only CLEAN content does not
+//          refuse a clean run; an outbound link is not entered. The walk must
+//          also stay FINITE under a directory link pointing back to an ancestor:
+//          the run terminates with a guard verdict instead of hanging or
+//          recursing without bound. (This half passes at dce853b for the trivial
+//          reason that the walk enters no directory link at all - it can only
+//          bite a link-following walk, which is why it is written here.)
 //   DOC-1 [LOW, documentation contradiction] reference/output-contract.md says
 //          "Every other hidden Markdown file is a run artifact and never the
 //          run's briefing", while the code does read hidden briefing-shaped
 //          Markdown. Property: the document and the code agree - either that
 //          sentence is corrected, or the code stops reading the hidden document.
-//          FAILS AT dce853b.
+//          FAILS AT dce853b (measured: the only failure in this file there);
+//          PASSES at 1cdf9ad, where the contract sentence was corrected.
 //   COV-1 [LOW, coverage] no shipped test pins the hidden-rename arm. Property:
 //          a refused document renamed to a hidden name is read and refused.
-//          PASSES AT dce853b (a pin; the arm is already correct, only unpinned).
+//          PASSES AT dce853b and at 1cdf9ad (a pin; the arm is already correct,
+//          only unpinned).
 //   D3  [LOW, informational] the own-date probe keys on --date verbatim, so an
 //          unvalidated --date form narrows clause 1 to nothing (still
 //          fail-closed via the fallback). Property (observable only): no
 //          unvalidated --date form leaves a refused run-own document recorded;
-//          the invocation still answers with a refusal. PASSES AT dce853b.
+//          the invocation still answers with a refusal. PASSES AT both
+//          revisions.
 //
 // Every assertion executes the real CLI and reads the artefact it may have
 // produced (exit code, the state file bytes). Every invocation is bounded by a
@@ -216,11 +254,20 @@ test("N1 [MEDIUM]: a refused document behind an IN-ROOT SYMLINKED subdirectory m
 
   const failures = [];
 
-  // --- Case 1: one level, a refused document reachable ONLY through a
-  // symlinked subdirectory of $OUT, whose TARGET IS INSIDE $OUT (the in-root
-  // half of the final ruling). The previous revision of this case pointed the
-  // link at an EXTERNAL directory and required a refusal; that expectation is
-  // REVERSED, and the outbound shape it used is pinned at the end of this test.
+  // --- Case 1: one level, a refused document reachable through a symlinked
+  // subdirectory of $OUT, whose TARGET IS INSIDE $OUT (the in-root half of the
+  // final ruling). The previous revision of this case pointed the link at an
+  // EXTERNAL directory and required a refusal; that expectation is REVERSED, and
+  // the outbound shape it used is pinned at the end of this test.
+  //
+  // The document sits in the REAL directory $OUT/inner, so this case does NOT
+  // discriminate link following: measured at dce853b, removing the link entirely
+  // leaves the verdict unchanged (LINK_IS_LOAD_BEARING = false), because the
+  // any-depth walk descends real subdirectories by itself and reaches
+  // $OUT/inner/notes.md either way. What fails at 1cdf9ad (this case's true
+  // baseline) is the IN-ROOT LINK half - that revision's walk does not enter a
+  // directory link at all - and it is the containment boundary the file now
+  // pins. See the file header for the retirement of the original N1 fail-open.
   const one = makeRun(t, "g16-n1-one-", { lastBriefingDate: FLOOR });
   mkdirSync(join(one.out, "inner"), { recursive: true });
   writeText(join(one.out, "inner", "notes.md"), refused);
@@ -289,12 +336,16 @@ test("N1 [MEDIUM]: a refused document behind an IN-ROOT SYMLINKED subdirectory m
   assert.ok(loopUpd.recorded, "a run whose own directories carry no briefing-shaped document (only the loop link)"
     + " records, exactly as the shipped no-document route does. " + updateDump(loopUpd));
 
-  // --- OUTBOUND: the reversed expectation, pinned explicitly. A link inside
-  // $OUT whose target LEAVES the run's own directories is not entered, so a
-  // refused document reachable only through it does NOT decide the run: the run
-  // RECORDS. This is what case 1 above used to require to be REFUSED; the final
-  // ruling (and the F12-1 Critical shape behind it) reverses that, and the two
-  // halves are now pinned apart.
+  // --- OUTBOUND: the reversed expectation, pinned explicitly, and the one shape
+  // that discriminates at dce853b. A link inside $OUT whose target LEAVES the
+  // run's own directories is not entered, so a refused document reachable only
+  // through it does NOT decide the run: the run RECORDS. This is what case 1
+  // above used to require to be REFUSED; the final ruling (and the F12-1
+  // Critical shape behind it) reverses that, and the two halves are now pinned
+  // apart. Measured: this layout gives exit 2 at dce853b and exit 0 at 1cdf9ad
+  // and after - which is why a case that discriminates at dce853b cannot also
+  // assert today's behaviour, and why the original N1 fail-open is retired
+  // rather than pinned.
   const outTarget = externalDir(t, "g16-n1-outbound-ext-");
   writeText(join(outTarget, "notes.md"), refused);
   const outbound = makeRun(t, "g16-n1-outbound-", {

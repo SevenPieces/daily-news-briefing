@@ -18,6 +18,19 @@
 //       FIFO passed as --out /dev/fd/3 or /proc/self/fd/3 hung all three collectors
 //       (killed at 4 s, zero stderr) where 7297425 REFUSED /proc/self/fd/3 with exit 2.
 //       The ENXIO branch now classifies the path with statSync() and refuses a FIFO.
+//       DE-FLAKED (fix round 9): the collect-markets arm's --out guard sits AFTER its
+//       live HTTP requests, and the fixture killed the child at its own 8 s cap before
+//       the guard existed to be asked - so one full-suite run in three reported a FIFO
+//       HANG THAT NEVER HAPPENED. Measured with the same descriptor fixture on this
+//       host: collect-markets reaches the guard in 3.1-4.9 s at its default
+//       --timeout 20000 (6 samples) and in 2.2-2.5 s at --timeout 5000 (3 samples),
+//       while --timeout 500 - the shape that was expected to shrink the window - takes
+//       36.4 s, because a sub-5 s flag sends every instrument down the curl fallback
+//       whose own floor is 5 s. The arm therefore KEEPS its default --timeout and the
+//       fixture's cap carries the margin (25 s, above the collector's bounded work);
+//       the fixture now also reports the child's elapsed time and any stderr it
+//       produced before the cap, and the failure message separates "never reached the
+//       guard" from "hung on the FIFO" instead of calling every timeout a hang.
 //   R1 [Severe, regression] update-state's <state>.tmp accepted a CHARACTER DEVICE:
 //       with the temp name a link to /dev/null the command exited 0 and the STATE PATH
 //       was replaced by a link to /dev/null. The state and temp destinations now
@@ -293,28 +306,63 @@ test('F-21-3: a readerless FIFO at /dev/fd/3 and /proc/self/fd/3 is refused by a
   const fifo = join(dir, 'fifo3');
   execFileSync('mkfifo', [fifo]);
 
+  // WHY collect-markets IS THE ONE THAT FLAKED. Its --out guard is reached only
+  // AFTER its live HTTP requests (collect-markets.mjs:501 Promise.all, :528 the
+  // guard), so the fixture's cap decides its verdict rather than the guard's own
+  // answer: with the old 8 s cap, one of three full-suite runs failed with a FIFO
+  // HANG THAT NEVER HAPPENED, because the cap expired while the collector was
+  // fetching - not while it was blocked on a FIFO. Measured on this host with the
+  // same descriptor fixture: collect-markets at its documented default
+  // (--timeout 20000) reaches the guard in 3.1-4.9 s (6 samples, max 4922 ms) and
+  // at --timeout 5000 in 2.2-2.5 s (3 samples), while the fetch is bounded per URL
+  // by 8 x max(5 s, --timeout) (reference/output-contract.md:378) - so the cap is
+  // what has to have margin, and the arm's own default is the bound in force.
+  //
+  // MEASURED, AND THE REASON THIS ARM KEEPS ITS DEFAULT --timeout: passing
+  // --timeout 500 (the mandate's suggested shape, since the other two arms use it
+  // and it was expected to shrink the window) makes collect-markets SLOWER, not
+  // faster - 36.4 s for the same invocation against the same dead hosts, because
+  // the sub-5 s flag sends every instrument down the curl fallback, whose own
+  // bound is raised to the 5 s floor. The window here is widened by the CAP, not
+  // narrowed by the flag.
+  const fixtureCapMs = 25_000; // the collector's worst-case work, with margin
+
   // The fixture: a helper holds a READ end (so a BLOCKING open would not wedge on
   // open(2)) and a WRITE end on fd 3 with NO READER. fd 3 survives exec, so the
   // descriptor spellings are FIFO paths in the child, and only the non-blocking
   // open can answer ENXIO - the shape under test.
+  //
+  // It reports the child's ELAPSED time as well as its status, and captures what
+  // stderr the child produced before it was killed, so the two failure modes are
+  // distinguishable: a tool that never reached its --out guard is killed while
+  // doing something else (it has run for its whole bounded fetch and said nothing
+  // about a FIFO), while a tool that HUNG on the FIFO is killed with no progress.
+  // The caller's assertion message names which one the evidence shows instead of
+  // calling every timeout a hang.
   const helper = join(dir, 'fixture.py');
   writeFileSync(helper, [
-    'import os, sys, json, subprocess',
-    'fifo, node, script, argv = sys.argv[1], sys.argv[2], sys.argv[3], json.loads(sys.argv[4])',
+    'import os, sys, json, subprocess, time',
+    'fifo, node, script, argv, cap = sys.argv[1], sys.argv[2], sys.argv[3], json.loads(sys.argv[4]), float(sys.argv[5])',
     'rfd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)',
     'w = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)',
     'if w != 3:',
     '    os.dup2(w, 3)',
     '    os.close(w)',
     'os.set_inheritable(3, True)',
+    'started = time.monotonic()',
     'try:',
-    '    p = subprocess.run([node, script] + argv, capture_output=True, text=True, timeout=8, pass_fds=(3,))',
-    '    print(json.dumps({"status": p.returncode, "stderr": p.stderr[:400]}))',
-    'except subprocess.TimeoutExpired:',
-    '    print(json.dumps({"status": None, "stderr": ""}))',
+    '    p = subprocess.run([node, script] + argv, capture_output=True, text=True, timeout=cap, pass_fds=(3,))',
+    '    print(json.dumps({"status": p.returncode, "stderr": p.stderr[:400], "elapsedMs": int((time.monotonic() - started) * 1000), "timedOut": False}))',
+    'except subprocess.TimeoutExpired as e:',
+    '    partial = (e.stderr or b"")',
+    '    if isinstance(partial, bytes):',
+    '        partial = partial.decode("utf-8", "replace")',
+    '    print(json.dumps({"status": None, "stderr": partial[:400], "elapsedMs": int((time.monotonic() - started) * 1000), "timedOut": True, "capMs": int(cap * 1000)}))',
   ].join(String.fromCharCode(10)) + String.fromCharCode(10));
 
   const collectors = [
+    // Its default, 20 000 ms, is left in place: see the note above - a small flag
+    // makes this arm slower and changes nothing about the guard under test.
     ['collect-markets.mjs', []],
     ['fetch-feeds.mjs', ['--only', '--feeds', 'http://127.0.0.1:1/rss', '--timeout', '500']],
     ['fetch-page.mjs', ['http://127.0.0.1:1/x', '--retries', '1', '--timeout', '500']],
@@ -322,13 +370,29 @@ test('F-21-3: a readerless FIFO at /dev/fd/3 and /proc/self/fd/3 is refused by a
   for (const [script, base] of collectors) {
     const argsFor = (spell) => [...base, '--out', spell];
     for (const spell of ['/dev/fd/3', '/proc/self/fd/3']) {
-      const out = spawnSync('python3', [helper, fifo, process.execPath, join(SCRIPTS, script), JSON.stringify(argsFor(spell))], { encoding: 'utf8', timeout: 30_000 });
+      const out = spawnSync('python3', [helper, fifo, process.execPath, join(SCRIPTS, script), JSON.stringify(argsFor(spell)), String(fixtureCapMs / 1000)], { encoding: 'utf8', timeout: 30_000 });
       assert.ok(out.stdout, 'the fixture must report a result for ' + script + ' ' + spell + ': ' + out.stderr);
       const result = JSON.parse(out.stdout);
-      assert.notEqual(result.status, null, script + ' ' + spell + ': the tool HUNG on a readerless FIFO behind a descriptor'
-        + ' spelling. The ENXIO exemption handed the path to a fallback open() that blocks for ever.');
+      const evidence = script + ' ' + spell + ' ran ' + result.elapsedMs + ' ms under a ' + fixtureCapMs
+        + ' ms fixture cap' + (result.timedOut ? ' and never exited' : '') + ', stderr '
+        + JSON.stringify((result.stderr || '').slice(0, 300));
+      if (result.status === null) {
+        // The child was killed at the cap. Say WHICH failure the evidence shows:
+        // stderr that reports progress (or any output at all) is not a hang on the
+        // FIFO, and the fixture's cap has to be read against the arm's own work.
+        const silent = !(result.stderr || '').trim();
+        assert.fail(script + ' ' + spell + ': the child did not answer within the ' + fixtureCapMs + ' ms fixture cap. '
+          + (silent
+            ? 'It produced NO stderr at all, which is the FIFO-hang shape the ENXIO exemption caused '
+              + '(the fallback open() blocked for ever before any diagnostic was written).'
+            : 'It produced stderr before the cap, so this is NOT a silent FIFO hang: the tool was still '
+              + 'working (for collect-markets, its live HTTP requests run BEFORE the --out guard), and the '
+              + 'cap, not the guard, ended it.')
+          + ' ' + evidence);
+      }
       assert.equal(result.status, 2, script + ' ' + spell + ' must be REFUSED with exit 2 and the FIFO diagnostic, exactly as'
-        + ' 7297425 refused /proc/self/fd/3. status ' + result.status + ', stderr ' + JSON.stringify((result.stderr || '').slice(0, 300)));
+        + ' 7297425 refused /proc/self/fd/3. status ' + result.status + ', stderr ' + JSON.stringify((result.stderr || '').slice(0, 300))
+        + ' [' + evidence + ']');
       assert.match(result.stderr, /pipe \(FIFO\)/,
         script + ' ' + spell + ': the refusal must name the FIFO. stderr ' + JSON.stringify((result.stderr || '').slice(0, 300)));
     }

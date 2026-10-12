@@ -14,11 +14,27 @@
 //      diagnostic on all three tools";
 //   5. "F-1 audit: md-to-items, render-html and update-state refuse a
 //      non-regular destination too".
-// The other two PASS at 45366de: the byte-count control and - the correction
-// the previous header owed - "F-2: an unreadable directory does not stop a run,
-// and an unreadable FILE at the run's name still does". The previous header
-// said FOUR and named the F-2 case as failing, which is wrong in both
-// directions. The exact run: 7 tests, 2 pass, 5 fail.
+// Two PASS at 45366de: the byte-count control and - the correction the previous
+// header owed - "F-2: an unreadable directory does not stop a run, and an
+// unreadable FILE at the run's name still does". The previous header said FOUR
+// and named the F-2 case as failing, which is wrong in both directions.
+//
+// R-c, CORRECTED (fix round 9). "The exact run: 7 tests, 2 pass, 5 fail" is the
+// count of an EARLIER revision of this file: it held seven tests between 7297425
+// and 6cf414a. THIS file - the one that ships, and the one the five cases above
+// are listed from - holds EIGHT, and the measured run at 45366de is
+//
+//     tests 8 / pass 2 / fail 6
+//
+// (command: copy this file into a 45366de worktree and run it). The failure set
+// is the five cases listed above plus "F-3: a listable-but-unsearchable directory
+// refuses a run-name document, and nothing else", which 45366de did not yet
+// satisfy. Measured cross-checks: the same eight-test file at 7297425 gives
+// 7 pass / 1 fail, and the seven-test revision's own file at 45366de gives
+// 7 pass / 0 fail - so the stale figure was quoted against both the wrong file
+// version and the wrong revision. At HEAD this file is 8 tests / 8 pass. All
+// three numbers are measured, with their commands, in the fix-round-9 report's
+// R-c section.
 //
 // WHAT IS PINNED HERE
 //

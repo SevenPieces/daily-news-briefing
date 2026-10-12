@@ -110,10 +110,11 @@ const ANY_DEPTH = Number.POSITIVE_INFINITY;
  * identified as a briefing at all, the guard read nothing, and the run was
  * RECORDED while gateVerdict() refused it for exactly that indentation
  * (indented-structure). The gate refusal is what decides whether the guard may
- * be blind: gateVerdict() refuses a title it cannot read, so a title line in
- * four or more columns is still this document's title to the guard, and the
- * whole verdict on the document then governs the record. A document with no
- * title at all is decided by the second expression below, not here.
+ * be blind: the document the gates rule on is the document the guard must rule
+ * on too, so a title line in four or more columns is still this document's title
+ * to the guard, and the whole verdict on the document then governs the record. A
+ * document with no title at all is decided by the second expression below, not
+ * here.
  */
 function isBriefingDocument(text) {
   const sections = [];
@@ -157,13 +158,62 @@ function isBriefingDocument(text) {
   const contractSections = sections.filter((text) =>
     CONTRACT_SECTION_NAMES.has(text.split('/')[0].trim().toLowerCase())).length;
   // With no title at all the section half is the only evidence there is, so it
-  // must be a whole briefing and not a single stray heading: F14-3's no-title
-  // shape is the refused document with its H1 removed, and gateVerdict() refuses
-  // it for that. A note or a README that happens to carry one "## Sources" line
-  // is not ruled on by this guard.
-  if (!title) return contractSections >= 3;
+  // must be a whole briefing and not a single stray heading. F-23-1:
+  // contractSections counts only the RECOGNISED contract section names, so a
+  // refused briefing whose H1 is gone AND whose headings have been rewritten out
+  // of the contract's vocabulary carries zero of them while still being the run's
+  // document: the guard read nothing and the run was RECORDED (measured: a
+  // gate-refused document with its H1 removed and its seven headings renamed to
+  // prose - 29 gate causes - exited 0 and advanced lastBriefingDate; the same
+  // document WITH its H1 exited 2). The reading is therefore STRUCTURAL now: the
+  // section headings are counted, whatever they are called, and a title-less
+  // document that carries at least as many section headings as a briefing has
+  // contract sections is read. Every recognised name is a section heading, so
+  // A_BRIEFING_SECTION_COUNT >= 3 subsumes the recognised-name test it replaces
+  // and cannot lose a document that test caught - which is why the count is
+  // A_BRIEFING_SECTION_COUNT and not "the seven sections": two of the 31
+  // delivered briefings build a contract section from TWO "## " lines, so a
+  // seven-heading floor would read only 29 of them once their H1 is gone (both
+  // still carry 7 RECOGNISED names, so the old test kept them). Measured:
+  // .hardening/fix-round-9-impl/measure-price.out.
+  //
+  // THE PRICE, measured and accepted (see .hardening/batches/fix-round-9-report.md
+  // for the tables): the discrimination the recognised-name count bought was
+  // never "off a README" - a README with three "## " headings and no H1 satisfied
+  // no rule before this change either; it was recorded because gateVerdict()
+  // REFUSES it (11 causes, measured), which is exactly the fail-open shape. Any
+  // title-less document with three or more section headings is now read, and if
+  // the gates refuse it the run is refused with it. That is the contract's own
+  // preference - a refused document must not be published - and it is bounded:
+  // the widest stray Markdown that stays recorded is one with two section
+  // headings. The narrowest alternative (this test AND the briefing's own
+  // metadata line) was measured (rule B) and is not narrower in effect: none of
+  // the eight stray shapes carries a metadata line, so B refuses exactly the
+  // documents A refuses while adding one more field a briefing must lose before
+  // the guard goes blind again.
+  if (!title) return sections.length >= A_BRIEFING_SECTION_COUNT;
   return contractSections >= 1 || sections.length >= 2;
 }
+
+/**
+ * The fewest "## " section headings a TITLE-LESS document must carry before this
+ * guard reads it as a briefing. The number is 3 for two reasons that were
+ * MEASURED, not chosen:
+ *
+ *   * it must be no LARGER than the old recognised-name floor of 3, or the
+ *     structural test would stop subsuming it and could lose a document the old
+ *     test caught. The floor of 7 (the contract's seven sections) does exactly
+ *     that: two of the 31 delivered briefings build a contract section from two
+ *     "## " lines and so carry SIX, and a refused run document of that shape was
+ *     RECORDED (exit 0, state advanced) with its H1 removed - measured with
+ *     .hardening/fix-round-9-impl/probe-a7-corpus.mjs, which gives exit 0 for
+ *     2026-10-04 and 2026-10-06 and exit 2 for a seven-heading one.
+ *   * the old test only ever read a title-less document that showed THREE
+ *     recognised names, so three headings is the smallest count that keeps a
+ *     document with three unrecognised headings - the F-23-1 case - inside the
+ *     guard's reach.
+ */
+const A_BRIEFING_SECTION_COUNT = 3;
 
 /** The contract's section names, lower-cased: the seven sections, either half. */
 const CONTRACT_SECTION_NAMES = new Set([

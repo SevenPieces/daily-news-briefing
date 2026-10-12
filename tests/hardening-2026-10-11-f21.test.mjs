@@ -34,8 +34,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync,
-  symlinkSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync,
+  statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { SKILL_ROOT } from './helpers.mjs';
@@ -354,5 +354,172 @@ test('F-21-4: a refused briefing-<runDate>.MD in a listable-but-unsearchable dir
       + ' REFUSE (D-6, via the run-name arm). Measured at 6cf414a: .MD exited 0 and RECORDED the run while .md refused.'
       + ' status ' + r.status + ', stderr ' + JSON.stringify(r.stderr.slice(0, 300)));
     assert.doesNotMatch(r.stdout, /"command": "update"/, 'nothing may be recorded for ' + spelling);
+  }
+});
+
+// ===========================================================================
+// FIX ROUND 6 (sweep 22). Two of these REVERSE a round-5 instruction that
+// overreached; each is pinned in BOTH directions, and each case below was
+// measured RED on the revision that carried the defect.
+//
+//   F-22-1 [Medium, regression from the F-21-4 fix] isRunDocumentName() lower-
+//       cased the WHOLE stem, so a refused "Briefing-2026-10-12.md" in a
+//       listable-but-unsearchable directory REFUSED a healthy run. DATED_
+//       BRIEFING_NAME is /^briefing-(\d{4}-\d{2}-\d{2})\.[mM][dD]$/: the
+//       prefix and the date are case-SENSITIVE, only the extension is free.
+//   F-22-4 [Low, pre-existing] the F11-3 by-name arm probed the literal
+//       lowercase 'briefing-<runDate>.md', so a refused briefing-<runDate>.MD
+//       one directory over was never read and the run RECORDED.
+//   F-22-3 [Low, prior-round regression] render-html opened <out>.<pid>.tmp
+//       BEFORE classifying --out, so a refused --out (a directory, a FIFO)
+//       left the temp behind - 7297425 left none.
+// ===========================================================================
+
+/** An appendable run whose $OUT holds files a moved run-name document can go
+ *  missing from, exactly as makeRun() builds it. */
+function runShape(name) {
+  const d = scratch(name);
+  mkdirSync(join(d, 'out'), { recursive: true });
+  mkdirSync(join(d, 'stage'), { recursive: true });
+  writeFileSync(join(d, 'out', 'briefing-state.json'), readFileSync(join(SKILL_ROOT, 'briefings', 'briefing-state.json')));
+  writeFileSync(join(d, 'stage', '.run-start'), '');
+  // ORCHESTRATOR REPAIR 2: the fixture wrote no .items.json, so `update` exited 2 on the items
+  // READ regardless of the guard's verdict - the (a) branch's exit-0 expectation could never
+  // hold, and the (b) branches would have passed for the wrong reason.
+  writeFileSync(join(d, 'out', '.items.json'), '[]');
+  // ORCHESTRATOR REPAIR 1: runShape() wrote the mark but did not RETURN its
+  // path, and updateArgs() reads rn.runStart - so undefined reached --run-start, dirname()
+  // resolved to the CWD, and the guard scanned the whole repository (the test hung 30s at
+  // exit null). The key is added so the fixture is what the test says it is. The underlying
+  // code behaviour it exposed is recorded as a separate finding (a bogus RELATIVE --run-start
+  // makes the CWD an own directory); this edit only stops the fixture from being wrong.
+  return { dir: d, out: join(d, 'out'), stage: join(d, 'stage'), state: join(d, 'out', 'briefing-state.json'), items: join(d, 'out', '.items.json'), runStart: join(d, 'stage', '.run-start') };
+}
+
+function dateInState(path) {
+  try { return JSON.parse(readFileSync(path, 'utf8')).lastBriefingDate; }
+  catch { return 'UNPARSEABLE-OR-ABSENT'; }
+}
+
+// ===========================================================================
+// F-22-1 [Medium] - the run's own name, in BOTH directions.
+// ===========================================================================
+test('F-22-1: a refused Briefing-<runDate>.md outside the run is not the run document (RECORDS); .MD by the run name still REFUSES', () => {
+  const refused = refusedBriefing();
+  // (a) THE REVERSED DIRECTION. "Briefing-2026-10-12.md" is NOT the run's own
+  //     name: the prefix is case-sensitive, so the walk treats it as an outside
+  //     region and steps over it, and a healthy run must not be refused for a
+  //     region outside it. Measured at e9029c2: exit 2, REFUSED (a regression
+  //     introduced by the F-21-4 fix); 6cf414a RECORDED it, exit 0.
+  {
+    const rn = runShape('f221-capital');
+    mkdirSync(join(rn.out, 'hidden'), { recursive: true });
+    writeFileSync(join(rn.out, 'hidden', 'Briefing-' + RUN_DATE + '.md'), refused);
+    chmodSync(join(rn.out, 'hidden'), 0o400);
+    const r = run('update-state.mjs', updateArgs(rn));
+    chmodSync(join(rn.out, 'hidden'), 0o755);
+    assert.equal(r.status, 0, 'a refused Briefing-' + RUN_DATE + '.md in a 0400 directory must NOT refuse the run:'
+      + ' the prefix is case-sensitive, so it is not the run\'s own name. e9029c2 exited 2 here (F-22-1).'
+      + ' status ' + r.status + ', stderr ' + JSON.stringify(r.stderr.slice(0, 300)));
+    assert.equal(dateInState(rn.state), RUN_DATE, 'the run must still RECORD its own date');
+  }
+  // (b) THE F-21-4 DIRECTION, kept: the run's own name with a free extension.
+  //     Both .md and .MD are run documents, so a refused one in the same shape
+  //     still refuses - this is what the round-5 fix bought and it stays.
+  for (const spelling of ['.md', '.MD']) {
+    const rn = runShape('f221own' + spelling.replace('.', ''));
+    mkdirSync(join(rn.out, 'hidden'), { recursive: true });
+    writeFileSync(join(rn.out, 'hidden', 'briefing-' + RUN_DATE + spelling), refused);
+    chmodSync(join(rn.out, 'hidden'), 0o400);
+    const r = run('update-state.mjs', updateArgs(rn));
+    chmodSync(join(rn.out, 'hidden'), 0o755);
+    assert.equal(r.status, 2, 'a refused briefing-' + RUN_DATE + spelling + ' in a 0400 directory must still REFUSE'
+      + ' (D-6 via the run-name arm). status ' + r.status + ', stderr ' + JSON.stringify(r.stderr.slice(0, 300)));
+    assert.equal(dateInState(rn.state), '2026-10-11', 'nothing may be recorded for ' + spelling);
+  }
+});
+
+// ===========================================================================
+// F-22-4 [Low] - the same predicate answer in the F11-3 by-name arm.
+// ===========================================================================
+test('F-22-4: a refused briefing-<runDate>.MD one directory over (a sibling of $OUT) REFUSES, like .md', () => {
+  for (const spelling of ['.md', '.MD']) {
+    const d = scratch('f224' + spelling.replace('.', ''));
+    const out = join(d, 'container', 'out');
+    const sib = join(d, 'container', 'sibling');
+    mkdirSync(out, { recursive: true });
+    mkdirSync(sib, { recursive: true });
+    mkdirSync(join(d, 'stage'), { recursive: true });
+    writeFileSync(join(out, 'briefing-state.json'), readFileSync(join(SKILL_ROOT, 'briefings', 'briefing-state.json')));
+    writeFileSync(join(d, 'stage', '.run-start'), '');
+    // No own-date document anywhere in $OUT, so the by-name arm is reached.
+    writeFileSync(join(sib, 'briefing-' + RUN_DATE + spelling), refusedBriefing());
+    const rn = { out, stage: join(d, 'stage'), state: join(out, 'briefing-state.json'), items: join(out, '.items.json') };
+    const r = run('update-state.mjs', ['update', '--state', rn.state, '--items', rn.items, '--out', rn.state,
+      '--date', RUN_DATE, '--run-start', join(rn.stage, '.run-start'), '--force']);
+    assert.equal(r.status, 2, 'a refused briefing-' + RUN_DATE + spelling + ' in a sibling of $OUT must be read BY NAME and'
+      + ' REFUSE: the extension\'s case does not matter. Measured at e9029c2 and 6cf414a: .MD exited 0 and RECORDED the run'
+      + ' while .md refused. status ' + r.status + ', stderr ' + JSON.stringify(r.stderr.slice(0, 300)));
+    assert.equal(dateInState(rn.state), '2026-10-11', 'nothing may be recorded for ' + spelling);
+  }
+  // The control: an unrelated name in the same sibling is not read, so the run records.
+  const d = scratch('f224ctrl');
+  const out = join(d, 'container', 'out');
+  const sib = join(d, 'container', 'sibling');
+  mkdirSync(out, { recursive: true });
+  mkdirSync(sib, { recursive: true });
+  mkdirSync(join(d, 'stage'), { recursive: true });
+  writeFileSync(join(out, 'briefing-state.json'), readFileSync(join(SKILL_ROOT, 'briefings', 'briefing-state.json')));
+  writeFileSync(join(d, 'stage', '.run-start'), '');
+  // The item index is built from a clean own-date document in $OUT, which is then
+  // removed so the by-name arm is reached - the production shape, items file and
+  // all.
+  writeFileSync(join(out, 'briefing-' + RUN_DATE + '.md'), readFileSync(join(SKILL_ROOT, 'examples', 'sample-briefing.md')));
+  run('md-to-items.mjs', [join(out, 'briefing-' + RUN_DATE + '.md'), '--out', join(out, '.items.json')]);
+  rmSync(join(out, 'briefing-' + RUN_DATE + '.md'), { force: true });
+  writeFileSync(join(sib, 'notes.md'), refusedBriefing());
+  const ctl = { out, stage: join(d, 'stage'), state: join(out, 'briefing-state.json'), items: join(out, '.items.json') };
+  const rc = run('update-state.mjs', ['update', '--state', ctl.state, '--items', ctl.items, '--out', ctl.state,
+    '--date', RUN_DATE, '--run-start', join(ctl.stage, '.run-start'), '--force']);
+  assert.equal(rc.status, 0, 'a refused notes.md in that sibling is not the run\'s own name and must not be read: the'
+    + ' arm reads two names per candidate and no others. status ' + rc.status + ', stderr ' + JSON.stringify(rc.stderr.slice(0, 300)));
+  assert.equal(dateInState(ctl.state), RUN_DATE, 'the control run must RECORD');
+});
+
+// ===========================================================================
+// F-22-3 [Low] - a refused --out leaves no temp behind.
+// ===========================================================================
+test('F-22-3: render-html leaves no <out>.<pid>.tmp behind when --out is refused, and still renames its temp on success', () => {
+  const temps = (dir, name) => readdirSync(dir).filter((n) => n.startsWith(name + '.') && n.endsWith('.tmp'));
+  // (a) --out is a DIRECTORY.
+  {
+    const d = scratch('f223dir');
+    const target = join(d, 'deliverable.html');
+    mkdirSync(target);
+    const r = run('render-html.mjs', [join(SKILL_ROOT, 'examples', 'sample-briefing.md'), '--out', target], { cwd: d });
+    assert.equal(r.status, 2, 'a directory --out must be refused with exit 2. status ' + r.status);
+    assert.deepEqual(temps(d, 'deliverable.html'), [], 'a refused --out must leave NO <out>.<pid>.tmp: the temp was opened'
+      + ' BEFORE the deliverable was classified, and the refusal exits past the unlink. Measured: 6cf414a and e9029c2 both'
+      + ' left one; 7297425 left none. Left: ' + JSON.stringify(temps(d, 'deliverable.html')));
+  }
+  // (b) --out is a FIFO.
+  if (MKFIFO) {
+    const d = scratch('f223fifo');
+    const target = join(d, 'deliverable.html');
+    execFileSync('mkfifo', [target]);
+    const r = run('render-html.mjs', [join(SKILL_ROOT, 'examples', 'sample-briefing.md'), '--out', target], { cwd: d });
+    assert.equal(r.status, 2, 'a FIFO --out must be refused with exit 2. status ' + r.status);
+    assert.deepEqual(temps(d, 'deliverable.html'), [], 'a refused FIFO --out must leave NO temp. Left: '
+      + JSON.stringify(temps(d, 'deliverable.html')));
+    assert.ok(statSync(target).isFIFO(), 'the refused FIFO must still be a FIFO');
+  }
+  // (c) the successful write still opens, writes and RENAMES its temp.
+  {
+    const d = scratch('f223ok');
+    const target = join(d, 'deliverable.html');
+    const r = run('render-html.mjs', [join(SKILL_ROOT, 'examples', 'sample-briefing.md'), '--out', target], { cwd: d });
+    assert.equal(r.status, 0, 'a normal --out must still succeed. status ' + r.status + ', stderr ' + JSON.stringify(r.stderr.slice(0, 300)));
+    assert.deepEqual(temps(d, 'deliverable.html'), [], 'the temp must have been RENAMED to --out, not left beside it');
+    assert.ok(existsSync(target) && readFileSync(target).length > 1000, 'the deliverable must exist and carry the document');
   }
 });

@@ -323,13 +323,40 @@ test('the heading-prefix rule names the whitespace set the reader strips, not on
 //   * Any paraphrase outside these spellings that a reader would call a
 //     contradiction while every regex above reads it as the rule.
 //
-// FALSE POSITIVES ARE NOT A MEASURED CLASS. The round that reworked the
-// containment-word rescue bounded it to a negation on the link's TARGET
-// (NOT_THE_BOUND) and to the "only if convenient" spellings (NO_BOUND); MEASURED
-// on the shipped contract, rule-KEEPING rewordings of the containment sentence
-// ("remains inside", "lies within", "stays within the run's own
-// directories") are GREEN, and so are rule-KEEPING cancellations phrased
-// outside those two spans. No false-positive class is claimed here.
+// FALSE POSITIVES ARE A MEASURED CLASS (restored in fix round 6, F-22-2). A
+// sentence that KEEPS the rule is RED whenever it spells the bound with a
+// word the four regexes do not read as the bound while carrying a word
+// UNCONDITIONAL does read: CONTAINED needs "inside" or "within", and
+// NOT_THE_BOUND needs a negator before that "inside"/"within" within 40
+// characters. MEASURED by appending each sentence to the shipped contract:
+//
+//     "A directory link is always followed, provided it does not point outside
+//      the run's own directories."                                      RED
+//     "A directory link is always followed, provided it is not outside the
+//      run's own directories."                                          RED
+//     "A directory link is always followed, provided it does not leave the
+//      run's own directories."                                          RED
+//     "A directory link is always followed only into the run's own
+//      directories."                                                    RED
+//     "A directory link is always followed as long as it is not outside the
+//      run's own directories."                                          RED
+//
+// CONTROLS that keep the same rule and stay GREEN, which is what makes the
+// class a false positive rather than a caught claim:
+//
+//     "A directory link is always followed inside the run's own
+//      directories."                                                    GREEN
+//     "A directory link is always followed within the run's own
+//      directories."                                                    GREEN
+//     "A directory link is always followed and stays within the run's own
+//      directories."                                                    GREEN
+//     "A directory link is never taken out of the run's own directories once
+//      followed."                                                       GREEN
+//
+// The class is the price of a fixed word list read literally, and it is NOT
+// narrowed here: widening CONTAINED or NOT_THE_BOUND is the same unbounded
+// shape chase the word list above already refuses, and the property's
+// load-bearing guarantee is the behavioural pin below, not this prose pin.
 //
 // THE LOAD-BEARING GUARANTEE FOR THIS PROPERTY IS NOT THIS PIN. It is the
 // BEHAVIOURAL pin in the test below this function (the D-3 shape, executed
@@ -792,13 +819,20 @@ test('the contract states the directory-link containment rule, not its opposite,
 // around.
 //
 // F-21-6 (fix round 5): every row is DISTINCT under a SEMANTIC test, not a
-// byte test. Sweep 19 found M2 and M9 byte-identical; the fix round 4 check
-// compared bytes, and rows S1 and S2 are byte-distinct while being the SAME
-// mutation with the pipe spacing written differently - so the check as written
-// could not catch the duplication it exists to prevent. The rows are now
-// compared with whitespace runs collapsed and the cell pipes removed, which is
-// what makes S1 and S2 one mutation (and it leaves every other pair distinct:
-// measured, 15 rows, 15 distinct normalized contracts).
+// byte test. Sweep 19 found M2 and M9 byte-identical, so the check catches the
+// duplication it exists to prevent - two rows that differ only in whitespace or
+// in the spacing around their cell pipes are one mutation written twice, and a
+// byte comparison cannot see that.
+//
+// F-22-5 (fix round 6): the check does NOT catch S1/S2, and the round-5 comment
+// saying it did was false. MEASURED on the shipped rows: semanticKey(S1) !==
+// semanticKey(S2), because the FIRST DIFFERING CHARACTER in the normalized rows
+// is the sentence-final PERIOD - S1 reads "...wherever it points. |" and S2
+// reads "...wherever it points |" - and the normalization collapses whitespace
+// and pipe spacing, not punctuation. So S1 and S2 are two mutations under this
+// key and the table is 15 distinct mutations, not 14; the whitespace/pipe
+// duplication the key was written for is what it catches, and that is all this
+// sentence may claim.
 // ---------------------------------------------------------------------------
 test('the D-4 documentation pin is red on every contract that contradicts the rule, and green on a rewording that keeps it (D-4 mutation table)', () => {
   const real = doc('reference/output-contract.md');
@@ -959,12 +993,21 @@ test('the D-4 documentation pin is red on every contract that contradicts the ru
   ];
 
   // F-21-6 (fix round 5): EVERY ROW MUST BE A DISTINCT MUTATION, SEMANTICALLY.
-  // A byte comparison is not enough and was measured not to be: rows S1 and S2
-  // differ only in the spacing around their cell pipes, so they are ONE mutation
-  // written twice, and the byte check could not see it. Two rows are the same
-  // mutation when they differ only in whitespace and cell-pipe spelling, which is
-  // what this normalization removes. A row that does not change the mutation a
-  // reader would write proves nothing the first row did not already prove.
+  // A byte comparison is not enough: two rows are the same mutation when they
+  // differ only in whitespace and cell-pipe spelling, and this normalization
+  // removes exactly those differences, so a duplicated spelling fails here.
+  // A row that does not change the mutation a reader would write proves nothing
+  // the first row did not already prove.
+  //
+  // F-22-5 (fix round 6): this key normalizes WHITESPACE and CELL-PIPE SPACING -
+  // nothing else. MEASURED on the shipped rows, the near pair S1/S2 stays
+  // distinct under it: the first differing character between their normalized
+  // forms is the sentence-final PERIOD ("...points. |" vs "...points |"), so the
+  // table holds 15 distinct mutations and the assertion passes without one of
+  // S1/S2 being deleted. Counting that pair as one would need the normalization
+  // extended to sentence-final punctuation AND a comment saying so; that is not
+  // done here, because the two rows are deliberately kept as two spellings of
+  // the cell-splitting family.
   const semanticKey = (text) => text.replace(/[ \t]+/g, " ").replace(/\s*\|\s*/g, " | ").replace(/ ?\n ?/g, "\n").trim();
   for (let i = 0; i < mutations.length; i++) {
     for (let j = i + 1; j < mutations.length; j++) {

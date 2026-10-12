@@ -523,8 +523,10 @@ function briefingsAt(dir, runDate, deliveredDate, options = {}) {
     //
     // THE SCOPE IS THE RUN'S OWN NAME AND NOTHING ELSE. This fires only in the
     // pass whose whole job is the run's own name (options.ownName, passed by
-    // briefingCandidates()'s first pass), only for the exact basename
-    // "briefing-<runDate>.md", and only when the entry cannot be resolved for a
+    // briefingCandidates()'s first pass), only for the basename
+    // DATED_BRIEFING_NAME defines for this run - the literal lowercase
+    // "briefing-" prefix and the run date as written, with the extension's case
+    // free (F-22-1) - and only when the entry cannot be resolved for a
     // permission reason. It is deliberately NOT generalised to every candidate:
     // the previous round REVERSED a fail-close over a directory the walk cannot
     // read precisely because it hard-stopped healthy runs, and that reversal
@@ -571,18 +573,34 @@ function briefingsAt(dir, runDate, deliveredDate, options = {}) {
 }
 
 /**
- * The contract's own name for THIS run, matched the way the walk matches a
- * briefing document - the extension's case does not matter, because BRIEFING_DOC
- * is /\.md$/i and reference/output-contract.md states it in words (A3).
+ * Whether a file name IS the contract's own name for THIS run: the one document
+ * whose unreadability the F-3 arm below must fail closed on. It is answered by
+ * DATED_BRIEFING_NAME itself, so this predicate and the general candidate path
+ * cannot disagree about which names are run documents.
  *
- * F-21-4 (fix round 5): the run's-own-name arm used to compare entry.name to the
- * literal lowercase string, so a refused briefing-<runDate>.MD in a LISTABLE but
- * unsearchable directory was stepped over by the F-3 arm below while the same
- * document spelled .md was refused. One predicate, one answer for one document.
+ * F-21-4 (fix round 5) - THE EXTENSION'S CASE. The run's-own-name arm used to
+ * compare entry.name to the literal 'briefing-' + runDate + '.md', so a refused
+ * briefing-<runDate>.MD in a LISTABLE but unsearchable directory was stepped
+ * over by the F-3 arm below while the same document spelled .md was refused.
+ * The extension is now free, as BRIEFING_DOC's /\.md$/i and the contract's
+ * "the extension's case does not matter" both say.
+ *
+ * F-22-1 (fix round 6) - THE REST OF THE NAME IS NOT. Round 5 implemented the
+ * extension fix by lower-casing the WHOLE stem, which made the arm fire for
+ * names DATED_BRIEFING_NAME never matches: MEASURED, a refused
+ * "Briefing-2026-10-12.md" in a listable but unsearchable directory then exited
+ * 2 and REFUSED the run, where 6cf414a RECORDED it (exit 0, lastBriefingDate
+ * 2026-10-12) - a region outside the run refused a healthy run, which the
+ * contract forbids ("a healthy run is never refused for a region outside it").
+ * DATED_BRIEFING_NAME is /^briefing-(\d{4}-\d{2}-\d{2})\.[mM][dD]$/: a
+ * CASE-SENSITIVE lowercase prefix and date, a case-insensitive extension. The
+ * matcher is applied as written and only the captured date is compared, so
+ * "Briefing-", "BRIEFING-" and a date that is not this run's are all Not Run
+ * Documents, exactly as the walk above reads them, while .md and .MD both are.
  */
 function isRunDocumentName(name, runDate) {
-  const stem = name.replace(/\.md$/i, '');
-  return stem.toLowerCase() === ('briefing-' + runDate).toLowerCase();
+  const m = DATED_BRIEFING_NAME.exec(name);
+  return m !== null && m[1] === runDate;
 }
 
 function isCalendarDate(value) {
@@ -805,7 +823,16 @@ function briefingCandidates(itemsPath, statePath, runStartPath, dateArg, deliver
   // file is read exactly as it is when no such outside document exists. A
   // document there is reached only by name and only as a last resort, and
   // readsAsBriefing() applies the same file-type test, so nothing blocks here.
-  const named = 'briefing-' + runDate + '.md';
+  //
+  // F-22-4 (fix round 6): the two names probed are DATED_BRIEFING_NAME's own
+  // spellings for this run - the literal lowercase prefix and date, and the
+  // extension's two cases - not one hard-coded lowercase name. MEASURED, with
+  // the literal '.md' alone a refused briefing-<runDate>.MD one directory over
+  // (a sibling of an own directory) was never read and the run RECORDED (exit
+  // 0, lastBriefingDate 2026-10-12), while the same document spelled .md was
+  // read and refused. The extension's case is stated not to matter, so both
+  // spellings answer alike here as they already do in the walk above.
+  const named = ['briefing-' + runDate + '.md', 'briefing-' + runDate + '.MD'];
   const outside = [];
   for (const dir of ownDirs) {
     const up = dirname(dir);
@@ -817,10 +844,12 @@ function briefingCandidates(itemsPath, statePath, runStartPath, dateArg, deliver
     // a /tmp run directory is NOT read and the run records, while the same
     // document beside a run directory anywhere else IS read and refuses.
     if (up === dir || TEMP_ROOT.test(up)) continue;
-    if (!outside.includes(join(up, named))) outside.push(join(up, named));
-    for (const sibling of subdirectories(up)) {
-      const p = join(sibling, named);
-      if (!outside.includes(p)) outside.push(p);
+    for (const name of named) {
+      if (!outside.includes(join(up, name))) outside.push(join(up, name));
+      for (const sibling of subdirectories(up)) {
+        const p = join(sibling, name);
+        if (!outside.includes(p)) outside.push(p);
+      }
     }
   }
   for (const candidate of outside) {

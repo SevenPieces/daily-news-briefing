@@ -612,9 +612,29 @@ try {
   // second open() for a FIFO to be swapped into. The guard's open of the
   // deliverable path is a classification only (the rename replaces that name
   // atomically), and the descriptor is closed immediately so nothing leak.
-  const tmpFd = requireWritableOut(tmp);
+  //
+  // F-22-3 (fix round 6): THE DELIVERABLE IS CLASSIFIED FIRST, before the temp
+  // name exists. requireWritableOut(tmp) opens the temp O_CREAT|O_TRUNC, and a
+  // refusal of --out calls process.exit(2) from inside its own guard, past
+  // every unlink in this block - so measuring --out as a DIRECTORY or a FIFO
+  // left deliverable.html.<pid>.tmp on disk behind a run that wrote nothing.
+  // That was a regression against the order 7297425 used, which classified
+  // --out first: MEASURED, --out as a directory and --out as a FIFO now leave
+  // NO temp, exactly as at 7297425, while e9029c2 and 6cf414a both left one.
+  // A successful write still opens the temp, writes it and renames it, with a
+  // normal path measuring 20100 bytes. The deliverable's own refusal still
+  // cannot have touched the file it refuses, because its open is
+  // nonDestructive, so this order gives up nothing.
+  //
+  // MEASURED for --out /dev/null, in both orders: exit 2 with
+  // "cannot write /dev/null: EBUSY ... rename '/dev/null.<pid>.tmp' -> '/dev/null'",
+  // /dev/null still a character device with its inode unchanged, and no temp
+  // left in /dev. The classification ACCEPTS a character device at a rename
+  // destination and the rename is what refuses it, so this order changes
+  // nothing about that shape.
   const outFd = requireWritableOut(outPath, { nonDestructive: true });
   if (outFd !== undefined) { try { closeSync(outFd); } catch { /* nothing to close */ } }
+  const tmpFd = requireWritableOut(tmp);
   try {
     if (tmpFd !== undefined) {
       try {

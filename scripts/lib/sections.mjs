@@ -141,7 +141,8 @@ export function lineEndingProblems(md) {
 
 /**
  * THE content splitter: a document's lines, with every line break the format
- * can be spelled with - CRLF, a lone CR, a lone LF - honoured as a break.
+ * can be spelled with - CRLF, a lone CR, a lone LF - honoured as a break - and
+ * the two ECMAScript line terminators, U+2028 and U+2029, honoured as one too.
  *
  * TWO deliberate splittings live here, one purpose each:
  *   * THIS one reads a document's CONTENT. A lone carriage return IS a line
@@ -157,9 +158,30 @@ export function lineEndingProblems(md) {
  *     under '/\r?\n/', 0 under this splitting).
  * The two are not two spellings of one accident; each is the only splitting
  * that answers its own question, so neither is derived from the other.
+ *
+ * WHY U+2028 AND U+2029 ARE HERE AND NOT IN THE GATES (round 12, SA-25-1).
+ * Measured through the shipped CLI at 5589a63: a briefing respelled with U+2028
+ * (or U+2029) as its only line break was ONE line to this guard - contentLines()
+ * answered 1, titleHeadingBeyondColumns() answered null because the '.' in
+ * /^#\s+(.*)$/ cannot cross the separator and the trailing '$' then fails, and
+ * no line carried an H2 - so isBriefingDocument() was false, the document was
+ * never a candidate, and the run was RECORDED (exit 0, lastBriefingDate
+ * advanced) on bytes gateVerdict() refused with 8 causes. That is F-24-1's
+ * fail-open reached by another spelling, so this function reads them.
+ *
+ * The decision was made rather than left open: the GUARD must read these
+ * terminators, the GATES must NOT name them. CommonMark's line endings are LF,
+ * CR and CRLF. A lone CR IS one of them and this splitter missed it, which is
+ * why D13 named lone-carriage-return and why the gates refusing that spelling is
+ * right. U+2028 and U+2029 are NOT CommonMark line endings at all, so the gates
+ * correctly see one line and refuse the document for the structure the spelling
+ * leaves missing; there is no spelling for them to name, and
+ * lineEndingProblems() therefore gains no kind. The guard's duty is different
+ * from the gates': it must not be NOTHING when the gates rule on a document, so
+ * it reads every separator here and the gates' verdict then governs the record.
  */
 export function contentLines(md) {
-  return String(md).split(/\r\n|\r|\n/);
+  return String(md).split(/\r\n|\r|\n|\u2028|\u2029/);
 }
 
 /**

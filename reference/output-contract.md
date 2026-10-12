@@ -552,7 +552,17 @@ document with its `# ` line removed gives no cause. What the guard does with a
 title-less document is a SHAPE test of its own: it counts the document's `## `
 section headings and reads it when there are three or more, so a
 briefing-shaped document is read whether or not it carries a title, and the
-gates' verdict on it governs the record. A symbolic link is followed
+gates' verdict on it governs the record. The document's line breaks are read
+the same way: CRLF, a lone CR, a lone LF, and the two ECMAScript line terminators
+U+2028 and U+2029, which are not CommonMark line endings but ARE breaks to this
+guard, so a briefing spelled with either separator is the same document - the
+same lines, the same headings - to the guard and its gate refusal governs the
+record. The gates themselves name no kind for those two: a document written with
+them is one line to the gate grammar, so the gates refuse it for the structure
+the spelling leaves missing, and there is no spelling for the refusal vocabulary
+to name. `lineEndingProblems()` keeps its own CR-optional-LF split and gains no
+kind; the guard's duty runs the other way, because it must not be blind to a
+document the gates rule on. A symbolic link is followed
 exactly as the same target under its own name is. A **file link is still
 followed unconditionally**: one target has one answer however it is named, so a
 refused briefing is not escaped by naming it through a link. A **directory link

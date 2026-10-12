@@ -8,10 +8,19 @@
 //   F-24-1 [MEDIUM, fail-open] isBriefingDocument() (scripts/update-state.mjs:119)
 //          splits the document with String(text).split(/\r?\n/), which does NOT
 //          match a lone \r, so a document written with lone-CR line endings
-//          collapses to ONE line. The title branch (:138) reads the H1 at the
-//          head of that one line, sets title = true and continues, so sections[]
-//          stays EMPTY and the shape test takes the title-present branch
-//          (contractSections >= 1 || sections.length >= 2), which is false.
+//          collapses to ONE line. That one line is NEITHER a title NOR a section:
+//          titleHeading() answers null because the '.' in /^#\s+(.*)$/ cannot
+//          cross the lone CR, so the trailing '$' fails, and readHeading() answers
+//          null for the same reason. So title stays false, sections[] stays
+//          EMPTY, and the shape test takes the TITLE-LESS branch
+//          (sections.length >= A_BRIEFING_SECTION_COUNT, the floor of 3), which
+//          is false. [CORRECTED IN ROUND 12, finding SA-25-2: this header (and
+//          the round-11 mandate it came from) previously said the title branch
+//          read the H1 at the head of the collapsed line. Measured at 7e166cb it
+//          does not - "node .hardening/adversarial/sweep25/probe2.mjs" prints
+//          "old titleHeading(line0) = null" and "old readHeading(line0) = null".
+//          The property this case detects is unchanged and the assertion is not
+//          weakened; only the stated mechanism was wrong.]
 //          isBriefingDocument() therefore answers "not the run's document" for a
 //          document BOTH gates refuse - gateVerdict() -> refusalProblems() ->
 //          lineEndingProblems() names it lone-carriage-return - and the run is
@@ -55,9 +64,12 @@
 //          accepted price, not a defect.
 //
 // WHY THESE ASSERTIONS ARE ABOUT THE GUARD'S READING, NOT AN EXIT CODE.
-// The refused cases assert ALL of: exit 2; the state file's bytes unchanged; and
-// the refusal message naming the run's OWN document path ("refusing to record
-// the run: the briefing <path> does not match the output contract"). That
+// The refused cases assert ALL of: exit 2; that the state file was NOT WRITTEN,
+// asserted as the boolean "recorded === false" in refusedCaseEntry() - a
+// byte-comparison result, not byte equality (equivalent in every layout here,
+// since any write changes the bytes), which is what the helper actually checks;
+// and the refusal message naming the run's OWN document path ("refusing to
+// record the run: the briefing <path> does not match the output contract"). That
 // message is printed at update-state.mjs:1688 by the loop that runs ONLY over
 // the candidate list isBriefingDocument() selected, so it cannot appear unless
 // the guard read this document. Each case ALSO asserts, before the run, the
@@ -67,13 +79,24 @@
 // reason. assertVerdictCase() rejects every status but 0 and 2, so a usage error
 // or the future-mark check cannot make a case pass either.
 //
-// THE PINS MUST NOT IMPORT A NEW EXPORT. .hardening/fix-round-11-mandate.md adds
-// contentLines() to scripts/lib/sections.mjs and a shared unbounded title reader.
-// This file deliberately imports NEITHER: a pin that imported one would fail to
-// LOAD at 7e166cb (the export does not exist there), and every case would be red
-// for a module error instead of for the defect it names. This file carries its
-// own content-splitter (contentLines below) that implements the fixing rule
-// /\r\n|\r|\n/, and asserts the guard's reading through the shipped CLI.
+// THE PINS MUST NOT IMPORT A NEW EXPORT. Round 11 added contentLines() to
+// scripts/lib/sections.mjs and a shared unbounded title reader; round 12 extends
+// contentLines() to U+2028/U+2029. This file deliberately imports NEITHER: a pin
+// that imported one would fail to LOAD at 7e166cb (the export does not exist
+// there), and every case would be red for a module error instead of for the
+// defect it names. This file carries its own content-splitter (contentLines
+// below) that implements the fixing rule /\r\n|\r|\n|\u2028|\u2029/, and asserts
+// the guard's reading through the shipped CLI.
+//
+// ROUND 12 ADDS TWO BEHAVIOURAL PINS, both through that same shipped CLI and both
+// importing nothing new: (a) the F-24-2 follow-up case puts the title behind 200
+// columns, because the 540-test suite was GREEN with the unbounded reader bounded
+// at 40 columns (sweep 25 mutation M5); (b) the SA-25-1 case respells the clean
+// fixture and the refused fixture with U+2028 and with U+2029 separators, because
+// the suite was GREEN with that fail-open live. Each was PROVEN to discriminate
+// by mutation on a COPY, raw TAP in .hardening/fix-round-12-impl/: (a) RED under
+// a reader bounded at 40 columns and green on the shipped revision; (b) RED at
+// 5589a63, where the fail-open is live and the shipped revision is the fix.
 //
 // Every assertion executes the real CLI and reads the artefact it may have
 // produced (exit code, the state-file bytes, the refusal text). Scratch
@@ -112,10 +135,14 @@ function refusedBriefing() {
 
 /**
  * The fixing reader's own rule, carried HERE and not imported: a lone CR IS a
- * line break for reading a document's content. A pin must load at 7e166cb, where
- * scripts/lib/sections.mjs exports no such function.
+ * line break for reading a document's content, and so are the two ECMAScript
+ * line terminators U+2028 and U+2029 (round 12, SA-25-1). A pin must load at
+ * 7e166cb, where scripts/lib/sections.mjs exports no such function, so this file
+ * keeps its own copy of the rule and imports nothing new. Being a copy, it pins
+ * no character set by itself: the SA-25-1 case below pins the SHIPPED rule
+ * behaviourally, through the shipped CLI.
  */
-const contentLines = (md) => String(md).split(/\r\n|\r|\n/);
+const contentLines = (md) => String(md).split(/\r\n|\r|\n|\u2028|\u2029/);
 
 /** The bytes a string writes, and how many of them are CR and LF. */
 function terminatorCounts(md) {
@@ -330,9 +357,10 @@ test("F-24-1 [MEDIUM]: a refused document must not be recorded when it is spelle
     if (entry) failures.push(entry);
   }
   assert.equal(failures.length, 0, "isBriefingDocument() splits the document with String(text).split(/\\r?\\n/), which"
-    + " does NOT match a lone \\r, so a document written with lone-CR line endings collapses to ONE line; the title"
-    + " branch reads the H1 at the head of that line, sets title = true and continues, sections[] stays empty, and the"
-    + " shape test's title-present branch (contractSections >= 1 || sections.length >= 2) is false. The guard therefore"
+    + " does NOT match a lone \\r, so a document written with lone-CR line endings collapses to ONE line; that line is"
+    + " NEITHER a title NOR a section (the '.' in /^#\\s+(.*)$/ cannot cross the lone CR, so the trailing '$' fails), so"
+    + " title stays false, sections[] stays empty, and the shape test's TITLE-LESS branch (sections.length >= 3) is"
+    + " false. The guard therefore"
     + " answers \"not the run's document\" for a document BOTH gates refuse - gateVerdict() -> refusalProblems() ->"
     + " lineEndingProblems() names it lone-carriage-return - and the run is RECORDED while the same document with LF"
     + " or CRLF endings is refused. The document the gates rule on is the document the guard must rule on too, so the"
@@ -453,6 +481,121 @@ test("F-24-2 [LOW]: a refused document with two counted sections must be read wh
     + " causes while the identical document with its title at 0, 1, 2, 3, 4, 8 or 40 columns or behind 1 tab is"
     + " refused. The 4/8/40-column and 1-tab cases are the reach controls for the private reader's DELETION. "
     + failures.length + " of " + spellings.length + " case(s) did not hold:\n\n" + failures.join("\n\n"));
+});
+
+// ===========================================================================
+// F-24-2 follow-up [LOW] - the guard's title reader has NO UPPER BOUND.
+// The round-11 design's deepest probe was EXACTLY 40 columns, so a reader
+// bounded at 40 columns passed the whole 540-test suite (sweep 25, mutation M5,
+// .hardening/adversarial/sweep25/REPORT.md SA-25-3). This case puts the title
+// far past every column count any reader would plausibly stop at: 200.
+// ===========================================================================
+
+test("F-24-2 [LOW] follow-up: a refused document is still read when its title sits behind 200 columns (the reader is not bounded above)", (t) => {
+  const refused = refusedBriefing();
+  refusedByVerdict(refused, "the refused fixture");
+  const body = withoutTitle(demoteAfter(refused, 2)); // below the floor of 3 counted "## " headings
+  const title = refused.split("\n")[0];
+  const md = " ".repeat(200) + title + "\n" + body;
+  refusedByVerdict(md, "[the title at 200 columns] the document");
+
+  const shape = guardShape(md);
+  assert.equal(shape.headings, 2, "fixture premise: [the title at 200 columns] must still carry exactly two counted"
+    + " \"## \" headings (a 200-column title is not a section), so the title-less floor of 3 cannot be the path that"
+    + " reads it. Observed: " + JSON.stringify(shape));
+  assert.ok(shape.contractSections >= 1, "fixture premise: [the title at 200 columns] must carry at least one contract"
+    + " section name, so the title branch is observable at all. Observed: " + JSON.stringify(shape));
+
+  const run = makeRun(t, "dnb-f24-200col-", {
+    extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: md },
+  });
+  const upd = runUpdate(run);
+  assertVerdictCase(upd, "[the title at 200 columns] the run");
+  const entry = refusedCaseEntry({ name: "the title at 200 columns" }, upd, run);
+  assert.equal(entry, null, "THE GUARD'S TITLE READER IS NOT BOUNDED ABOVE. A reader that stopped at 40 columns (or at"
+    + " any other finite column count) would answer null for this document, the guard would see a title-less document"
+    + " with fewer than the floor of 3 counted sections, and the run would be RECORDED while gateVerdict() refuses the"
+    + " document. The round-11 contract states the property ('is not bounded above') and the code comment states it"
+    + " ('NOT bounded above: measured end-to-end through the shipped CLI, this reader identifies a refused document"
+    + " whose H1 sits at 4, 5, 8 and 40 columns'); the 540-test suite did not pin it, because 40 was its deepest probe"
+    + " and a bound AT 40 keeps 40 readable. This case is the pin.\n" + (entry || ""));
+});
+
+// ===========================================================================
+// SA-25-1 [MEDIUM, fail-open] (sweep 25) - U+2028 / U+2029 line separators.
+// contentLines() split only /\r\n|\r|\n/, so a briefing whose breaks are U+2028
+// or U+2029 was ONE line to the guard: titleHeadingBeyondColumns() answered null
+// (the '.' cannot cross the separator), no line carried an H2, isBriefingDocument()
+// answered "not the run's document" and the run was RECORDED with lastBriefingDate
+// advanced - on bytes gateVerdict() refuses with 8 causes. The decision recorded
+// in scripts/lib/sections.mjs and reference/output-contract.md: the GUARD must
+// read these terminators, the GATES must not name them as a new refusal kind
+// (they are not CommonMark line endings, so the gates correctly see one line).
+// ===========================================================================
+
+test("SA-25-1 [MEDIUM, fail-open]: a document spelled with U+2028 or U+2029 line separators must not be recorded", (t) => {
+  const LS = "\u2028";
+  const PS = "\u2029";
+  const refused = refusedBriefing();
+  refusedByVerdict(refused, "the refused fixture");
+  acceptedByVerdict(BASE, "the clean fixture");
+
+  const cleanLines = BASE.split("\n");
+  const refusedLines = refused.split("\n");
+  const cases = [
+    { name: "control: the clean document with LF endings", md: BASE, expect: 0, sep: null, lines: cleanLines },
+    { name: "control: the clean document with CRLF endings", md: BASE.replace(/\n/g, "\r\n"), expect: 0, sep: null,
+      lines: cleanLines },
+    { name: "the clean document with U+2028 separators", md: cleanLines.join(LS), expect: 2, sep: LS, lines: cleanLines },
+    { name: "the clean document with U+2029 separators", md: cleanLines.join(PS), expect: 2, sep: PS, lines: cleanLines },
+    { name: "the refused document with U+2028 separators", md: refusedLines.join(LS), expect: 2, sep: LS,
+      lines: refusedLines },
+    { name: "the refused document with U+2029 separators", md: refusedLines.join(PS), expect: 2, sep: PS,
+      lines: refusedLines },
+  ];
+
+  for (const c of cases) {
+    // PREMISE: only the terminator differs - no content is removed.
+    assert.deepEqual(contentLines(c.md), c.lines, "fixture premise: [" + c.name + "] must carry the same content lines"
+      + " as its LF reference document; only the line terminator differs");
+    if (c.sep === null) continue;
+    // PREMISE, byte level: NO CR and NO LF byte at all, and the separator's own
+    // three UTF-8 bytes present (E2 80 A8 for U+2028, E2 80 A9 for U+2029).
+    const bytes = Buffer.from(c.md, "utf8");
+    assert.equal(bytes.indexOf(0x0d), -1, "fixture premise: [" + c.name + "] must carry no CR byte");
+    assert.equal(bytes.indexOf(0x0a), -1, "fixture premise: [" + c.name + "] must carry no LF byte");
+    assert.ok(bytes.indexOf(Buffer.from(c.sep, "utf8")) !== -1,
+      "fixture premise: [" + c.name + "] must carry the separator's UTF-8 bytes");
+    // PREMISE, the mechanism: these bytes are ONE line to the CR-optional-LF
+    // split the guard used, and a whole document to the fixing reader.
+    assert.equal(c.md.split(/\r?\n/).length, 1, "fixture premise: [" + c.name + "] must collapse to a single line"
+      + " under split(/\\r?\\n/) - that collapse is the fail-open");
+    // PREMISE: the gates refuse these very bytes, so a recorded run below is a
+    // fail-open and not the ratified floor (which presupposes the guard READ
+    // the document's lines).
+    const causes = refusedByVerdict(c.md, "[" + c.name + "] the document");
+    assert.ok(causes > 0, "fixture premise: [" + c.name + "] must be refused by gateVerdict()");
+  }
+
+  const failures = [];
+  for (const c of cases) {
+    const run = makeRun(t, "dnb-sa251-", {
+      extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: c.md },
+    });
+    const upd = runUpdate(run);
+    assertVerdictCase(upd, "[" + c.name + "] the run");
+    const entry = c.expect === 2 ? refusedCaseEntry(c, upd, run) : recordedCaseEntry(c, upd, run);
+    if (entry) failures.push(entry);
+  }
+  assert.equal(failures.length, 0, "SA-25-1: a document whose line breaks are U+2028 or U+2029 is ONE line to"
+    + " String(text).split(/\\r?\\n/) and to a content splitter honouring only CR, LF and CRLF, so the guard read"
+    + " nothing: titleHeadingBeyondColumns() answered null (the '.' in /^#\\s+(.*)$/ cannot cross the separator), no"
+    + " line carried an H2, isBriefingDocument() was false, the document was never a candidate, and the run was"
+    + " RECORDED with lastBriefingDate advanced - on bytes gateVerdict() refuses with 8 causes [coverage-note-missing,"
+    + " missing-section, no-story-lines]. U+2028 and U+2029 are NOT CommonMark line endings, so the GATES name no kind"
+    + " for them and must not gain one; the GUARD must read them, because it must not be blind to a document the gates"
+    + " rule on. The document the gates rule on is the document the guard must rule on too. "
+    + failures.length + " of " + cases.length + " case(s) did not hold:\n\n" + failures.join("\n\n"));
 });
 
 // ===========================================================================

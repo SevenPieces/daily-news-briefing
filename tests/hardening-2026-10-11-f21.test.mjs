@@ -345,6 +345,11 @@ test('F-21-4: a refused briefing-<runDate>.MD in a listable-but-unsearchable dir
     const rn = makeRun('f214' + spelling.replace('.', '-').toLowerCase());
     rmSync(join(rn.out, 'briefing-' + RUN_DATE + '.md'), { force: true });
     mkdirSync(join(rn.out, 'hidden'), { recursive: true });
+    // AUDITED (fix round 8): unlike F-22-4 this case already writes a REAL index -
+    // makeRun() indexes a clean own-date document before removing it - so its exit 2
+    // comes from the guard rather than from a missing items file. The refusal is now
+    // required to NAME the document as well, so the case cannot pass on some other
+    // exit-2 path (measured at 6cf414a: .MD exited 0 and RECORDED the run).
     const doc = join(rn.out, 'hidden', 'briefing-' + RUN_DATE + spelling);
     writeFileSync(doc, refusedBriefing());
     chmodSync(join(rn.out, 'hidden'), 0o400);
@@ -353,6 +358,8 @@ test('F-21-4: a refused briefing-<runDate>.MD in a listable-but-unsearchable dir
     assert.equal(r.status, 2, 'a refused briefing-' + RUN_DATE + spelling + ' in a listable-but-unsearchable directory must'
       + ' REFUSE (D-6, via the run-name arm). Measured at 6cf414a: .MD exited 0 and RECORDED the run while .md refused.'
       + ' status ' + r.status + ', stderr ' + JSON.stringify(r.stderr.slice(0, 300)));
+    assert.ok(r.stderr.includes(doc), 'the refusal must NAME the refused document in the 0400 directory. stderr '
+      + JSON.stringify(r.stderr.slice(0, 300)));
     assert.doesNotMatch(r.stdout, /"command": "update"/, 'nothing may be recorded for ' + spelling);
   }
 });
@@ -452,14 +459,35 @@ test('F-22-4: a refused briefing-<runDate>.MD one directory over (a sibling of $
     mkdirSync(join(d, 'stage'), { recursive: true });
     writeFileSync(join(out, 'briefing-state.json'), readFileSync(join(SKILL_ROOT, 'briefings', 'briefing-state.json')));
     writeFileSync(join(d, 'stage', '.run-start'), '');
+    // HOLLOW-PIN FIX (fix round 8). This loop used to write NO .items.json, so
+    // `update` exited 2 on the items READ for BOTH spellings. At e9029c2, the
+    // revision that carried the defect, the exit-2 assertion therefore passed
+    // FOR THE WRONG REASON and F-22-4 reported green on a tree that had the bug.
+    // A REAL index is now built in the production shape by the shipped
+    // md-to-items.mjs from a clean own-date document, which is then removed so
+    // the by-name arm is what decides the verdict. Measured with this fixture:
+    // e9029c2 gives .md exit 2 / names the sibling, .MD exit 0 / RECORDS the run;
+    // HEAD gives exit 2 / names the sibling for BOTH.
+    writeFileSync(join(out, 'briefing-' + RUN_DATE + '.md'), readFileSync(join(SKILL_ROOT, 'examples', 'sample-briefing.md')));
+    const built = run('md-to-items.mjs', [join(out, 'briefing-' + RUN_DATE + '.md'), '--out', join(out, '.items.json')]);
+    assert.equal(built.status, 0, 'fixture premise: the item index must build: ' + built.stderr.slice(0, 200));
+    rmSync(join(out, 'briefing-' + RUN_DATE + '.md'), { force: true });
+    assert.ok(existsSync(join(out, '.items.json')), 'fixture premise: the pre-seeded index must exist, or the run would'
+      + ' exit 2 on the items READ regardless of the guard and this pin would discriminate nothing');
     // No own-date document anywhere in $OUT, so the by-name arm is reached.
-    writeFileSync(join(sib, 'briefing-' + RUN_DATE + spelling), refusedBriefing());
+    const doc = join(sib, 'briefing-' + RUN_DATE + spelling);
+    writeFileSync(doc, refusedBriefing());
     const rn = { out, stage: join(d, 'stage'), state: join(out, 'briefing-state.json'), items: join(out, '.items.json') };
     const r = run('update-state.mjs', ['update', '--state', rn.state, '--items', rn.items, '--out', rn.state,
       '--date', RUN_DATE, '--run-start', join(rn.stage, '.run-start'), '--force']);
     assert.equal(r.status, 2, 'a refused briefing-' + RUN_DATE + spelling + ' in a sibling of $OUT must be read BY NAME and'
       + ' REFUSE: the extension\'s case does not matter. Measured at e9029c2 and 6cf414a: .MD exited 0 and RECORDED the run'
       + ' while .md refused. status ' + r.status + ', stderr ' + JSON.stringify(r.stderr.slice(0, 300)));
+    // ...and it must refuse ON THAT DOCUMENT, not on anything else. With the
+    // pre-seeded index this is the assertion that makes the pin discriminating:
+    // at e9029c2 .MD exits 0 here, so BOTH assertions go red.
+    assert.ok(r.stderr.includes(doc), 'the refusal must NAME the sibling document ' + spelling + '; a refusal that does not'
+      + ' is not this arm. stderr ' + JSON.stringify(r.stderr.slice(0, 300)));
     assert.equal(dateInState(rn.state), '2026-10-11', 'nothing may be recorded for ' + spelling);
   }
   // The control: an unrelated name in the same sibling is not read, so the run records.

@@ -618,13 +618,12 @@ test('F-22-3: render-html leaves no <out>.<pid>.tmp behind when --out is refused
 
 // ===========================================================================
 // F-21-7 [boundary] (fix round 18, Item 2 of the sweep-30 mandate) - THE
-// TEMP_ROOT EXEMPTION, at the only path where it can fire.
+// TEMP_ROOT EXEMPTION'S FIRST HALF, at the only path where it can fire.
 //
 // briefingCandidates() walks a system temp root at its TOP LEVEL only
 // (scripts/update-state.mjs:866 and :882 read maxDepth = TEMP_ROOT.test(dir) ?
-// 0 : ANY_DEPTH) and never uses one as the F11-3 "one directory over" parent
-// (:928). Narrowing TEMP_ROOT by removing its /tmp alternative - the one
-// narrowing of that regexp this host can exercise at all - left the whole
+// 0 : ANY_DEPTH). Narrowing TEMP_ROOT by removing its /tmp alternative - the
+// one narrowing of that regexp this host can exercise at all - left the whole
 // 549-test suite GREEN (raw TAP .hardening/fix-round-18/log/), because no
 // other case puts an OWN directory at a path the regexp matches: tests/helpers
 // .mjs tempDir() makes a subdirectory of the temp root, which the regexp does
@@ -633,6 +632,14 @@ test('F-22-3: render-html leaves no <out>.<pid>.tmp behind when --out is refused
 // document ONE LEVEL BELOW the temp root is NOT read and the run RECORDS.
 // It is RED under that narrowing (which then walks the temp root at ANY_DEPTH
 // and reads the same document, exit 2) and GREEN on the shipped revision.
+//
+// WHAT THIS PIN DOES *NOT* COVER, stated because its header claimed otherwise
+// until round 19 (sweep 31 finding F31-5): the OTHER half of the same exemption
+// - update-state.mjs:928's "TEMP_ROOT.test(up)" inside the F11-3 "one
+// directory over" arm. This fixture's own directory IS the temp root, so its
+// container is "/", the regexp does not match it, and that disjunct is never
+// asked; deleting it from the source leaves this case GREEN (measured:
+// 571/571/0). The F11-3 half is pinned by F-21-7-F11-3 at the end of this file.
 //
 // The scratch has to sit AT the temp root because that is the only place the
 // guard's own regexp matches; every path this case creates is removed again in
@@ -678,3 +685,95 @@ test('F-21-7 [boundary]: a refused document one level BELOW a system temp root i
   assert.equal(recorded, true, 'the run must have written the state file (exit 0 / RECORDED). Observed recorded='
     + recorded + ', state bytes ' + before.length + ' -> ' + readFileSync(statePath).length);
 });
+
+// ===========================================================================
+// F-21-7-F11-3 [boundary] (fix round 19, sweep 31 finding F31-5) - THE
+// TEMP_ROOT EXEMPTION'S SECOND HALF, inside the F11-3 "one directory over" arm.
+//
+// update-state.mjs:928 is
+//
+//     if (up === dir || TEMP_ROOT.test(up)) continue;
+//
+// The first disjunct is unreachable in practice (sweep 31 measured
+// F11-3-drop-up-eq as a semantic NO-OP: up === dir only when an own directory
+// is the filesystem root), so the second disjunct is the whole of the arm's
+// temp-root exemption: when an own directory is a DIRECT CHILD of a system temp
+// root, its container IS the temp root and the arm is not run at all - because
+// every concurrent run keeps its scratch there, and a sibling run's scratch
+// must not decide this run. The F-21-7 pin above puts its own directory AT the
+// temp root, so its container is "/" and may differ from dir; that pin never
+// asks this disjunct (measured: deleting it leaves F-21-7 GREEN).
+//
+// THIS pin puts the own directory INSIDE the temp root (a direct child) and a
+// refused briefing-<run date>.md in the SIBLING directory beside it - exactly
+// the candidate the arm reads by name (join(sibling, name) over
+// subdirectories(up)). The shipped revision RECORDS (exit 0, state advanced);
+// the mutated revision REFUSES (exit 2) on the SIBLING's document, which is an
+// over-refusal of a healthy run for a region outside it - fail-closed, but
+// wrong, and the contract forbids it in the same sentence F-22-1 rests on ("a
+// healthy run is never refused for a region outside it"). So this row is RED
+// under the removal and GREEN on the shipped revision.
+//
+// WHY THE MUTATION PROOF IS RUN AT --test-concurrency=1: under node's DEFAULT
+// parallel runner the same removal sometimes reddens F42 instead, because
+// another test file's own scratch under the temp root is visible to
+// subdirectories('/tmp') at that moment. That catch is an artifact of the
+// default runner's concurrency and is NOT a pin; at --test-concurrency=1 - the
+// configuration the whole mutation matrix is run in, so that no two suites
+// share the temp root - the removal reddens THIS row and only this row. Raw
+// TAP: .hardening/fix-round-19/log/.
+//
+// The scratch has to sit at the temp root because that is where the guard's own
+// regexp matches. Every path this case creates is removed again in t.after(),
+// and the names are unique per process so a concurrent run of this suite cannot
+// see them as its own.
+// ===========================================================================
+test('F-21-7-F11-3 [boundary]: a refused run-date document in a SIBLING of an own directory that is a direct child of a system temp root is not read, so the run records', (t) => {
+  const TMP = '/tmp';
+  const tag = 'dnb-f19-f113-' + process.pid + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  const dir = join(TMP, tag);
+  const sibling = join(TMP, tag + '-other');
+  const statePath = join(dir, 'briefing-state.json');
+  const itemsPath = join(dir, '.items.json');
+  const runStart = join(dir, '.run-start');
+  t.after(() => {
+    for (const p of [dir, sibling]) rmSync(p, { recursive: true, force: true });
+  });
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(sibling, { recursive: true });
+  writeFileSync(statePath, JSON.stringify({
+    version: 2,
+    updatedAt: '2026-10-11T00:00:00.000Z',
+    lastBriefingAt: '2026-10-11T00:00:00.000Z',
+    lastBriefingDate: '2026-10-11',
+    window: { label: 'Last briefing 2026-10-11' },
+    plannedWindow: null,
+    items: [],
+  }, null, 2) + '\n');
+  writeFileSync(itemsPath, '[]\n');
+  writeFileSync(runStart, '');
+  // The run-date document the F11-3 arm reads BY NAME sits in the sibling of
+  // the own directory - a direct child of the temp root, like the own
+  // directory itself. The own directory holds no briefing of its own.
+  writeFileSync(join(sibling, 'briefing-' + RUN_DATE + '.md'), refusedBriefing());
+  const before = readFileSync(statePath);
+  const r = run('update-state.mjs', ['update', '--state', statePath, '--items', itemsPath, '--out', statePath,
+    '--run-start', runStart, '--date', RUN_DATE]);
+  const recorded = !before.equals(readFileSync(statePath));
+  assert.ok(r.status === 0 || r.status === 2, 'fixture premise: the run must be decided by the record guard (exit 0 or 2),'
+    + ' not stopped earlier. Observed status ' + r.status + ', stderr ' + JSON.stringify(r.stderr.slice(0, 300)));
+  assert.equal(r.status, 0, 'F-21-7-F11-3 (reference/output-contract.md, update-state.mjs:928): the own directory '
+    + dir + ' is a DIRECT CHILD of the temp root, so the F11-3 "one directory over" arm must not run at all - its'
+    + ' container IS the temp root (TEMP_ROOT.test("' + TMP + '") is true) and every concurrent run keeps its scratch'
+    + ' there. The refused briefing-' + RUN_DATE + '.md in the SIBLING ' + sibling + ' is therefore not the run\'s own'
+    + ' document and the run RECORDS. Deleting "TEMP_ROOT.test(up)" from that arm runs it, reads the sibling by name and'
+    + ' REFUSES this healthy run (exit 2) - an over-refusal of a region outside the run, which the contract forbids - so'
+    + ' this case is RED under that removal. Observed status ' + r.status + ', stderr '
+    + JSON.stringify(r.stderr.slice(0, 300)));
+  assert.equal(recorded, true, 'the run must have written the state file (exit 0 / RECORDED), and the sibling\'s'
+    + ' refused document must not have stopped it. Observed recorded=' + recorded + ', state bytes '
+    + before.length + ' -> ' + readFileSync(statePath).length);
+  assert.equal(dateInState(statePath), RUN_DATE, 'the recorded state must name the run date. Observed '
+    + dateInState(statePath));
+});
+

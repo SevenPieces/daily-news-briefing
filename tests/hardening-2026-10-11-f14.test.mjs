@@ -603,9 +603,13 @@ test("F13-1 pin: a refused neighbour dated for neither date does not veto, and a
 // usableDateFloor()'s comparison. Each tightening is FAIL-CLOSED: the state's
 // floor reads as ABSENT, so the guard reads MORE dated documents and refuses
 // more runs - none of them can RECORD a refused document, which is what makes
-// them a different direction from SA-30-1's Set narrowing. They are pinned here
-// anyway, in the style of RATIFIED FLOOR / RATIFIED TITLED THRESHOLD: on the
-// shipped revision a refused delivered-history document BELOW the floor is not
+// them a different direction from SA-30-1's Set narrowing. NO shipped revision
+// is red on any of them - the date machinery is correct at this revision and on
+// the unfixed 7e166cb tree - so each case below FREEZES A PROPERTY rather than
+// detecting a defect that shipped, and must not be read as evidence that one
+// did. They are pinned here anyway, in the style of RATIFIED FLOOR / RATIFIED
+// TITLED THRESHOLD: on the shipped
+// revision a refused delivered-history document BELOW the floor is not
 // ruled on (F13-1) and the run RECORDS, and each case is RED under its
 // tightening (the floor reads as absent, the same document is read and the run
 // is refused). Every date is in the past relative to the host clock and every
@@ -658,3 +662,72 @@ for (const c of ROUND18_FLOOR_CASES) {
       + "\n" + (bad.join("; ") || "recorded as expected") + "\n  " + updateDump(upd).split("\n").join("\n  "));
   });
 }
+
+// ===========================================================================
+// ROUND 19 (sweep 31, F31-3) - usableDateFloor()'s CALENDAR PRECONDITION, for a
+// malformed floor that sorts BELOW the run date.
+//
+// usableDateFloor() (update-state.mjs:702-706) is
+//
+//     if (!isCalendarDate(value)) return null;
+//     if (isCalendarDate(runDate) && value > runDate) return null;
+//     return value;
+//
+// The ROUND18-FLOOR-EQ-RUN case above exercises the SECOND line only: a floor
+// that sorts ABOVE the run date. The FIRST line had no pin for the opposite
+// side - a floor that is not a calendar date yet sorts BELOW the run date, so
+// the future check passes it through. Removing that line left the whole
+// 571-test suite GREEN (measured, .hardening/fix-round-19/log/) and turns the
+// malformed floor into a real one: a refused document dated below it
+// ("2026-02-30" > "2026-01-15" as strings) is then stepped over by
+// briefingCandidates()'s floor skip (:612-614) and the run RECORDS - the A4
+// fail-open the guard exists to close, reached from the other side of the same
+// comparison.
+//
+// NO shipped revision is red here: the guard is correct at this revision, so
+// this is a FROZEN NARROWING TRIPWIRE in the style of RATIFIED FLOOR /
+// ROUND18-CAL-*, and it must not be read as evidence that a defect once
+// shipped. It is green on the unfixed 7e166cb tree as well.
+// ===========================================================================
+test("ROUND19-FLOOR-MALFORMED [MEDIUM, coverage]: a state whose lastBriefingDate is not a calendar date must not hide a refused document dated below it", (t) => {
+  const runDate = "2026-10-12";
+  const floor = "2026-02-30"; // 2026 is not a leap year: February has 28 days
+  const history = "briefing-2026-01-15.md";
+  const doc = refusedBriefing();
+  refusedByVerdict(doc, "the refused fixture");
+  // The platform's own ISO parser is the independent check: a REAL calendar date
+  // round-trips through it, and an impossible one rolls over.
+  const isoDay = (s) => new Date(s + "T00:00:00Z").toISOString().slice(0, 10);
+  assert.notEqual(isoDay(floor), floor, "fixture premise: " + floor + " must NOT be a calendar date, so"
+    + " usableDateFloor()'s first line is the one that has to reject it (the platform's parser rolls it over to " + isoDay(floor) + ")");
+  assert.equal(isoDay(runDate), runDate, "fixture premise: the run date " + runDate
+    + " must be a real calendar date, so the second line's comparison is asked a question it can answer");
+  assert.ok("2026-01-15" < floor && floor < runDate, "fixture premise: the malformed floor must sort ABOVE the"
+    + " document's own date (" + history + " -> 2026-01-15) and BELOW the run date (" + runDate + ") as STRINGS - the"
+    + " side of the comparison the A4 pin does not reach, because the future check \"value > runDate\" never fires for it");
+  const run = makeRun(t, "dnb-r19-floor-malformed-", {
+    lastBriefingDate: floor,
+    runStartMtime: PAST(runDate + "T00:30:00Z"),
+    extras: {
+      [join("out", "briefing-state.json")]: JSON.stringify(state({ lastBriefingDate: floor,
+        lastBriefingAt: "2026-02-28T00:00:00.000Z" }), null, 2) + "\n",
+      [join("out", history)]: doc,
+    },
+  });
+  const upd = runUpdate(run, { date: runDate });
+  assertVerdictCase(upd, "[malformed floor] the run");
+  const bad = [];
+  if (upd.status !== 2) bad.push("exit " + upd.status + " (expected 2)");
+  if (upd.recorded) bad.push("the state file was WRITTEN");
+  if (!upd.stderr.includes(history)) bad.push("the refusal did not name " + history
+    + " as the document the guard read");
+  assert.equal(bad.length, 0, "ROUND19-FLOOR-MALFORMED: brief's lastBriefingDate is \"" + floor + "\", which is not a"
+    + " calendar date, so usableDateFloor() (update-state.mjs:702-706) must reject it and return null - \"a floor the"
+    + " guard cannot mean must not hide a document\" (A4). With the floor absent the refused document " + history
+    + " is dated below no accounted-for delivery and MUST be read and refused. Removing the first line of"
+    + " usableDateFloor() instead accepts the malformed floor, the skip named < dateFloor (:612-614) fires, and the run"
+    + " RECORDS the refused document (exit 0, lastBriefingDate advanced). MEASURED: the whole 571-test suite was GREEN"
+    + " under that removal before this pin."
+    + "\n" + (bad.join("; ") || "refused as expected") + "\n  " + updateDump(upd).split("\n").join("\n  "));
+});
+

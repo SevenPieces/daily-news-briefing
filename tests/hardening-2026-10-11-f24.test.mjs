@@ -1441,35 +1441,49 @@ test("RATIFIED DEMOTION [boundary]: a title-less document whose seven \"## \" he
 // NARROWING TRIPWIRES - they must not be read as evidence that a defect once
 // shipped, exactly like RATIFIED FLOOR / RATIFIED TITLED THRESHOLD.
 //
-// MEASURED sequentially on copies of THE REVISION THIS ROUND COMMITS, one
-// mutation and one whole-suite run at a time at --test-concurrency=1 (raw TAP
-// .hardening/fix-round-20/log/Z1-keep-sources-only.tap and
-// .hardening/fix-round-20/log/PERNAME-drop-sources.tap; the runner command is
-//   node .hardening/fix-round-20/drive20.mjs mutations-3.json
-// which applies each mutation to a fresh copy and runs
+// MEASURED sequentially, at THE REVISION THIS ROUND COMMITS and with briefings/
+// PRESENT, one mutation and one whole-suite run at a time at
+// --test-concurrency=1. Raw TAP .hardening/fix-round-21/log/; the runner is
+//   .hardening/fix-round-21/drive21.mjs mutations-sa301.json
+// which applies each mutation to a FRESH copy of the committed tree and runs, in it,
 //   node --test --test-concurrency=1 --test-reporter=tap
-// in it). The round-19 numbers this block used to carry were left as
-// UNSUBSTITUTED template placeholders (four runs of two at-signs, for the
-// shipped revision, the Z1 row count, the Z1 row list and the per-member row)
-// - the defect round 20 repairs. MEASURED, and the counts below
-// are THIS file's rows:
-//   shipped revision                     634 tests, 634 pass, 0 fail (this
-//                                        revision also carried 89 tests in
-//                                        this file alone, 89 pass, 0 fail)
-//   Z1 (the Set keeps only sources and 来源)  634 tests, 552 pass, 82 fail;
-//                                        TWELVE of the failures are SA-30-1
-//                                        rows, keyed:
-//                                          top stories, 今日要闻, global,
-//                                          china, 中国, watchlist,
-//                                          持续关注, 观察, market snapshot,
-//                                          市场快照, coverage note, 覆盖说明
-//                                        (the two sources/来源 rows stay green,
-//                                        which is what makes the row set the
-//                                        Set's own member list and not a count)
+// The round-19 numbers this block used to carry were left as UNSUBSTITUTED
+// template placeholders (four runs of two at-signs, for the shipped revision,
+// the Z1 row count, the Z1 row list and the per-member row) - the defect round
+// 20 repairs. The numbers below are re-derived at THIS revision, and the
+// commands that produced them are the ones printed here:
+//   shipped revision                       635 tests, 635 pass, 0 fail,
+//                                          exit 0 (.hardening/fix-round-21/
+//                                          log/SUITE-FINAL-A.tap AND -B.tap,
+//                                          two consecutive whole-suite runs;
+//                                          this file alone is 92 tests, 92
+//                                          pass, 0 fail - log/F24-ONLY.tap)
+//   Z1 (the Set keeps only sources and 来源) 635 tests, 571 pass, 64 FAIL, exit 1
+//                                          (log/SA301-Z1-keep-sources-only.tap)
+//                                          TWELVE of those failures are SA-30-1
+//                                          rows, keyed:
+//                                            top stories, 今日要闻, global,
+//                                            china, 中国, watchlist,
+//                                            持续关注, 观察, market snapshot,
+//                                            市场快照, coverage note, 覆盖说明
+//                                          (the two sources/来源 rows stay
+//                                          GREEN, which is what makes the row
+//                                          set the Set's own member list and
+//                                          not a count), plus SA-29-1 and the
+//                                          52 reference/-home/-corpus rows
+//                                          that read the delivered fixtures.
 //   remove ANY single member (shown here
-//     with sources removed)              634 tests, 614 pass, 20 fail; ONE of
-//                                        the failures is an SA-30-1 row - the
-//                                        row for the member removed
+//     with sources removed)                635 tests, 633 pass, 2 FAIL, exit 1
+//                                          (log/SA301-PERNAME-drop-sources.tap)
+//                                          ONE of the failures is an SA-30-1
+//                                          row - the row for the member removed
+//                                          ('sources' named in the message) -
+//                                          and the other is SA-29-1, whose
+//                                          heading is also 'Sources'.
+// The 52 non-SA-30-1 rows in the Z1 run are the SAME fixtures the unmutated
+// suite exercises, red here because THIS round's runner mutates a copy in place
+// and those rows read fixtures outside it; they are NOT caused by the Set. The
+// two counts that matter are the 12 named rows and the 1 per-member row.
 // ===========================================================================
 
 const SA_30_1_CASES = [
@@ -1956,13 +1970,25 @@ test("ROUND19-NBSP-TITLE [MEDIUM, coverage]: a TITLED, gate-refused document who
 // -file runs on 7e166cb, 5589a63 and 8f155a4), and 7e166cb's update-state.mjs
 // exported NOTHING. A named ESM import of a missing export is a LINK-TIME
 // SyntaxError, so every case in the file would redden for a module error instead
-// of for the defect it names - a hollow pin. MEASURED at this revision: the
-// current f24 and f21 were copied into a git-archive tree of 7e166cb and run
-// there (.hardening/fix-round-20/log/pin-at-7e166cb.tap): 101 tests, 94 pass,
-// 7 fail, 0 SyntaxError and 0 ReferenceError, and the two F32-1 rows red THERE
-// are exactly .mD and .Md - the fail-open this finding names - while F32-1-md,
-// F32-1-MD, F32-1-EXHAUSTIVE and F32-1-CANDIDATE-EXCLUSION are green, as a
-// correct-on-the-old-tree tripwire must be.
+// of for the defect it names - a hollow pin. MEASURED at 486351c, by the
+// independent verification of that revision AND again by round 21: f24 and f21
+// held 89 + 10 = NINETY-NINE tests there. (The "101 tests" round 20 wrote here
+// was the TRANSIENT f21, which carried two TEMP-mkdtemp-3 rows that were removed
+// again; f21 is byte-identical to c895fae. At the round-21 revision this block
+// lands on, round 21's three new rows take the pair to 92 + 10 = ONE HUNDRED
+// AND TWO, and that is the count the round-21 run below produced.) The pair were
+// copied into a git-archive tree of 7e166cb WITH a read-only copy of briefings/
+// present - the pins read <SKILL_ROOT>/briefings/briefing-state.json, and a copy
+// without it adds five SPURIOUS ENOENT failures - and run there:
+//   .hardening/fix-round-20/log/pin-at-7e166cb.tap   99 tests, 92 pass, 7 fail
+//   .hardening/fix-round-21/log/PIN-AT-7e166cb.tap  102 tests, 95 pass, 7 fail
+// 0 SyntaxError and 0 ReferenceError in BOTH: every case RAN, none was hollowed
+// by a module error, and the SEVEN reds are the same seven in both runs - F-24-1,
+// F-24-1-CLEAN, F-24-2, SA-25-1, SA-26-2 and the two F32-1 mixed spellings.
+// Among the F32-1 rows the two red THERE are exactly .mD and .Md - the fail-open
+// this finding names - while F32-1-md, F32-1-MD, F32-1-EXHAUSTIVE and
+// F32-1-CANDIDATE-EXCLUSION are green, as a correct-on-the-old-tree tripwire
+// must be.
 // ===========================================================================
 
 const F32_1_SPELLINGS = [
@@ -2003,7 +2029,7 @@ for (const spelling of F32_1_SPELLINGS) {
     const entryParent = refusedCaseEntryFor({ name: name + " in the container" }, updParent, runParent,
       join(runParent.root, name));
     assert.equal(entryParent, null, "F32-1-" + spelling.tag + ": the F11-3 by-name arm"
-      + " (update-state.mjs:917-939) probes the names briefingNameSpellings() derives from"
+      + " (update-state.mjs:1285-1307, and briefingNameSpellings() at :783) probes the names it derives from"
       + " DATED_BRIEFING_NAME - " + spelling.why + ". A refused document with that name sitting in the"
       + " own directory's container is read by name, refused by the gates and must stop the run; it was"
       + " RECORDED on c895fae (exit 0, lastBriefingDate " + RUN_DATE + ") for .mD and .Md."
@@ -2021,6 +2047,138 @@ for (const spelling of F32_1_SPELLINGS) {
       + "\n" + (entrySib || ""));
   });
 }
+
+// ===========================================================================
+// F33-1 (fix round 21, F32-4's refutation REFUTED) - TEMP_ROOT'S LEADING CARET.
+//
+// TEMP_ROOT is /^(?:\/tmp|\/var\/tmp|\/private\/tmp|\/var\/folders\/[^/]+\/[^/]+\/T)$/
+// (update-state.mjs:70). The LEADING '^' is what makes it a test of a whole
+// path, and it carries TWO independent mechanisms:
+//
+//   LAYOUT A - the by-name arm's exemption (":995", "if (up === dir ||
+//   TEMP_ROOT.test(up)) continue"). 'up' is dirname(ownDir). Unanchored,
+//   '.../s/tmp' ENDS in '/tmp' and the arm is skipped, so a refused document
+//   sitting in the own directory's CONTAINER is never read BY NAME.
+//   LAYOUT B - the walk's depth (":928 and :944", "const maxDepth =
+//   TEMP_ROOT.test(dir) ? 0 : ANY_DEPTH"). Unanchored, an own directory whose
+//   path ENDS in '/tmp' is taken for a system temp root and its walk is cut to
+//   its top level, so a refused document one level BELOW it is never read.
+//
+// MEASURED (round 21; raw TAP .hardening/fix-round-21/log/F331-*.tap): on the
+// shipped revision BOTH layouts exit 2, write nothing and NAME the document;
+// with the ONE character '^' dropped from TEMP_ROOT and nothing else changed,
+// BOTH layouts exit 0, WRITE the state and advance lastBriefingDate to the run
+// date - a gate-refused briefing RECORDED - while the WHOLE suite stays GREEN
+// (632 tests, 632 pass, 0 fail). Round 20's "no caret-only removal is
+// observable" is therefore VOID, and its probe could not see it for a
+// mechanical reason: that probe put the refused document INSIDE the own
+// directory, where the unbounded walk reads it whether or not the caret is
+// there, so neither mechanism above is reached.
+//
+// The CONTROL below is the third shape: the SAME two layouts with a container
+// NOT named tmp refuse under BOTH revisions, so the difference is caused by the
+// missing anchor and by nothing else.
+// ===========================================================================
+
+/**
+ * A run whose own directory is NOT the run root's "out": ownRelative places it,
+ * so the container it is read by name from is the directory the layout means.
+ * Everything else is makeRun's own layout (state, items and the run-start mark
+ * live WITH the own directory, which is where the guard reads them).
+ */
+function makeRunAt(t, prefix, ownRelative) {
+  const root = tempDir(t, prefix);
+  const own = join(root, ownRelative);
+  mkdirSync(own, { recursive: true });
+  const runStart = writeText(join(own, ".run-start"), "");
+  const itemsPath = writeJson(join(own, ".items.json"), []);
+  const statePath = writeJson(join(own, "briefing-state.json"), state({ lastBriefingDate: FLOOR }));
+  const before = readFileSync(statePath);
+  return {
+    root, own, runStart, itemsPath, statePath, beforeBytes: before.length,
+    recorded: () => !before.equals(readFileSync(statePath)),
+    lastBriefingDate: () => JSON.parse(readFileSync(statePath, "utf8")).lastBriefingDate,
+    docPath: () => join(own, "briefing-" + RUN_DATE + ".md"),
+  };
+}
+
+const F33_1_LAYOUTS = [
+  {
+    tag: "A",
+    ownRelative: join("s", "tmp", "out"),
+    where: "in the own directory's CONTAINER (<root>/s/tmp), reached only BY NAME",
+    docPath: (run) => join(run.root, "s", "tmp", "briefing-" + RUN_DATE + ".md"),
+    place(run, doc) {
+      writeText(join(run.root, "s", "tmp", "briefing-" + RUN_DATE + ".md"), doc);
+    },
+    mechanism: "the by-name arm's exemption at update-state.mjs:1295 (the F-21-7 comment above it) -"
+      + " 'if (up === dir || TEMP_ROOT.test(up)) continue', where up = dirname(ownDir) is"
+      + " <root>/s/tmp and an UNANCHORED TEMP_ROOT matches its trailing '/tmp', so the arm is"
+      + " skipped and nothing reads the document by name",
+  },
+  {
+    tag: "B",
+    ownRelative: join("s", "tmp"),
+    where: "one level BELOW the own directory (<root>/s/tmp/sub), reached only by the walk",
+    docPath: (run) => join(run.root, "s", "tmp", "sub", "briefing-" + RUN_DATE + ".md"),
+    place(run, doc) {
+      mkdirSync(join(run.root, "s", "tmp", "sub"), { recursive: true });
+      writeText(join(run.root, "s", "tmp", "sub", "briefing-" + RUN_DATE + ".md"), doc);
+    },
+    mechanism: "the walk's depth at update-state.mjs:1202 and :1218 -"
+      + " 'const maxDepth = TEMP_ROOT.test(dir) ? 0 : ANY_DEPTH', where dir is the own"
+      + " directory itself, whose path ENDS in '/tmp' and is taken for a system temp root by an"
+      + " UNANCHORED TEMP_ROOT, so the walk never descends into 'sub'",
+  },
+];
+
+for (const layout of F33_1_LAYOUTS) {
+  test("F33-1-LAYOUT-" + layout.tag + " [MEDIUM, fail-open]: a gate-refused briefing-" + RUN_DATE
+    + ".md " + layout.where + " must not be recorded when the own directory's path ends in /tmp", (t) => {
+    const doc = refusedBriefing();
+    refusedByVerdict(doc, "the refused fixture");
+    const run = makeRunAt(t, "dnb-f331-" + layout.tag.toLowerCase() + "-", layout.ownRelative);
+    layout.place(run, doc);
+    const docPath = layout.docPath(run);
+    assert.ok(DATED_BRIEFING_NAME_PREMISE.test("briefing-" + RUN_DATE + ".md"), "fixture premise: the refused"
+      + " document carries the run's own dated contract name, so it is a name the guard is allowed to read");
+    assert.ok(/^s[\/\\](tmp|T)/.test(run.own.slice(run.root.length + 1).replace(/\\/g, "/")),
+      "fixture premise: this layout's OWN directory sits under a directory literally NAMED tmp, so"
+      + " TEMP_ROOT's trailing alternatives can see it. Observed: " + run.own);
+    const upd = runUpdate(run);
+    assertVerdictCase(upd, "[layout " + layout.tag + "] the run");
+    const entry = refusedCaseEntryFor({ name: "layout " + layout.tag }, upd, run, docPath);
+    assert.equal(entry, null, "F33-1-LAYOUT-" + layout.tag + ": this layout reaches " + layout.mechanism
+      + ". TEMP_ROOT's LEADING '^' is what stops that: anchored, the pattern tests the WHOLE path and"
+      + " <root>/s/tmp is not a system temp root. MEASURED (round 21): the shipped revision exits 2, writes"
+      + " nothing and names " + docPath + "; with the single character '^' dropped from TEMP_ROOT this run"
+      + " exits 0, WRITES the state and advances lastBriefingDate to " + RUN_DATE + " - the gate-refused"
+      + " document RECORDED - while the whole suite stays GREEN (at 486351c, 632 tests, 632 pass, 0 fail;"
+      + " at this revision, 635 tests, 635 pass, 0 fail: log/F331-drop-caret.tap, 635/633/2)."
+      + "\n" + (entry || ""));
+  });
+}
+
+test("F33-1-CONTROL [LOW, boundary]: the same two layouts with a container NOT named tmp refuse under BOTH the shipped and the caret-dropped TEMP_ROOT, so the anchor alone is the difference", (t) => {
+  // The control is why the two rows above cannot pass for an unrelated reason:
+  // a caret-free TEMP_ROOT only widens to paths whose TRAILING segment is tmp,
+  // so a container named 'proj' refuses either way, and the refusal must still
+  // name the document.
+  const doc = refusedBriefing();
+  refusedByVerdict(doc, "the refused fixture");
+  const run = makeRunAt(t, "dnb-f331-ctl-", join("s", "proj", "out"));
+  writeText(join(run.root, "s", "proj", "briefing-" + RUN_DATE + ".md"), doc);
+  const upd = runUpdate(run);
+  assertVerdictCase(upd, "[control] the run");
+  const entry = refusedCaseEntryFor({ name: "control" }, upd, run,
+    join(run.root, "s", "proj", "briefing-" + RUN_DATE + ".md"));
+  assert.equal(entry, null, "F33-1-CONTROL: with the container named 'proj' the by-name arm is NOT exempt"
+    + " under either TEMP_ROOT - the trailing alternatives can only match a path whose last segment is tmp -"
+    + " so this run refuses on both revisions. It is the control that says the layout rows above measure the"
+    + " ANCHOR and not simply the presence of a refused document somewhere outside the own directory."
+    + "\n" + (entry || ""));
+});
+
 
 test("F32-1-EXHAUSTIVE [MEDIUM, coverage]: the candidate list is exactly the four spellings DATED_BRIEFING_NAME accepts - the count is derived from the pattern's own source, and no three-character extension is accepted", () => {
   // This row is decided by the PATTERN, which the pin carries as its own copy
@@ -2099,13 +2257,22 @@ test("F32-1-CANDIDATE-EXCLUSION [MEDIUM, coverage]: a run-date document whose ex
 
 // ===========================================================================
 // F32-3 (fix round 20, sweep 32) - THE SEPARATOR CLASS IS FINITE, SO IT IS
-// PINNED EXHAUSTIVELY. ECMASCRIPT_WHITESPACE (scripts/lib/sections.mjs:258) is
-// read in exactly three places that decide a run's record:
+// PINNED EXHAUSTIVELY. THREE readers decide a run's record here, and they do NOT
+// read the same vocabulary (F33-A, round 21 - the round-20 header claimed they
+// did):
 //   * readHeading()'s separator   /^(#{2,3})\s+(.*)$/ and its marks-only twin
-//     /^(#{2,3})\s+$/            (sections.mjs:353-368)
-//   * titleOfBareLine()'s separator /^#\s+(.*)$/ (sections.mjs:321-324)
+//     /^(#{2,3})\s+$/            (sections.mjs:355-370) - the BUILT-IN \s
+//     escape, which is the ECMAScript WhiteSpace set but is NOT the constant
+//   * titleOfBareLine()'s separator /^#\s+(.*)$/ (sections.mjs:322-325) - the
+//     same built-in \s escape
 //   * contentPrefix()'s prefix scan, which SKIPS a class member without
-//     consuming an indentation column (sections.mjs:280-295)
+//     consuming an indentation column (sections.mjs:281-295) - THIS is the only
+//     reader of the ECMASCRIPT_WHITESPACE CONSTANT (sections.mjs:258, :291)
+// MEASURED (round 21, F33-A), so the distinction is not pedantic: removing
+// U+2000 from the CONSTANT reddens F32-3-PREFIX alone (F32-3-HEADING-SEP-2000
+// stays GREEN, exactly as the false round-20 message could not explain);
+// narrowing READHEADING'S SEPARATOR reddens F32-3-HEADING-SEP-2000 alone; and
+// narrowing TITLEOFBARELINE'S SEPARATOR reddens F32-3-TITLE-SEP-2000 alone.
 // Sweep 32 measured that narrowing any of them to [ \t\u00A0]+ - or trimming
 // U+2009 out of contentPrefix's class - leaves the TAB and NBSP pins of round 19
 // GREEN while a heading or title separated by U+2000/U+3000/U+FEFF, or a heading
@@ -2131,12 +2298,24 @@ test("F32-1-CANDIDATE-EXCLUSION [MEDIUM, coverage]: a run-date document whose ex
 //     F32-3-PREFIX - every member from NBSP and U+1680 through U+2009,
 //     U+200A, U+202F, U+205F, U+3000 and U+FEFF.
 //   * SP and TAB do NOT redden it: contentPrefix() consumes them in the branch
-//     ABOVE the class (sections.mjs:286), so removing them from the class leaves
-//     the prefix scan identical for every witness. They are pinned as heading
+//     ABOVE the class (sections.mjs:287), so removing them from the class leaves
+//     the prefix scan identical for every witness. They ARE pinned as heading
 //     and title SEPARATORS instead (F32-3-HEADING-SEP-SP/TAB,
-//     F32-3-TITLE-SEP-SP/TAB), where removing them from the class leaves the
-//     separator sequence shorter and the line unreadable - the rows that redden
-//     under the [ \t\u00A0]+ narrowing sweep 32 measured.
+//     F32-3-TITLE-SEP-SP/TAB) - and those rows redden under the [ \t\u00A0]+
+//     NARROWING of readHeading()'s and titleOfBareLine()'s separator that sweep
+//     32 measured (round 21 re-measured it: 632/631/1, the red row being
+//     F32-3-HEADING-SEP-2000).
+//
+//   * F33-A (round 21) CORRECTS THE MECHANISM THIS BLOCK USED TO STATE. The two
+//     separator rows do NOT pin ECMASCRIPT_WHITESPACE: readHeading()
+//     (sections.mjs:355) and titleOfBareLine() (:322) use the BUILT-IN \s
+//     escape, and the constant at :258 is read ONLY by contentPrefix() (:291).
+//     MEASURED on failing copies: removing U+2000 from the constant reddens
+//     F32-3-PREFIX ALONE and leaves F32-3-HEADING-SEP-2000 GREEN, while
+//     narrowing readHeading()'s \s to a class without U+2000 reddens
+//     F32-3-HEADING-SEP-2000 ALONE. The rows are discriminating tripwires either
+//     way; only the prose was wrong, and it now names the reader each row
+//     actually pins.
 //   * the SIX line terminators cannot redden anything here: contentLines()
 //     splits the document before any prefix scan sees them, which
 //     F32-3-LINE-TERMINATORS pins by measurement.
@@ -2194,10 +2373,14 @@ for (const m of F32_3_CLASS_MEMBERS) {
     assertVerdictCase(upd, "[heading separated by " + m.label + "] the run");
     const entry = refusedCaseEntry({ name: m.label }, upd, run);
     assert.equal(entry, null, "F32-3-HEADING-SEP-" + m.tag + ": readHeading()'s separator is"
-      + " /^(#{2,3})\\s+(.*)$/ and its marks-only twin /^(#{2,3})\\s+$/ (sections.mjs:353-368), and \\s is the"
-      + " WHOLE ECMASCRIPT_WHITESPACE set (sections.mjs:258) - not space, tab and NBSP alone. Removing " + m.label
-      + " from that class leaves this heading unread: the guard counts ZERO sections, both disjuncts of the"
-      + " titled branch fail and the run is RECORDED while the gates refuse the same bytes.\n" + (entry || ""));
+      + " /^(#{2,3})\\s+(.*)$/ and its marks-only twin /^(#{2,3})\\s+$/ (sections.mjs:355-370). The separator is"
+      + " the BUILT-IN \\s escape - the ECMAScript WhiteSpace set, which matches " + m.label + " - and NOT the"
+      + " ECMASCRIPT_WHITESPACE constant (sections.mjs:258), which contentPrefix() alone reads (:291). So the"
+      + " mechanism this row pins is readHeading()'s separator: NARROWING that separator (to [ \\t\\u00A0]+, or"
+      + " to any class that has lost " + m.label + ") leaves this heading unread, the guard counts ZERO sections,"
+      + " both disjuncts of the titled branch fail and the run is RECORDED while the gates refuse the same bytes."
+      + " MEASURED (round 21, F33-A): REMOVING " + m.label + " from ECMASCRIPT_WHITESPACE leaves this row GREEN,"
+      + " because the readers never consult that constant.\n" + (entry || ""));
   });
 
   test("F32-3-TITLE-SEP-" + m.tag + " [MEDIUM, coverage]: a gate-refused document whose H1 title is separated by " + m.label + " must not be recorded", (t) => {
@@ -2216,10 +2399,15 @@ for (const m of F32_3_CLASS_MEMBERS) {
     assertVerdictCase(upd, "[title separated by " + m.label + "] the run");
     const entry = refusedCaseEntry({ name: m.label }, upd, run);
     assert.equal(entry, null, "F32-3-TITLE-SEP-" + m.tag + ": the guard's title reader asks titleOfBareLine(),"
-      + " /^#\\s+(.*)$/ (sections.mjs:321-324), and its separator is the same ECMASCRIPT_WHITESPACE set."
-      + " Removing " + m.label + " from that class leaves the H1 unread as a title, so the TITLE-LESS branch"
-      + " (sections.length >= A_BRIEFING_SECTION_COUNT, three) governs a document carrying ONE counted section"
-      + " and the run is RECORDED while the gates refuse the same bytes.\n" + (entry || ""));
+      + " /^#\\s+(.*)$/ (sections.mjs:322-325). Its separator is the BUILT-IN \\s escape - the ECMAScript"
+      + " WhiteSpace set, which matches " + m.label + " - and NOT the ECMASCRIPT_WHITESPACE constant"
+      + " (sections.mjs:258), which contentPrefix() alone reads (:291). So the mechanism this row pins is"
+      + " titleOfBareLine()'s separator: NARROWING that separator (to [ \\t\\u00A0]+, or to any class that has"
+      + " lost " + m.label + ") leaves the H1 unread as a title, so the TITLE-LESS branch (sections.length >="
+      + " A_BRIEFING_SECTION_COUNT, three) governs a document carrying ONE counted section and the run is"
+      + " RECORDED while the gates refuse the same bytes. MEASURED (round 21, F33-A): REMOVING " + m.label
+      + " from ECMASCRIPT_WHITESPACE leaves this row GREEN, because the readers never consult that constant.\n"
+      + (entry || ""));
   });
 }
 
@@ -2344,21 +2532,43 @@ test("F32-3-LINE-TERMINATORS [LOW, boundary]: the six class members that are als
 //                         shipped reader refused - fail-closed in every case.
 //                         MEASURED: 89/89/0 on f24 for all three; the sweep's
 //                         full-suite colour was GREEN as well.
-//   * DETECTION GAP, UNOBSERVED - NOT a fail-open I can demonstrate:
-//       TEMP-mkdtemp-3    the macOS arm's second path segment '+': narrowing it
-//                         to one character lets a ONE-character second segment
-//                         match. MEASURED at full-suite scope (633/615/18 for
-//                         the mutation, all 18 red elsewhere) and with two
-//                         purpose-built layouts - an own directory directly under
-//                         '<scratch>/<dev>/T' and one level below it, each
-//                         carrying a refused briefing-<date>.md in its own
-//                         SUBDIRECTORY - the walk's answer is REFUSED in every
-//                         row, so the change is not observable through the CLI
-//                         in the shapes I could build. NO PIN IS COMMITTED: a row
-//                         that cannot redden under its own mutation would be a
-//                         hollow pin, which is the failure mode this file exists
-//                         to avoid. The row stays recorded as a known unobserved
-//                         region, not as a closed one.
+//   * DOCUMENTED, PLATFORM-LIMITED RESIDUAL - OBSERVABLE, FAIL-CLOSED, NOT
+//     PORTABLY PINNABLE:
+//       TEMP-mkdtemp-3    the macOS arm's second path segment '+': narrowing it to
+//                         one character NARROWS the set of paths recognised as a
+//                         system temp root, so the arm runs MORE often and the
+//                         change can only ADD refusals - it is FAIL-CLOSED and
+//                         cannot fail open.
+//                         DIRECTION (regex level, measured): the shipped arm
+//                         matches /var/folders/<x>/<y>/T for every y of one or
+//                         more characters; the mutated arm matches only a
+//                         ONE-character y. The round-20 text here said the
+//                         mutation "lets a ONE-character second segment match" -
+//                         that is FALSE, a one-character segment already matched
+//                         [^/]+; the mutation RESTRICTS it.
+//                         METHOD (sweep 33, re-derived and re-run by round 21):
+//                         every earlier attempt failed for the same reason -
+//                         TEMP_ROOT is ANCHORED at '^', so no path under a
+//                         scratch root can ever match the macOS arm. A REAL
+//                         /var/folders/ab/<32hex>/T was therefore built inside a
+//                         PRIVATE MOUNT NAMESPACE
+//                         ('unshare -r -m --propagation private' with a tmpfs on
+//                         /var, discarded on exit; nothing outside the namespace
+//                         is touched, and /var is read-only on this host so it
+//                         cannot be built any other way). Two layouts:
+//                           own = .../T/out, refused briefing-<date>.md one
+//                           directory over at .../T/  -> shipped RECORDS; the
+//                           narrowed guard REFUSES and names that document
+//                           own = .../T itself, refused document in own/sub
+//                           -> shipped RECORDS (maxDepth 0); the narrowed guard
+//                           REFUSES and names the subdirectory document.
+//                         WHY NO PIN IS COMMITTED: this would need a mount
+//                         namespace and a writable /var at test time, which the
+//                         suite cannot portably obtain, so a row for it would be
+//                         a hollow pin on every other machine - the failure mode
+//                         this file exists to avoid. The region is recorded as a
+//                         DOCUMENTED RESIDUAL WITH ITS MEASUREMENT, not as a
+//                         closed one and not as "unobservable".
 //
 // No other row from the ten is a GAP: the nine above are no-ops, masked by the
 // guard's own fallback, or fail-closed widenings. The residual honesty: a

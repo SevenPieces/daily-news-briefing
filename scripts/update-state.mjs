@@ -649,52 +649,341 @@ function isRunDocumentName(name, runDate) {
 }
 
 /**
- * The variant positions DATED_BRIEFING_NAME's source writes into its extension,
- * as one string of alternatives per position: [mM][dD] -> ['mM', 'dD']. The
- * pattern is the ONE definition of the name, so the arm below reads it instead
- * of restating it; a source that writes a fixed extension (say 'md') yields no
- * positions and exactly one spelling.
+ * Every name DATED_BRIEFING_NAME accepts FOR ONE RUN DATE, derived from the
+ * pattern's SOURCE rather than restated beside it (F32-1).
+ *
+ * WHY A WALK AND NOT THE EXTENSION'S CLASSES. Round 20 read only the
+ * single-character classes its extension happened to write, so the derivation
+ * was complete for '[mM][dD]' and silently SHORT for every other accepted
+ * shape (F33-C, measured): with '\\.md$' it yielded ZERO names and the guard
+ * threw; with '\\.mdx?$' or '\\.md*$' it still yielded the four '.md'
+ * spellings while the compiled pattern also accepted '.mdx'; a case-tolerant
+ * stem had the same shape. The distinction matters because these candidates
+ * are what the by-name arm is allowed to READ, so a short derivation is a
+ * silent fail-open the moment somebody edits the pattern.
+ *
+ * This walks the SOURCE as a regex: literals, character classes (with ranges,
+ * escapes and the d/w/s shorthands), '.', groups, and the ?, *, +, {n}, {n,m}
+ * and {n,} quantifiers, case-insensitively when the pattern carries 'i'. The
+ * date group is recognised by its source spelling, the 19-character
+ * '\\(\\d{4}-\\d{2}-\\d{2}\\)', and stands for the run date itself; every other
+ * construct is expanded and the alternatives are composed in order. Every
+ * string the pattern can match is therefore produced BY CONSTRUCTION, so
+ * completeness is a property of the walk rather than of one pattern.
+ *
+ * A SHAPE THE WALK CANNOT ENUMERATE IS A LOUD FAILURE, never a shorter list.
+ * An unbounded repetition, a wildcard, a negated class, a backreference, a
+ * word boundary, a flag that changes matching (u/x/s/g/y), a date group that
+ * is not the run date's, or an alternative count above
+ * MAX_BRIEFING_NAME_CANDIDATES throws BriefingNameDerivationError. The caller
+ * turns that into an exit-2 diagnostic (briefingCandidates()'s catch), so
+ * editing DATED_BRIEFING_NAME into a shape this walk does not understand stops
+ * the run with a message instead of quietly probing fewer names.
+ *
+ * MEASURED (round 21; .hardening/fix-round-21/deriv21-eval.mjs and the
+ * mutation matrix in .hardening/batches/fix-round-21-report.md): the shipped
+ * pattern -> the 4 spellings; '\\.mdx?$' -> the 4 '.mdx' spellings the pattern
+ * accepts; '[mMdD][dD]' -> 8; '[mM][dD][xX]' -> 8; '\\.md$' -> 1; a
+ * case-tolerant stem -> 8; the 'i' flag -> 4 distinct; '\\.md*$' and '.*' ->
+/**
+ * Every name DATED_BRIEFING_NAME accepts FOR ONE RUN DATE, derived from the
+ * pattern's SOURCE rather than restated beside it (F32-1).
+ *
+ * WHY A WALK AND NOT THE EXTENSION'S CLASSES. Round 20 read only the
+ * single-character classes its extension happened to write, so the derivation
+ * was complete for '[mM][dD]' and silently SHORT for every other accepted
+ * shape (F33-C, measured): with '\\.md$' it yielded ZERO names and the guard
+ * threw; with '\\.mdx?$' it yielded the four '.md' spellings while the
+ * compiled pattern also accepted '.mdx'; a case-tolerant stem had the same
+ * shape. The candidates are what the by-name arm is allowed to READ, so a short
+ * derivation is a silent fail-open the moment somebody edits the pattern.
+ *
+ * This walks the SOURCE as a regex: literals, character classes (with ranges,
+ * escapes and the d/w/s shorthands), '.', groups, and the ?, *, +, {n}, {n,m}
+ * and {n,} quantifiers. The date group is recognised by its source spelling,
+ * the 19 code points '(\\d{4}-\\d{2}-\\d{2})', and stands for the run date
+ * itself; every other construct is expanded and the alternatives are composed
+ * in order. Case variation is carried where the pattern EXPRESSES it: a class
+ * alternative in the stem carries its upper case ('[bB]riefing-' -> 'briefing-'
+ * and 'Briefing-'), and the 'i' flag multiplies the stem's case.
+ *
+ * A SHAPE THE WALK CANNOT ENUMERATE IS A LOUD FAILURE, never a shorter list:
+ * an unbounded repetition, a wildcard, a negated class, a backreference, a word
+ * boundary, a flag that changes matching (u/x/s/g/y), an unanchored pattern, a
+ * date group that is not the run date's, or an alternative count above
+ * MAX_BRIEFING_NAME_CANDIDATES throws BriefingNameDerivationError. The caller
+ * (briefingCandidates()'s catch) turns that into an exit-2 diagnostic, so
+ * editing DATED_BRIEFING_NAME into a shape this walk does not understand stops
+ * the run with a message instead of quietly probing fewer names.
+ *
+ * MEASURED (round 21; .hardening/fix-round-21/deriv-matrix.json): the shipped
+ * pattern -> the 4 spellings; '\\.mdx?$' -> the 4 '.mdx' spellings the pattern
+ * accepts; '[mMdD][dD]' -> 8; '[mM][dD][xX]' -> 8; '\\.md$' -> 1; a
+ * case-tolerant stem -> 4; the 'i' flag -> 12; '\\.md*$', '.*' and a bare
+ * '|' -> their own diagnostics; an unanchored pattern and a digit run outside
+ * the date group -> theirs. What happened at each pattern is what the mutation
+ * matrix in .hardening/batches/fix-round-21-report.md records.
  */
-function briefingExtensionAlternatives() {
-  const source = DATED_BRIEFING_NAME.source;
-  // The extension's run of variant positions begins at the first '[' after the
-  // last escaped literal (the '.') the source writes before the extension: for
-  // '\\.[mM][dD]$' that is the '[mM]' at index 31, followed by '[dD]'. A fixed
-  // extension ('\\.md$') has no variant position at all and yields exactly ONE
-  // spelling. The number of spellings is the product of the positions'
-  // alternative counts - 2 x 2 for [mM][dD], which is FOUR, not two.
-  const dot = source.lastIndexOf('\\.');
-  const start = source.indexOf('[', dot === -1 ? 0 : dot);
-  if (start === -1) return [''];
-  const parts = [];
-  let i = start;
-  while (i < source.length && source[i] === '[') {
-    const end = source.indexOf(']', i);
-    if (end === -1) break;
-    const body = source.slice(i + 1, end);
-    if (body.startsWith('^')) break;
-    parts.push(body.split(''));
-    i = end + 1;
-  }
-  return parts;
-}
+
+/** Every alternative the d/w/s shorthands stand for, as one-character strings. */
+const REGEX_SHORTHAND = Object.freeze({
+  d: [...'0123456789'],
+  w: [...'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_'],
+  s: ['\t', '\n', '\u000B', '\u000C', '\r', ' ', '\u00A0', '\u1680', '\u2000', '\u2001',
+    '\u2002', '\u2003', '\u2004', '\u2005', '\u2006', '\u2007', '\u2008', '\u2009',
+    '\u200A', '\u2028', '\u2029', '\u202F', '\u205F', '\u3000', '\uFEFF'],
+});
+
+/** The single-character escapes that stand for a code point, not themselves. */
+const CLASS_ESCAPES = Object.freeze({
+  n: '\n', r: '\r', t: '\t', v: '\u000B', f: '\u000C', 0: '\0',
+});
+
+/** The largest number of candidate spellings a derivation may produce. */
+const MAX_BRIEFING_NAME_CANDIDATES = 4096;
 
 /**
- * Every 'briefing-<runDate>.<ext>' name DATED_BRIEFING_NAME accepts, for the
- * given run date, in the order the pattern writes the extension's positions.
- * The count is the product of the alternative counts - 2 x 2 = FOUR spellings
- * for [mM][dD] - and the caller re-checks that the count and the pattern both
- * hold before using the names, so a hand-written list can never again stand in
- * for a derivation that is short by two spellings (F32-1).
+ * Placeholders the walk substitutes at the end. Both contain NUL, which a
+ * regex source cannot carry.
  */
-function briefingNameSpellings(runDate) {
-  let extensions = [''];
-  for (const alternatives of briefingExtensionAlternatives()) {
-    extensions = extensions.flatMap((prefix) => [...alternatives].map((ch) => prefix + ch));
+const DATE_MARK = '\u0000date\u0000';
+const ANY_MARK = '\u0000any\u0000';
+
+/** The code points of '(\\d{4}-\\d{2}-\\d{2})', the run date's own group. */
+const DATE_GROUP_CODES = [40, 92, 100, 123, 52, 125, 45, 92, 100, 123, 50, 125, 45, 92, 100, 123,
+  50, 125, 41];
+
+class BriefingNameDerivationError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'BriefingNameDerivationError';
   }
-  return extensions.map((ext) => 'briefing-' + runDate + '.' + ext);
 }
 
+/** Whether 'text' at 'at' spells the run date's own capturing group. */
+function isDateGroupSource(text, at) {
+  if (text.length < at + DATE_GROUP_CODES.length) return false;
+  for (let k = 0; k < DATE_GROUP_CODES.length; k++) {
+    if (text.charCodeAt(at + k) !== DATE_GROUP_CODES[k]) return false;
+  }
+  return true;
+}
+
+/** Every case spelling of a set of one-character alternatives, deduplicated. */
+function caseExpanded(chars) {
+  const out = [];
+  for (const ch of chars) {
+    for (const variant of [ch, ch.toUpperCase(), ch.toLowerCase()]) {
+      if (!out.includes(variant)) out.push(variant);
+    }
+  }
+  return out;
+}
+
+function briefingNameSpellings(runDate, pattern = DATED_BRIEFING_NAME) {
+  const regexp = pattern instanceof RegExp ? pattern : new RegExp(pattern);
+  const text = regexp.source;
+  const flags = regexp.flags;
+  const fail = (what) => {
+    throw new BriefingNameDerivationError(what + ' in ' + JSON.stringify(text));
+  };
+  if (/[uxs]/.test(flags)) fail('the unsupported flag ' + JSON.stringify(flags));
+  if (flags.includes('g') || flags.includes('y')) fail('the stateful flag ' + JSON.stringify(flags));
+  const ignoreCase = flags.includes('i');
+  let i = 0;
+  let groupIndex = 0;
+  let dateGroup = -1;
+  let sawStart = false;
+  let sawEnd = false;
+  const markDate = () => {
+    if (text.includes('@')) fail("'@' is reserved for the run date");
+    if (dateGroup !== -1) fail('more than one date group');
+    dateGroup = groupIndex;
+  };
+  const atom = () => {
+    const c = text[i];
+    if (c === '(') {
+      const capture = text[i + 1] !== '?';
+      if (capture && dateGroup === -1 && isDateGroupSource(text, i)) {
+        i += DATE_GROUP_CODES.length;
+        groupIndex++;
+        markDate();
+        return [DATE_MARK];
+      }
+      i++;
+      if (capture) groupIndex++;
+      const body = parseSequence();
+      if (text[i] !== ')') fail('an unclosed group');
+      i++;
+      if (body.length === 0) return [''];
+      return body;
+    }
+    if (c === '[') {
+      i++;
+      const alternatives = [];
+      const negated = text[i] === '^';
+      if (negated) i++;
+      let first = true;
+      while (i < text.length && (text[i] !== ']' || first)) {
+        first = false;
+        if (text[i] === '\\') {
+          const esc = text[++i];
+          if (CLASS_ESCAPES[esc] !== undefined) { alternatives.push(CLASS_ESCAPES[esc]); i++; continue; }
+          if (REGEX_SHORTHAND[esc] !== undefined) { alternatives.push(...REGEX_SHORTHAND[esc]); i++; continue; }
+          alternatives.push(esc);
+          i++;
+          continue;
+        }
+        if (text[i + 1] === '-' && text[i + 2] !== undefined && text[i + 2] !== ']') {
+          const from = text[i].codePointAt(0);
+          const to = text[i + 2].codePointAt(0);
+          if (to < from || to - from > 1024) fail('an unsupported range');
+          for (let code = from; code <= to; code++) alternatives.push(String.fromCodePoint(code));
+          i += 3;
+          continue;
+        }
+        alternatives.push(text[i]);
+        i++;
+      }
+      if (text[i] !== ']') fail('an unclosed character class');
+      i++;
+      if (negated) fail('a negated character class');
+      if (alternatives.length === 0) fail('an empty character class');
+      // Before the date group the class is part of the STEM, so its case
+      // alternatives are part of the name ('[bB]riefing-').
+      return dateGroup === -1 ? caseExpanded(alternatives) : alternatives;
+    }
+    if (c === '\\') {
+      const esc = text[++i];
+      if (esc === undefined) fail('a trailing backslash');
+      i++;
+      if (CLASS_ESCAPES[esc] !== undefined) return [CLASS_ESCAPES[esc]];
+      if (esc === 'd') fail('a digit run outside the date group');
+      if (REGEX_SHORTHAND[esc] !== undefined) return [...REGEX_SHORTHAND[esc]];
+      if (/[0-9]/.test(esc)) fail('a backreference or octal escape');
+      if (esc === 'b' || esc === 'B') fail('a word boundary');
+      return [esc];
+    }
+    if (c === '^') { i++; sawStart = true; return null; }
+    if (c === '$') { i++; sawEnd = true; return null; }
+    if (c === '|') fail('an unescaped ' + JSON.stringify(c));
+    if (c === '.') { i++; return [ANY_MARK]; }
+    i++;
+    return [c];
+  };
+  /** The repetitions a quantifier writes for the piece it follows. */
+  const quantifier = (piece) => {
+    const c = text[i];
+    if (c === '?') { i++; return { piece, split: [1, 0] }; }
+    if (c === '*') { i++; return { piece, split: null }; }
+    if (c === '+') { i++; return { piece, split: [1, null] }; }
+    if (c !== '{') return { piece, split: [1] };
+    const close = text.indexOf('}', i);
+    if (close === -1) fail('an unclosed quantifier');
+    const m = /^[{]([0-9]+)(?:,([0-9]*))?[}]$/.exec(text.slice(i, close + 1));
+    if (!m) fail('an unread quantifier');
+    const min = Number(m[1]);
+    let split;
+    if (m[2] === undefined) {
+      split = Array(min).fill(1);
+    } else {
+      split = Array(min).fill(1);
+      if (m[2] !== '') {
+        const max = Number(m[2]);
+        if (max < min) fail('a reversed quantifier');
+        split[split.length - 1] = max - min + 1;
+      } else {
+        split.push(null);
+      }
+    }
+    i = close + 1;
+    return { piece, split };
+  };
+  /** Every string the piece can stand for, as the product of its repetitions. */
+  const concretise = (piece, split) => {
+    if (piece.length === 1 && piece[0] === DATE_MARK) {
+      if (split === null || split.length !== 1 || split[0] !== 1) fail('a quantified date group');
+      return [DATE_MARK];
+    }
+    if (piece.includes(ANY_MARK)) fail('a wildcard, so the spellings cannot be enumerated');
+    if (split === null) fail('an unbounded repetition, so the spellings cannot be enumerated');
+    let out = [''];
+    for (let p = 0; p < split.length; p++) {
+      const repetition = split[p];
+      if (repetition === null) fail('an unbounded repetition, so the spellings cannot be enumerated');
+      for (let r = 0; r < repetition; r++) {
+        const next = [];
+        for (const prefix of out) for (const ch of piece) next.push(prefix + ch);
+        if (next.length > MAX_BRIEFING_NAME_CANDIDATES) {
+          fail('more than ' + MAX_BRIEFING_NAME_CANDIDATES + ' spellings, so the derivation is not finite');
+        }
+        out = next;
+      }
+    }
+    return out;
+  };
+  /** The product of two alternative sets, bounded by the candidate limit. */
+  const productOf = (left, right) => {
+    const next = [];
+    for (const a of left) for (const b of right) next.push(a + b);
+    if (next.length > MAX_BRIEFING_NAME_CANDIDATES) {
+      fail('more than ' + MAX_BRIEFING_NAME_CANDIDATES + ' spellings, so the derivation is not finite');
+    }
+    return next;
+  };
+  /** Every string a group's body can stand for, with the date group as ONE piece. */
+  function parseSequence() {
+    let out = [''];
+    while (i < text.length && text[i] !== ')') {
+      const piece = atom();
+      if (piece === null) continue;
+      const repeated = quantifier(piece);
+      out = productOf(out, concretise(repeated.piece, repeated.split));
+    }
+    return out;
+  }
+  const values = parseSequence();
+  if (i !== text.length) fail('an unread construct');
+  if (!sawStart || !sawEnd) fail('the pattern must be anchored at both ends');
+  if (dateGroup === -1) fail('no date group');
+  const expanded = [];
+  for (const value of values) {
+    const substituted = value.split(DATE_MARK).join(String(runDate));
+    if (!substituted.includes(ANY_MARK)) expanded.push(substituted);
+  }
+  if (expanded.length === 0) fail('a wildcard, so the spellings cannot be enumerated');
+  if (ignoreCase) expanded.push(...briefingCaseVariants(expanded, runDate));
+  // A FRESH pattern for the self-check: a per-run regexp advances lastIndex
+  // across test() calls, so reusing it would pass for the first name and fail
+  // for the second. The question is whether the pattern ACCEPTS each derived
+  // name, which is a pure property of the source.
+  const accepts = new RegExp(text, ignoreCase ? 'i' : '');
+  const unique = [];
+  for (const name of expanded) {
+    if (accepts.test(name) && !unique.includes(name)) unique.push(name);
+  }
+  if (unique.length === 0) fail('no spelling was derived');
+  const bounded = unique.slice(0, MAX_BRIEFING_NAME_CANDIDATES);
+  if (unique.length > MAX_BRIEFING_NAME_CANDIDATES) {
+    fail('more than ' + MAX_BRIEFING_NAME_CANDIDATES + ' spellings, so the derivation is not finite');
+  }
+  return bounded;
+}
+
+/** Every case spelling of the stem of each name, deduplicated (the 'i' flag). */
+function briefingCaseVariants(names, runDate) {
+  const base = 'briefing-' + runDate;
+  const out = [];
+  for (const name of names) {
+    const suffix = name.slice(base.length);
+    for (const stem of [base, base.slice(0, 1).toUpperCase() + base.slice(1), base.toUpperCase(),
+      base.toLowerCase()]) {
+      const variant = stem + suffix;
+      if (!out.includes(variant)) out.push(variant);
+    }
+  }
+  return out;
+}
 function isCalendarDate(value) {
   if (typeof value !== 'string') return false;
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -967,20 +1256,31 @@ function briefingCandidates(itemsPath, statePath, runStartPath, dateArg, deliver
   // arm is the only reader that names a document without seeing the directory,
   // so a list that is written out by hand can drift from the pattern that
   // defines the name - which is exactly what [mM][dD] read as "two cases" did.
-  // briefingNameSpellings(runDate) enumerates the suffixes DATED_BRIEFING_NAME
-  // itself accepts and builds the names from them, so the arm covers every
-  // spelling the pattern accepts by construction. Two properties are CHECKED
-  // here rather than assumed, because a silently empty or partial derivation
-  // would restore the fail-open: every candidate must match the pattern, and the
-  // set size must be the product of the variant positions the pattern's source
-  // writes - 2 x 2 for [mM][dD], the FOUR spellings. A pattern that stops
-  // matching its own candidate is a programming error, not a narrower run, so it
-  // throws instead of leaving the arm quietly reading fewer documents.
-  const named = briefingNameSpellings(runDate);
-  if (named.length !== 2 * briefingExtensionAlternatives().length
-      || !named.every((n) => DATED_BRIEFING_NAME.test(n))) {
-    throw new Error('briefing-name derivation is incomplete: ' + JSON.stringify(named)
-      + ' must cover every spelling of ' + DATED_BRIEFING_NAME.source);
+  // briefingNameSpellings(runDate) walks DATED_BRIEFING_NAME's own source and
+  // builds every name it accepts, so the arm covers every spelling the pattern
+  // accepts BY CONSTRUCTION. The helper checks that itself and throws
+  // BriefingNameDerivationError - never a plain Error - for a shape it cannot
+  // enumerate or a derived name the pattern rejects, and the call is wrapped so
+  // that error leaves the run with the guard's own exit 2 and a named
+  // diagnostic: a pattern edit that silently narrows the arm is a programming
+  // error, not a narrower run (F32-1, F33-C). Round 20's extra count check
+  // ("named.length !== 2 * positions") is GONE with the helper it checked: it
+  // computed 2 x (variant positions) rather than the product of the alternative
+  // counts its own docstring described, so a COMPLETE one-position pattern with
+  // four alternatives and a COMPLETE three-position pattern both threw
+  // (measured, F33-C). The product is now produced by the walk and is not
+  // re-derived here.
+  let named;
+  try {
+    named = briefingNameSpellings(runDate);
+  } catch (err) {
+    if (err instanceof BriefingNameDerivationError) {
+      process.stderr.write('update-state: cannot derive the briefing names from DATED_BRIEFING_NAME: '
+        + err.message + '. The by-name arm cannot know which names to read, so nothing was written to '
+        + arg('--out', statePath) + '.\n');
+      process.exit(2);
+    }
+    throw err;
   }
   const outside = [];
   for (const dir of ownDirs) {

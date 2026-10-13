@@ -35,9 +35,9 @@
 //          Property: the guard must READ the document's content lines, however
 //          the line breaks are spelled, so the gates' verdict governs the record.
 //
-//   F-24-2 [LOW] leadingColumns() (:237) breaks on the FIRST character, so a BOM
+//   F-24-2 [LOW] leadingColumns() (:237 at 7e166cb) breaks on the FIRST character, so a BOM
 //          or an NBSP before the indentation measures ZERO columns; the private
-//          titleIndentedBeyondReader() (:254) requires >= 4 columns and answers
+//          titleIndentedBeyondReader() (:254 at 7e166cb) requires >= 4 columns and answers
 //          null; and the shared contentLine() (scripts/lib/sections.mjs, line 304)
 //          SKIPS that character without consuming a column and then applies its
 //          own > 3 bound, so titleHeading() answers null as well. A refused
@@ -70,8 +70,8 @@
 // since any write changes the bytes), which is what the helper actually checks;
 // and the refusal message naming the run's OWN document path ("refusing to
 // record the run: the briefing <path> does not match the output contract"). That
-// message is printed at update-state.mjs:1683 by the loop that runs ONLY over
-// the candidate list isBriefingDocument() selected, so it cannot appear unless
+// message is printed by main()'s record guard (update-state.mjs:2127) inside the
+// loop that runs ONLY over the candidate list isBriefingDocument() selected, so it cannot appear unless
 // the guard read this document. Each case ALSO asserts, before the run, the
 // fixture's shape through the same heading reader the guard uses (2 counted "## "
 // headings for F-24-2, so the title-less floor of 3 cannot be the path that read
@@ -463,8 +463,8 @@ function assertVerdictCase(upd, what) {
 
 /**
  * THE GUARD'S READING: the refusal is the record guard's own, and it names the
- * document the guard read. update-state.mjs:1683 prints this message inside the
- * loop over the candidate list isBriefingDocument() selected, so it cannot
+ * document the guard read. main()'s record guard (update-state.mjs:2127) prints
+ * this message inside the loop over the candidate list isBriefingDocument() selected, so it cannot
  * appear for a document the guard did not read.
  */
 function refusalNamesDocument(upd, docPath) {
@@ -1904,7 +1904,7 @@ test("ROUND19-NBSP-HEADING [MEDIUM, coverage]: a TITLED, gate-refused document w
   assertVerdictCase(upd, "[NBSP-separated section] the run");
   const entry = refusedCaseEntry({ name: "NBSP-separated section" }, upd, run);
   assert.equal(entry, null, "ROUND19-NBSP-HEADING: readHeading() reads a \"## \" heading through its separator class"
-    + " (scripts/lib/sections.mjs:353-368, /^(#{2,3})\\s+(.*)$/), and \\s+ is the whole ECMAScript WhiteSpace set -"
+    + " (scripts/lib/sections.mjs:353, /^(#{2,3})\\s+(.*)$/), and \\s+ is the whole ECMAScript WhiteSpace set -"
     + " not space and tab alone. Narrowing it to [ \\t]+ leaves a heading separated by NBSP (U+00A0) unread, so the"
     + " guard counts ZERO sections, both disjuncts of the titled branch fail and the run is RECORDED while the gates"
     + " refuse the same bytes. MEASURED: the whole 571-test suite was GREEN under that narrowing before this pin; under"
@@ -1931,7 +1931,7 @@ test("ROUND19-NBSP-TITLE [MEDIUM, coverage]: a TITLED, gate-refused document who
   assertVerdictCase(upd, "[NBSP-separated title] the run");
   const entry = refusedCaseEntry({ name: "NBSP-separated title" }, upd, run);
   assert.equal(entry, null, "ROUND19-NBSP-TITLE: the guard's title reader asks titleOfBareLine() at"
-    + " scripts/lib/sections.mjs:321-324 (/^#\\s+(.*)$/), whose separator is the whole ECMAScript WhiteSpace set."
+    + " scripts/lib/sections.mjs:321 (/^#\\s+(.*)$/), whose separator is the whole ECMAScript WhiteSpace set."
     + " Narrowing it to /^# +/ leaves \"#<NBSP>Title\" unread as an H1, so title is FALSE and the title-less branch"
     + " (\"sections.length >= A_BRIEFING_SECTION_COUNT\", three) governs: the document carries ONE counted section and"
     + " is RECORDED while the gates refuse the same bytes. MEASURED: the whole 571-test suite was GREEN under that"
@@ -1944,7 +1944,7 @@ test("ROUND19-NBSP-TITLE [MEDIUM, coverage]: a TITLED, gate-refused document who
 // F32-1 (fix round 20, sweep 32) - THE F11-3 BY-NAME ARM AND THE EXTENSION'S
 // SPELLINGS. DATED_BRIEFING_NAME is /^briefing-(\d{4}-\d{2}-\d{2})\.[mM][dD]$/
 // (update-state.mjs:255). A two-slot class holds FOUR one-character spellings
-// - md, MD, mD, Md - and the arm at :917 used to probe exactly two of them
+// - md, MD, mD, Md - and the arm used to probe exactly two of them
 // ('briefing-<runDate>.md' and 'briefing-<runDate>.MD'), while the comment above
 // it called [mM][dD] "the extension's two cases". MEASURED on c895fae through
 // the shipped CLI (raw output .hardening/fix-round-20/log/f321-prefix.log): a
@@ -1955,6 +1955,21 @@ test("ROUND19-NBSP-TITLE [MEDIUM, coverage]: a TITLED, gate-refused document who
 // for .mD and .Md. The own-name WALK reads all four alike, so the hole was
 // exactly the by-name arm's hard-coded list, live since F-22-4 (round 6) fixed
 // one of its two spellings.
+//
+// ROUND 22 (F33-D) CORRECTS THE DERIVATION ITSELF. The walk round 21 landed
+// read a quantifier's counts as a CHAIN TO CONCATENATE, so 'x?' returned only
+// the x branch - 4 names where the compiled pattern accepts 8 - and the arm
+// silently stopped probing 'briefing-<runDate>.md' at all: round 20's failure
+// mode, inside the code written to remove it. The walk now takes the UNION of
+// the branches for each count in a quantifier's range, reads the '(?:...)'
+// alternation, diagnoses an octal escape instead of deriving a NUL-bearing name,
+// and resolves the 'i' flag to the CASE CLOSURE of every spelling (1024 where
+// round 21 returned 12). A shape it cannot enumerate THROWS with a named
+// diagnostic rather than returning a shorter list. The rows below are unchanged:
+// they drive the SHIPPED CLI, and at the shipped pattern the derivation still
+// returns exactly the same four names. The exactness proof - 31 pattern shapes
+// and 200 fuzzed ones, each compared against the COMPILED pattern as the oracle
+// - is .hardening/fix-round-22/deriv-probe.mjs (log/deriv-probe.log).
 //
 // The fix derives the candidates from the pattern itself
 // (briefingNameSpellings(), update-state.mjs - an internal helper, NOT exported)
@@ -2029,7 +2044,8 @@ for (const spelling of F32_1_SPELLINGS) {
     const entryParent = refusedCaseEntryFor({ name: name + " in the container" }, updParent, runParent,
       join(runParent.root, name));
     assert.equal(entryParent, null, "F32-1-" + spelling.tag + ": the F11-3 by-name arm"
-      + " (update-state.mjs:1285-1307, and briefingNameSpellings() at :783) probes the names it derives from"
+      + " (briefingCandidates()'s by-name arm, update-state.mjs:1362-1384, and briefingNameSpellings() at :773)"
+      + " probes the names it derives from"
       + " DATED_BRIEFING_NAME - " + spelling.why + ". A refused document with that name sitting in the"
       + " own directory's container is read by name, refused by the gates and must stop the run; it was"
       + " RECORDED on c895fae (exit 0, lastBriefingDate " + RUN_DATE + ") for .mD and .Md."
@@ -2055,21 +2071,30 @@ for (const spelling of F32_1_SPELLINGS) {
 // (update-state.mjs:70). The LEADING '^' is what makes it a test of a whole
 // path, and it carries TWO independent mechanisms:
 //
-//   LAYOUT A - the by-name arm's exemption (":995", "if (up === dir ||
-//   TEMP_ROOT.test(up)) continue"). 'up' is dirname(ownDir). Unanchored,
-//   '.../s/tmp' ENDS in '/tmp' and the arm is skipped, so a refused document
-//   sitting in the own directory's CONTAINER is never read BY NAME.
-//   LAYOUT B - the walk's depth (":928 and :944", "const maxDepth =
-//   TEMP_ROOT.test(dir) ? 0 : ANY_DEPTH"). Unanchored, an own directory whose
-//   path ENDS in '/tmp' is taken for a system temp root and its walk is cut to
-//   its top level, so a refused document one level BELOW it is never read.
+//   LAYOUT A - the by-name arm's exemption, "if (up === dir ||
+//   TEMP_ROOT.test(up)) continue" (update-state.mjs:1372, the F-21-7 comment
+//   above it). 'up' is dirname(ownDir). Unanchored, '.../s/tmp' ENDS in '/tmp'
+//   and the arm is skipped, so a refused document sitting in the own
+//   directory's CONTAINER is never read BY NAME.
+//   LAYOUT B - the walk's depth, "const maxDepth = TEMP_ROOT.test(dir) ? 0 :
+//   ANY_DEPTH" (update-state.mjs:1279 and :1295). Unanchored, an own directory
+//   whose path ENDS in '/tmp' is taken for a system temp root and its walk is
+//   cut to its top level, so a refused document one level BELOW it is never
+//   read.
 //
 // MEASURED (round 21; raw TAP .hardening/fix-round-21/log/F331-*.tap): on the
 // shipped revision BOTH layouts exit 2, write nothing and NAME the document;
 // with the ONE character '^' dropped from TEMP_ROOT and nothing else changed,
 // BOTH layouts exit 0, WRITE the state and advance lastBriefingDate to the run
-// date - a gate-refused briefing RECORDED - while the WHOLE suite stays GREEN
-// (632 tests, 632 pass, 0 fail). Round 20's "no caret-only removal is
+// date - a gate-refused briefing RECORDED.
+//
+// RE-DERIVED (round 22, on the revision this block lands on; raw TAP
+// .hardening/fix-round-22/log/F331-drop-caret-r22.tap): the SAME two layouts
+// still fail open under the drop, and the whole suite then measures 635 tests,
+// 633 pass, 2 fail - the two reds being THESE two rows. The 632/632/0 the
+// round-21 wording carried here was the PRE-round-21 tree: at 486351c the drop
+// left the suite GREEN (632 tests, 632 pass, 0 fail), which is why round 20
+// could not see the anchor. Round 20's "no caret-only removal is
 // observable" is therefore VOID, and its probe could not see it for a
 // mechanical reason: that probe put the refused document INSIDE the own
 // directory, where the unbounded walk reads it whether or not the caret is
@@ -2111,7 +2136,7 @@ const F33_1_LAYOUTS = [
     place(run, doc) {
       writeText(join(run.root, "s", "tmp", "briefing-" + RUN_DATE + ".md"), doc);
     },
-    mechanism: "the by-name arm's exemption at update-state.mjs:1295 (the F-21-7 comment above it) -"
+    mechanism: "the by-name arm's exemption at update-state.mjs:1372 -"
       + " 'if (up === dir || TEMP_ROOT.test(up)) continue', where up = dirname(ownDir) is"
       + " <root>/s/tmp and an UNANCHORED TEMP_ROOT matches its trailing '/tmp', so the arm is"
       + " skipped and nothing reads the document by name",
@@ -2125,7 +2150,7 @@ const F33_1_LAYOUTS = [
       mkdirSync(join(run.root, "s", "tmp", "sub"), { recursive: true });
       writeText(join(run.root, "s", "tmp", "sub", "briefing-" + RUN_DATE + ".md"), doc);
     },
-    mechanism: "the walk's depth at update-state.mjs:1202 and :1218 -"
+    mechanism: "the walk's depth at update-state.mjs:1279 and :1295 -"
       + " 'const maxDepth = TEMP_ROOT.test(dir) ? 0 : ANY_DEPTH', where dir is the own"
       + " directory itself, whose path ENDS in '/tmp' and is taken for a system temp root by an"
       + " UNANCHORED TEMP_ROOT, so the walk never descends into 'sub'",
@@ -2261,12 +2286,12 @@ test("F32-1-CANDIDATE-EXCLUSION [MEDIUM, coverage]: a run-date document whose ex
 // read the same vocabulary (F33-A, round 21 - the round-20 header claimed they
 // did):
 //   * readHeading()'s separator   /^(#{2,3})\s+(.*)$/ and its marks-only twin
-//     /^(#{2,3})\s+$/            (sections.mjs:355-370) - the BUILT-IN \s
+//     /^(#{2,3})\s+$/            (sections.mjs:353) - the BUILT-IN \s
 //     escape, which is the ECMAScript WhiteSpace set but is NOT the constant
-//   * titleOfBareLine()'s separator /^#\s+(.*)$/ (sections.mjs:322-325) - the
+//   * titleOfBareLine()'s separator /^#\s+(.*)$/ (sections.mjs:321) - the
 //     same built-in \s escape
 //   * contentPrefix()'s prefix scan, which SKIPS a class member without
-//     consuming an indentation column (sections.mjs:281-295) - THIS is the only
+//     consuming an indentation column (sections.mjs:280) - THIS is the only
 //     reader of the ECMASCRIPT_WHITESPACE CONSTANT (sections.mjs:258, :291)
 // MEASURED (round 21, F33-A), so the distinction is not pedantic: removing
 // U+2000 from the CONSTANT reddens F32-3-PREFIX alone (F32-3-HEADING-SEP-2000
@@ -2373,7 +2398,7 @@ for (const m of F32_3_CLASS_MEMBERS) {
     assertVerdictCase(upd, "[heading separated by " + m.label + "] the run");
     const entry = refusedCaseEntry({ name: m.label }, upd, run);
     assert.equal(entry, null, "F32-3-HEADING-SEP-" + m.tag + ": readHeading()'s separator is"
-      + " /^(#{2,3})\\s+(.*)$/ and its marks-only twin /^(#{2,3})\\s+$/ (sections.mjs:355-370). The separator is"
+      + " /^(#{2,3})\\s+(.*)$/ and its marks-only twin /^(#{2,3})\\s+$/ (sections.mjs:353). The separator is"
       + " the BUILT-IN \\s escape - the ECMAScript WhiteSpace set, which matches " + m.label + " - and NOT the"
       + " ECMASCRIPT_WHITESPACE constant (sections.mjs:258), which contentPrefix() alone reads (:291). So the"
       + " mechanism this row pins is readHeading()'s separator: NARROWING that separator (to [ \\t\\u00A0]+, or"
@@ -2399,7 +2424,7 @@ for (const m of F32_3_CLASS_MEMBERS) {
     assertVerdictCase(upd, "[title separated by " + m.label + "] the run");
     const entry = refusedCaseEntry({ name: m.label }, upd, run);
     assert.equal(entry, null, "F32-3-TITLE-SEP-" + m.tag + ": the guard's title reader asks titleOfBareLine(),"
-      + " /^#\\s+(.*)$/ (sections.mjs:322-325). Its separator is the BUILT-IN \\s escape - the ECMAScript"
+      + " /^#\\s+(.*)$/ (sections.mjs:321). Its separator is the BUILT-IN \\s escape - the ECMAScript"
       + " WhiteSpace set, which matches " + m.label + " - and NOT the ECMASCRIPT_WHITESPACE constant"
       + " (sections.mjs:258), which contentPrefix() alone reads (:291). So the mechanism this row pins is"
       + " titleOfBareLine()'s separator: NARROWING that separator (to [ \\t\\u00A0]+, or to any class that has"
@@ -2412,7 +2437,7 @@ for (const m of F32_3_CLASS_MEMBERS) {
 }
 
 test("F32-3-PREFIX [MEDIUM, coverage]: every class member that strips WITHOUT consuming a column can stand between the line start and a counted \"## \" heading, and the heading must still be read", (t) => {
-  // contentPrefix() (sections.mjs:280-295) skips every ECMASCRIPT_WHITESPACE
+  // contentPrefix() (sections.mjs:280) skips every ECMASCRIPT_WHITESPACE
   // member WITHOUT consuming a column, so a heading behind any of them is the
   // heading the writer meant - UNLESS the member is SP or TAB, which the branch
   // above the class consumes as ONE column each. THE WITNESS IS THEREFORE
@@ -2499,7 +2524,7 @@ test("F32-3-LINE-TERMINATORS [LOW, boundary]: the six class members that are als
 //                         before this fix too). MEASURED: 89/89/0 on f24.
 //       RH-hash-2-4       widening #{2,3} to #{2,4} adds a level-3 reader; the
 //                         guard counts only "heading.level === 2" (update-state
-//                         :181), so the count is unchanged. MEASURED: 89/89/0.
+//                         :177), so the count is unchanged. MEASURED: 89/89/0.
 //       CPREFIX-tab-no-col  a TAB falling to the class test is skipped without a
 //                         column instead of consuming one; every CLI path that
 //                         can observe the count goes through strippedLine()'s

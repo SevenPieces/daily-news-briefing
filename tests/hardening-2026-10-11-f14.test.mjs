@@ -592,3 +592,69 @@ test("F13-1 pin: a refused neighbour dated for neither date does not veto, and a
     + " (reference/output-contract.md). Observed: " + updateDump(emptyUpd));
   assert.ok(emptyUpd.recorded, "the empty run must be recorded. " + updateDump(emptyUpd));
 });
+
+// ===========================================================================
+// ROUND 18, ITEM 2 (sweep 30) - THE DATE FLOOR'S OWN DATA, TIGHTENED.
+//
+// Four narrowings of the guard's date machinery left the WHOLE 549-test suite
+// GREEN (each run sequentially on its own copy; raw TAP
+// .hardening/fix-round-18/log/, table in .hardening/batches/fix-round-18-report.md):
+// isCalendarDate()'s month bound, its day bound, its leap rule, and
+// usableDateFloor()'s comparison. Each tightening is FAIL-CLOSED: the state's
+// floor reads as ABSENT, so the guard reads MORE dated documents and refuses
+// more runs - none of them can RECORD a refused document, which is what makes
+// them a different direction from SA-30-1's Set narrowing. They are pinned here
+// anyway, in the style of RATIFIED FLOOR / RATIFIED TITLED THRESHOLD: on the
+// shipped revision a refused delivered-history document BELOW the floor is not
+// ruled on (F13-1) and the run RECORDS, and each case is RED under its
+// tightening (the floor reads as absent, the same document is read and the run
+// is refused). Every date is in the past relative to the host clock and every
+// run-start mark is pinned to its own run date: a future mark is refused by
+// update-state's own check (exit 3), and so is a state whose lastBriefingAt
+// sits after the mark - which is why each case writes the state through
+// `extras` with a lastBriefingAt inside its own coverage window rather than
+// relying on fixtures.mjs's default 2026-09-29.
+// ===========================================================================
+
+const ROUND18_FLOOR_CASES = [
+  { tag: "CAL-MONTH", prefix: "dnb-r18-cal-month-", floor: "2025-12-01", runDate: "2025-12-02",
+    history: "briefing-2025-11-30.md", label: "a DECEMBER lastBriefingDate",
+    mutation: "isCalendarDate()'s month bound tightened from \"month > 12\" to \"month > 11\", so every December date reads as NOT a date" },
+  { tag: "CAL-DAY1", prefix: "dnb-r18-cal-day-", floor: "2026-10-01", runDate: "2026-10-02",
+    history: "briefing-2026-09-30.md", label: "a lastBriefingDate on the 1st of the month",
+    mutation: "its day bound tightened from \"day < 1\" to \"day < 2\", so the 1st reads as NOT a date" },
+  { tag: "CAL-LEAP", prefix: "dnb-r18-cal-leap-", floor: "2024-02-29", runDate: "2024-03-01",
+    history: "briefing-2024-02-28.md", label: "a 29 February lastBriefingDate",
+    mutation: "its leap rule removed (February fixed at 28), so 29 February reads as NOT a date" },
+  { tag: "FLOOR-EQ-RUN", prefix: "dnb-r18-floor-eq-", floor: "2026-10-11", runDate: "2026-10-11",
+    history: "briefing-2026-10-10.md", label: "a lastBriefingDate EQUAL to the run date",
+    mutation: "usableDateFloor()'s comparison tightened from \"value > runDate\" to \">=\", so a floor equal to the run date is treated as absent" },
+];
+
+for (const c of ROUND18_FLOOR_CASES) {
+  test("ROUND18-" + c.tag + " [boundary]: a refused delivered-history document below " + c.label + " is not ruled on, so the run records", (t) => {
+    const history = refusedBriefing();
+    refusedByVerdict(history, "the refused fixture");
+    const run = makeRun(t, c.prefix, {
+      lastBriefingDate: c.floor,
+      runStartMtime: PAST(c.runDate + "T00:30:00Z"),
+      extras: {
+        [join("out", "briefing-state.json")]: JSON.stringify(state({ lastBriefingDate: c.floor,
+          lastBriefingAt: c.floor + "T00:00:00.000Z" }), null, 2) + "\n",
+        [join("out", c.history)]: history,
+      },
+    });
+    const upd = runUpdate(run, { date: c.runDate });
+    assertVerdictCase(upd, "[" + c.tag + "] the run");
+    const bad = [];
+    if (upd.status !== 0) bad.push("exit " + upd.status + " (expected 0)");
+    if (!upd.recorded) bad.push("the state file was NOT written");
+    const last = JSON.parse(readFileSync(run.statePath, "utf8")).lastBriefingDate;
+    if (last !== c.runDate) bad.push("lastBriefingDate is " + last + ", expected " + c.runDate);
+    assert.equal(bad.length, 0, "ROUND18-" + c.tag + ": the state's floor is the boundary that keeps an earlier run's"
+      + " delivered history out of this run's scope (F13-1): the refused document " + c.history + " is dated strictly"
+      + " before it, so it is NOT a candidate and the run RECORDS. The uncaught narrowing here is " + c.mutation
+      + ", which the whole 549-test suite did not catch."
+      + "\n" + (bad.join("; ") || "recorded as expected") + "\n  " + updateDump(upd).split("\n").join("\n  "));
+  });
+}

@@ -615,3 +615,66 @@ test('F-22-3: render-html leaves no <out>.<pid>.tmp behind when --out is refused
     assert.ok(existsSync(target) && readFileSync(target).length > 1000, 'the deliverable must exist and carry the document');
   }
 });
+
+// ===========================================================================
+// F-21-7 [boundary] (fix round 18, Item 2 of the sweep-30 mandate) - THE
+// TEMP_ROOT EXEMPTION, at the only path where it can fire.
+//
+// briefingCandidates() walks a system temp root at its TOP LEVEL only
+// (scripts/update-state.mjs:866 and :882 read maxDepth = TEMP_ROOT.test(dir) ?
+// 0 : ANY_DEPTH) and never uses one as the F11-3 "one directory over" parent
+// (:928). Narrowing TEMP_ROOT by removing its /tmp alternative - the one
+// narrowing of that regexp this host can exercise at all - left the whole
+// 549-test suite GREEN (raw TAP .hardening/fix-round-18/log/), because no
+// other case puts an OWN directory at a path the regexp matches: tests/helpers
+// .mjs tempDir() makes a subdirectory of the temp root, which the regexp does
+// not match. This pin does put an own directory there, and freezes the
+// documented consequence (F-21-7 / reference/output-contract.md): a refused
+// document ONE LEVEL BELOW the temp root is NOT read and the run RECORDS.
+// It is RED under that narrowing (which then walks the temp root at ANY_DEPTH
+// and reads the same document, exit 2) and GREEN on the shipped revision.
+//
+// The scratch has to sit AT the temp root because that is the only place the
+// guard's own regexp matches; every path this case creates is removed again in
+// t.after(), and the names are unique per process so a concurrent run of this
+// suite cannot see them as its own.
+// ===========================================================================
+test('F-21-7 [boundary]: a refused document one level BELOW a system temp root is not read (the ratified TEMP_ROOT exemption)', (t) => {
+  const TMP = '/tmp';
+  const tag = 'dnb-f217-' + process.pid + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  const statePath = join(TMP, tag + '-state.json');
+  const itemsPath = join(TMP, tag + '-items.json');
+  const runStart = join(TMP, tag + '.run-start');
+  const below = join(TMP, tag + '-below');
+  const deeper = join(below, 'more');
+  t.after(() => {
+    for (const p of [statePath, itemsPath, runStart, below]) rmSync(p, { recursive: true, force: true });
+  });
+  mkdirSync(deeper, { recursive: true });
+  writeFileSync(statePath, JSON.stringify({
+    version: 2,
+    updatedAt: '2026-10-11T00:00:00.000Z',
+    lastBriefingAt: '2026-10-11T00:00:00.000Z',
+    lastBriefingDate: '2026-10-11',
+    window: { label: 'Last briefing 2026-10-11' },
+    plannedWindow: null,
+    items: [],
+  }, null, 2) + '\n');
+  writeFileSync(itemsPath, '[]\n');
+  writeFileSync(runStart, '');
+  writeFileSync(join(deeper, 'briefing-' + RUN_DATE + '.md'), refusedBriefing());
+  const before = readFileSync(statePath);
+  const r = run('update-state.mjs', ['update', '--state', statePath, '--items', itemsPath, '--out', statePath,
+    '--run-start', runStart, '--date', RUN_DATE]);
+  const recorded = !before.equals(readFileSync(statePath));
+  assert.ok(r.status === 0 || r.status === 2, 'fixture premise: the run must be decided by the record guard (exit 0 or 2),'
+    + ' not stopped earlier. Observed status ' + r.status + ', stderr ' + JSON.stringify(r.stderr.slice(0, 300)));
+  assert.equal(r.status, 0, 'F-21-7 (reference/output-contract.md): the own directory here IS /tmp, a path the guard\'s own'
+    + ' TEMP_ROOT regexp matches, so briefingCandidates() walks it at its TOP LEVEL only and never descends - a refused'
+    + ' document one level below the temp root is not the run\'s own document and the run RECORDS. Narrowing that regexp (the'
+    + ' Item-2 narrowing that removes the /tmp alternative) walks the temp root at ANY_DEPTH, reads the same document and'
+    + ' refuses, so this case is RED under that narrowing. Observed status ' + r.status + ', stderr '
+    + JSON.stringify(r.stderr.slice(0, 300)));
+  assert.equal(recorded, true, 'the run must have written the state file (exit 0 / RECORDED). Observed recorded='
+    + recorded + ', state bytes ' + before.length + ' -> ' + readFileSync(statePath).length);
+});

@@ -236,7 +236,45 @@
 // both. Measured at this revision by
 // .hardening/fix-round-16/probe-titled-threshold.mjs.
 //
-// Every assertion executes the real CLI and reads the artefact it may have
+// ROUND 18 ADDS THE SET PINS AND RECORDS THREE RULINGS (sweep 30 findings
+// SA-30-1 and task 3's adjudications), through the same shipped CLI and
+// importing nothing new:
+//   * SA-30-1 [MEDIUM, coverage] - THE NAME SET the titled branch's FIRST
+//     disjunct reads. FOURTEEN cases, one per CONTRACT_SECTION_NAMES member
+//     (enumerated from the source at HEAD, scripts/update-state.mjs:244-247:
+//     fourteen members), each a TITLED, gate-refused document whose ONLY
+//     counted "## " heading NAMES that member. The seven English members use
+//     the contract's own "English / Chinese" spelling (so the guard's
+//     split("/")[0] key is exercised as well) and the seven Chinese members use
+//     the bare Chinese name. The name list is HARD-CODED in this file (the
+//     Set at the top is this file's own guardShape() copy); nothing is imported
+//     from the script, so this file still LOADS on 7e166cb. RED under sweep
+//     30's Z1 narrowing (the Set keeping only sources/\u6765\u6e90 - twelve rows) and
+//     under the removal of any single member (that member's row); GREEN on the
+//     shipped revision. Raw TAP: .hardening/fix-round-18/log/.
+//   * Item 2 adds ROUND18-STRIP-TAB, ROUND18-STRIP-BOM and ROUND18-RUN-REPORT
+//     below; the date-floor tightenings are pinned in
+//     tests/hardening-2026-10-11-f14.test.mjs (ROUND18-CAL-MONTH/CAL-DAY1/
+//     CAL-LEAP/FLOOR-EQ-RUN) and the TEMP_ROOT narrowing in
+//     tests/hardening-2026-10-11-f21.test.mjs, both of which already import
+//     what those cases need - THIS file's import list is UNCHANGED. The full
+//     narrowing table, including the rows that are semantic NO-OPs or
+//     FAIL-CLOSED and the narrowings an EXISTING pin already caught, is in
+//     .hardening/batches/fix-round-18-report.md.
+//   * C5c RULING (sweep 30 task 3): C5c is FALSE and the round-17 implementer
+//     was RIGHT. By TEXT (not by line number), the notBreaks array - the "six
+//     characters" behind every "six characters" site in this file - has SIX
+//     entries, SIX distinct code points and no duplicate, and the ONLY array in
+//     this file whose names outnumber its distinct code points is the
+//     mandatory-break list: 8 names / 7 code points, U+000D shared by the CRLF
+//     control and the lone-CR control. Re-confirmed this round with
+//     .hardening/fix-round-18/c5c-adjudicate.mjs. Do NOT reopen C5c.
+//   * X1 AND X5 ARE CLOSED by round 17, RE-MEASURED this round on copies: D1
+//     (deleting "|| contractSections >= 1") reddens SA-29-1 ONLY (549 tests,
+//     548 pass, 1 fail) and D3 ("sections.length >= 2" -> "=== 2") reddens
+//     SA-29-2 ONLY (549 tests, 548 pass, 1 fail); sweep 29 measured 547/547
+//     GREEN for both. Raw TAP under .hardening/fix-round-18/log/.
+//// Every assertion executes the real CLI and reads the artefact it may have
 // produced (exit code, the state-file bytes, the refusal text). Scratch
 // directories come from tests/helpers.mjs tempDir() (os.tmpdir()); the run's own
 // document sits at the run date's contract name in $OUT, so the own-name probe
@@ -1336,4 +1374,227 @@ test("RATIFIED DEMOTION [boundary]: a title-less document whose seven \"## \" he
     + " would make every stray README's subheadings a refusal, so a title-less document whose headings were demoted"
     + " out of the \"## \" vocabulary records with the gates' 29 causes. This pin freezes that boundary so a later"
     + " fix cannot change it by accident.\n" + (entry || ""));
+});
+
+// ===========================================================================
+// SA-30-1 [MEDIUM, coverage] (sweep 30) - THE NAME SET THE FIRST DISJUNCT READS.
+//
+// isBriefingDocument() counts a document's contract sections by asking
+//
+//     CONTRACT_SECTION_NAMES.has(text.split("/")[0].trim().toLowerCase())
+//
+// so the titled branch's FIRST disjunct ("contractSections >= 1") is only as
+// wide as that Set. Round 17's SA-29-1 pins the DISJUNCT, but its one counted
+// heading is "## Sources", which the Set keeps under any plausible narrowing of
+// the names around it. Sweep 30 (SA-30-1) narrowed the Set to sources/\u6765\u6e90 and left the
+// whole 549-test suite GREEN while a TITLED, gate-refused document whose ONLY
+// counted "## " heading was "## Market snapshot" or "## Coverage note" was
+// RECORDED (exit 0, lastBriefingDate advanced) where the shipped revision
+// refuses at exit 2. That is the same fail-open class as sweep 29's X1, reached
+// through the NAME SET instead of by deleting a disjunct.
+//
+// The cases below enumerate the Set's members FROM THE SOURCE AT HEAD
+// (scripts/update-state.mjs:244-247), one case per member, each a TITLED
+// document BOTH gates refuse whose ONLY counted "## " heading names that
+// member. The name list is HARD-CODED in this file and nothing is imported from
+// the script: the Set is restated above as CONTRACT_SECTION_NAMES (the
+// guardShape() fixture-premise copy), so this file still LOADS unchanged on
+// 7e166cb and every case is decided by the SHIPPED CLI. The heading spelling is
+// the contract's own: the seven English members use the contract's
+// "English / Chinese" heading (so the guard's split("/")[0] key is exercised),
+// and the seven Chinese members use the bare Chinese name.
+//
+// MEASURED sequentially on copies (raw TAP .hardening/fix-round-18/log/):
+//   shipped revision          563/563/0 (green)
+//   Z1 (Set keeps only sources/\u6765\u6e90)  -> 12 of the 14 rows RED
+//   remove ANY single member  -> that member's row RED
+// ===========================================================================
+
+const SA_30_1_CASES = [
+  { key: "top stories", heading: "Top stories / \u4eca\u65e5\u8981\u95fb", causes: 27 },
+  { key: "\u4eca\u65e5\u8981\u95fb", heading: "\u4eca\u65e5\u8981\u95fb", causes: 27 },
+  { key: "global", heading: "Global", causes: 20 },
+  { key: "china", heading: "China / \u4e2d\u56fd", causes: 20 },
+  { key: "\u4e2d\u56fd", heading: "\u4e2d\u56fd", causes: 20 },
+  { key: "watchlist", heading: "Watchlist / \u6301\u7eed\u5173\u6ce8", causes: 27 },
+  { key: "\u6301\u7eed\u5173\u6ce8", heading: "\u6301\u7eed\u5173\u6ce8", causes: 27 },
+  { key: "\u89c2\u5bdf", heading: "\u89c2\u5bdf", causes: 27 },
+  { key: "market snapshot", heading: "Market snapshot / \u5e02\u573a\u5feb\u7167", causes: 38 },
+  { key: "\u5e02\u573a\u5feb\u7167", heading: "\u5e02\u573a\u5feb\u7167", causes: 38 },
+  { key: "coverage note", heading: "Coverage note / \u8986\u76d6\u8bf4\u660e", causes: 65 },
+  { key: "\u8986\u76d6\u8bf4\u660e", heading: "\u8986\u76d6\u8bf4\u660e", causes: 65 },
+  { key: "sources", heading: "Sources / \u6765\u6e90", causes: 39 },
+  { key: "\u6765\u6e90", heading: "\u6765\u6e90", causes: 39 },
+];
+
+for (const c of SA_30_1_CASES) {
+  test("SA-30-1 [MEDIUM, coverage]: a TITLED, gate-refused document whose ONLY counted \"## \" heading NAMES the contract section \"" + c.key + "\" must not be recorded", (t) => {
+    const refused = refusedBriefing();
+    refusedByVerdict(refused, "the refused fixture");
+    const title = refused.split("\n")[0];
+    assert.match(title, /^# /, "fixture premise: the fixture must still carry its H1, so the TITLED branch is the one under test");
+    const h2 = (refused.match(/^## /gm) || []).length;
+    assert.equal(h2, 7, "fixture premise: the refused fixture must carry seven \"## \" headings, because this pin"
+      + " demotes ALL of them so the only counted heading left is the member this case adds");
+    const demoted = refused.split("\n")
+      .map((line) => (line.startsWith("## ") ? line.replace(/^## /, "### ") : line)).join("\n");
+    const body = demoted.split("\n").slice(1).join("\n");
+    const sourcesTail = "- \u5149\u660e\u7f51 - https://totally.example/other";
+    const md = [title, "## " + c.heading, body, sourcesTail].join("\n");
+    assert.equal(c.heading.split("/")[0].trim().toLowerCase(), c.key, "fixture premise: the heading must normalise to"
+      + " the Set member this case pins, through the guard's own split(\"/\")[0].trim().toLowerCase() rule");
+    const shape = guardShape(md);
+    assert.equal(shape.headings, 1, "fixture premise: the document must carry exactly ONE counted \"## \" heading, so"
+      + " \"sections.length >= 2\" CANNOT decide and \"contractSections >= 1\" is the only disjunct that can read it."
+      + " Observed: " + JSON.stringify(shape));
+    assert.equal(shape.contractSections, 1, "fixture premise: that single heading must be the RECOGNISED contract"
+      + " section name \"" + c.key + "\", so the first disjunct decides it. Observed: " + JSON.stringify(shape));
+    const causes = gateVerdict(md);
+    // MEASURED on the shipped revision with .hardening/fix-round-18/probe-causes.mjs:
+    // this shape carries exactly c.causes. The count is a property of the shipped
+    // example, so this equality is the tripwire that fires if
+    // examples/sample-briefing.md changes under the fixture.
+    assert.equal(causes.length, c.causes, "fixture premise: the document must be REFUSED by gateVerdict() with the"
+      + " count measured on the shipped revision (sweep 30 measured Market snapshot at 38 and Coverage note at 65), so"
+      + " recording it below is a fail-open. Kinds: " + [...new Set(causes.map((x) => x.kind))].sort().join(", "));
+    const run = makeRun(t, "dnb-sa301-", {
+      extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: md },
+    });
+    const upd = runUpdate(run);
+    assertVerdictCase(upd, "[" + c.key + "] the run");
+    const entry = refusedCaseEntry({ name: c.key }, upd, run);
+    assert.equal(entry, null, "SA-30-1: the record guard's candidacy test reads the named member through"
+      + " CONTRACT_SECTION_NAMES (update-state.mjs:244-247 and :183-184), and the titled branch is"
+      + " \"contractSections >= 1 || sections.length >= 2\" (:220). A titled document whose ONLY counted \"## \" heading"
+      + " names the contract section \"" + c.key + "\" carries ONE section, so ONLY the first disjunct can read it - and"
+      + " the gates refuse the same bytes, so a recorded run here is a live fail-open. Measured by sweep 30"
+      + " (SA-30-1): narrowing that Set to sources/\u6765\u6e90 left the whole 549-test suite GREEN while this shape was RECORDED."
+      + "\n" + (entry || ""));
+  });
+}
+
+// ===========================================================================
+// ROUND 18, ITEM 2 (sweep 30) - GUARD-TABLE NARROWINGS THE SUITE LEFT GREEN.
+//
+// The sweep-30 mandate's Item 2 asks that every data table, constant Set,
+// regexp and literal list the guard's candidacy decision reads be NARROWED on a
+// copy, and that the suite's answer be recorded. Every narrowing was run
+// SEQUENTIALLY against the whole suite on its own copy (raw TAP
+// .hardening/fix-round-18/log/, table in .hardening/batches/fix-round-18-report.md).
+// The cases below close the three uncaught narrowings whose direction is
+// FAIL-OPEN - the same class as SA-30-1 - or whose boundary is a documented
+// exception; each is RED under exactly its narrowing and GREEN on the shipped
+// revision. The remaining uncaught narrowings are accounted for in the report
+// and are not defects: see the date-floor pins in
+// tests/hardening-2026-10-11-f14.test.mjs (ROUND18-CAL-*, ROUND18-FLOOR-EQ-RUN),
+// the SA-30-1 cases above (which close the split("/") gap), and the semantic
+// NO-OP row for "named < dateFloor" -> "<=" (the same condition also requires
+// named !== deliveredDate, and briefingCandidates() passes the SAME value as
+// both deliveredDate and dateFloor, so the added equality is unreachable).
+//
+// strippedLine() is the guard's own unbounded prefix strip (update-state.mjs
+// :320-322) and the ONLY reader that can recover a "## " section heading from
+// FOUR OR MORE indentation columns, because both shared readers stop at three
+// (readHeading -> contentLine). The suite's indentation pins indent with SPACES
+// (F14-3's indentHeadings) and its only tab case is a bare TITLE (F-24-2), so
+// neither the tab half of /^[ \t]+/ nor a single BOM before four columns of a
+// SECTION heading was exercised anywhere before this round.
+// ===========================================================================
+
+test("ROUND18-STRIP-TAB [MEDIUM, coverage]: a TITLED, gate-refused document whose ONLY counted \"## \" heading sits behind FOUR TABS must not be recorded", (t) => {
+  const refused = refusedBriefing();
+  refusedByVerdict(refused, "the refused fixture");
+  const title = refused.split("\n")[0];
+  const h2 = (refused.match(/^## /gm) || []).length;
+  assert.equal(h2, 7, "fixture premise: the refused fixture must carry seven \"## \" headings, because this pin"
+    + " demotes ALL of them so the only counted heading left is the tab-indented one below");
+  const demoted = refused.split("\n")
+    .map((line) => (line.startsWith("## ") ? line.replace(/^## /, "### ") : line)).join("\n");
+  const body = demoted.split("\n").slice(1).join("\n");
+  const sourcesTail = "- \u5149\u660e\u7f51 - https://totally.example/other";
+  // FOUR TABS is FOUR indentation COLUMNS (contentPrefix counts a tab as one
+  // column), so readHeading() answers null for this line and the guard reads it
+  // only through strippedLine() - the half a /^ +/ narrowing removes.
+  const md = [title, "\t\t\t\t## Global", body, sourcesTail].join("\n");
+  const shape = guardShape(md);
+  assert.equal(shape.headings, 1, "fixture premise: the document must carry exactly ONE counted \"## \" heading, so"
+    + " \"sections.length >= 2\" CANNOT decide and \"contractSections >= 1\" is the only disjunct that can read it."
+    + " Observed: " + JSON.stringify(shape));
+  assert.equal(shape.contractSections, 1, "fixture premise: that single heading must be a RECOGNISED contract"
+    + " section name (\"Global\"). Observed: " + JSON.stringify(shape));
+  const causes = gateVerdict(md);
+  assert.ok(causes.length > 0, "fixture premise: the document must be REFUSED by gateVerdict(), so recording it"
+    + " below is a fail-open. Kinds: " + [...new Set(causes.map((x) => x.kind))].sort().join(", "));
+  const run = makeRun(t, "dnb-r18-tab-", {
+    extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: md },
+  });
+  const upd = runUpdate(run);
+  assertVerdictCase(upd, "[four-tab-indented section] the run");
+  const entry = refusedCaseEntry({ name: "four-tab-indented section" }, upd, run);
+  assert.equal(entry, null, "ROUND18-STRIP-TAB: strippedLine() is"
+    + " String(line).replace(/^\\uFEFF+/, \"\").replace(/^[ \\t]+/, \"\")"
+    + " (update-state.mjs:320-322). Narrowing its second class to /^ +/ leaves a section heading indented by four"
+    + " TABS unread: readHeading() answers null at four columns and the strip no longer removes the tabs, so the guard"
+    + " counts ZERO sections, both disjuncts of the titled branch fail and the run is RECORDED while the gates refuse"
+    + " the same bytes. MEASURED: the whole 549-test suite was GREEN under that narrowing before this pin."
+    + "\n" + (entry || ""));
+});
+
+test("ROUND18-STRIP-BOM [MEDIUM, coverage]: a TITLED, gate-refused document whose ONLY counted \"## \" heading sits behind a single BOM plus FOUR SPACES must not be recorded", (t) => {
+  const refused = refusedBriefing();
+  refusedByVerdict(refused, "the refused fixture");
+  const title = refused.split("\n")[0];
+  const h2 = (refused.match(/^## /gm) || []).length;
+  assert.equal(h2, 7, "fixture premise: the refused fixture must carry seven \"## \" headings, because this pin"
+    + " demotes ALL of them so the only counted heading left is the BOM-prefixed one below");
+  const demoted = refused.split("\n")
+    .map((line) => (line.startsWith("## ") ? line.replace(/^## /, "### ") : line)).join("\n");
+  const body = demoted.split("\n").slice(1).join("\n");
+  const sourcesTail = "- \u5149\u660e\u7f51 - https://totally.example/other";
+  // ONE BOM followed by FOUR columns of indentation: the shared prefix scan
+  // skips the BOM without consuming a column and then counts four, so
+  // readHeading() answers null; only strippedLine() removes the BOM and the
+  // spaces - and only while its BOM class is /^\\uFEFF+/.
+  const md = [title, "\uFEFF    ## Coverage note / \u8986\u76d6\u8bf4\u660e", body, sourcesTail].join("\n");
+  const shape = guardShape(md);
+  assert.equal(shape.headings, 1, "fixture premise: the document must carry exactly ONE counted \"## \" heading, so"
+    + " \"sections.length >= 2\" CANNOT decide and \"contractSections >= 1\" is the only disjunct that can read it."
+    + " Observed: " + JSON.stringify(shape));
+  assert.equal(shape.contractSections, 1, "fixture premise: that single heading must be a RECOGNISED contract"
+    + " section name (\"coverage note\", the first half before the \"/\"). Observed: " + JSON.stringify(shape));
+  const causes = gateVerdict(md);
+  assert.ok(causes.length > 0, "fixture premise: the document must be REFUSED by gateVerdict(), so recording it"
+    + " below is a fail-open. Kinds: " + [...new Set(causes.map((x) => x.kind))].sort().join(", "));
+  const run = makeRun(t, "dnb-r18-bom-", {
+    extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: md },
+  });
+  const upd = runUpdate(run);
+  assertVerdictCase(upd, "[BOM + four-space section] the run");
+  const entry = refusedCaseEntry({ name: "BOM + four-space section" }, upd, run);
+  assert.equal(entry, null, "ROUND18-STRIP-BOM: narrowing strippedLine()'s BOM class from /^\\uFEFF+/ to /^\\uFEFF{2,}/"
+    + " leaves a section heading behind ONE BOM plus four columns unread (the shared scan skips the BOM, counts four"
+    + " columns and answers null; the strip no longer removes the BOM, and /^[ \\t]+/ cannot either), so the guard counts"
+    + " ZERO sections and RECORDS while the gates refuse the same bytes. MEASURED: the whole 549-test suite was GREEN"
+    + " under that narrowing before this pin." + "\n" + (entry || ""));
+});
+
+test("ROUND18-RUN-REPORT [boundary]: a gate-refused document at the contract's own $OUT/.run-report.md is not read, so the run records", (t) => {
+  const refused = refusedBriefing();
+  refusedByVerdict(refused, "the refused fixture");
+  const run = makeRun(t, "dnb-r18-runreport-", {
+    extras: { [join("out", ".run-report.md")]: refused },
+  });
+  const upd = runUpdate(run);
+  assertVerdictCase(upd, "[.run-report.md] the run");
+  const bad = [];
+  if (upd.status !== 0) bad.push("exit " + upd.status + " (expected 0)");
+  if (!upd.recorded) bad.push("the state file was NOT written");
+  if (run.lastBriefingDate() !== RUN_DATE) bad.push("lastBriefingDate is " + run.lastBriefingDate() + ", expected " + RUN_DATE);
+  assert.equal(bad.length, 0, "ROUND18-RUN-REPORT: the walk skips exactly one hidden name -"
+    + " entry.name === '.run-report.md' (update-state.mjs:558) - because that file is the run's own process reporting and"
+    + " is \"never a deliverable\"; every OTHER hidden Markdown document is read when it is briefing-shaped (F13-3). This case"
+    + " freezes that single documented skip: the refused document above is the ONLY candidate in $OUT, and the shipped"
+    + " revision records. Altering the literal (so the comparison no longer matches the contract's own artifact) makes the"
+    + " guard read it and refuse the run, which is FAIL-CLOSED, and this case is RED under it. Observed: "
+    + (bad.join("; ") || "recorded as expected") + "\n  " + updateDump(upd).split("\n").join("\n  "));
 });

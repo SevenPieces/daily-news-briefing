@@ -1441,11 +1441,35 @@ test("RATIFIED DEMOTION [boundary]: a title-less document whose seven \"## \" he
 // NARROWING TRIPWIRES - they must not be read as evidence that a defect once
 // shipped, exactly like RATIFIED FLOOR / RATIFIED TITLED THRESHOLD.
 //
-// MEASURED sequentially on copies AT THIS REVISION (raw TAP
-// .hardening/fix-round-19/log/; the whole suite, one suite at a time):
-//   shipped revision          @@SHIPPED@@ (green)
-//   Z1 (Set keeps only sources/\u6765\u6e90)  -> @@Z1ROWS@@ rows RED: @@Z1LIST@@
-//   remove ANY single member  -> that member's row RED (@@PERNAME@@)
+// MEASURED sequentially on copies of THE REVISION THIS ROUND COMMITS, one
+// mutation and one whole-suite run at a time at --test-concurrency=1 (raw TAP
+// .hardening/fix-round-20/log/Z1-keep-sources-only.tap and
+// .hardening/fix-round-20/log/PERNAME-drop-sources.tap; the runner command is
+//   node .hardening/fix-round-20/drive20.mjs mutations-3.json
+// which applies each mutation to a fresh copy and runs
+//   node --test --test-concurrency=1 --test-reporter=tap
+// in it). The round-19 numbers this block used to carry were left as
+// UNSUBSTITUTED template placeholders (four runs of two at-signs, for the
+// shipped revision, the Z1 row count, the Z1 row list and the per-member row)
+// - the defect round 20 repairs. MEASURED, and the counts below
+// are THIS file's rows:
+//   shipped revision                     634 tests, 634 pass, 0 fail (this
+//                                        revision also carried 89 tests in
+//                                        this file alone, 89 pass, 0 fail)
+//   Z1 (the Set keeps only sources and 来源)  634 tests, 552 pass, 82 fail;
+//                                        TWELVE of the failures are SA-30-1
+//                                        rows, keyed:
+//                                          top stories, 今日要闻, global,
+//                                          china, 中国, watchlist,
+//                                          持续关注, 观察, market snapshot,
+//                                          市场快照, coverage note, 覆盖说明
+//                                        (the two sources/来源 rows stay green,
+//                                        which is what makes the row set the
+//                                        Set's own member list and not a count)
+//   remove ANY single member (shown here
+//     with sources removed)              634 tests, 614 pass, 20 fail; ONE of
+//                                        the failures is an SA-30-1 row - the
+//                                        row for the member removed
 // ===========================================================================
 
 const SA_30_1_CASES = [
@@ -1705,25 +1729,70 @@ function demotedRefused() {
 
 const ROUND19_SOURCES_TAIL = "- \u5149\u660e\u7f51 - https://totally.example/other";
 
+// F32-2 (fix round 20, sweep 32): the three cases above place their witnesses at
+// FIVE and SEVEN columns and TWO BOMs, so they redden under /^[ \t]/, /^[ \t]{1,3}/
+// and /^\uFEFF/ - and the sweep measured three bounded strips of FOUR OR MORE
+// columns (/^[ \t]{1,4}/, {1,5}, {1,8}) and one of TWO BOMs (/^\uFEFF{1,2}/)
+// leaving the whole 580-test suite GREEN while an EIGHT-COLUMN and a THREE-BOM
+// witness are RECORDED. strippedLine()'s classes are UNBOUNDED (/^[ \t]+/ and
+// /^\uFEFF+/), so a bounded strip is the shape a real regression would take; the
+// witnesses below carry the depth range to FORTY columns and EIGHT BOMs.
+//
+// THE RESIDUAL LIMIT, stated honestly and MEASURED. A witness is FINITE, so a
+// bounded strip whose bound is at least the witness's depth leaves the heading
+// readable and survives that row. Every column bound from 1 to 44 and every BOM
+// bound from 1 to 9 was applied to a fresh copy and the 89-row file run on it
+// (.hardening/fix-round-20/log/F322-colbound-N.tap and F322-bombound-N.tap,
+// runner node .hardening/fix-round-20/drive20.mjs): bounds 1..36 columns and
+// 1..7 BOMs are RED (36 and 7 rows respectively), and bounds 37..44 columns and
+// 8..9 BOMs are GREEN - those bounds are at or above the deepest witness pinned
+// here (FORTY columns, EIGHT BOMs), which is exactly the finite-witness limit.
+// The closure this round can defend, then, is: every bound from ONE to
+// THIRTY-SIX columns and every bound from ONE to SEVEN BOMs fails some row
+// below - which covers the CommonMark indentation bound of four, every decade
+// bound, and the nesting a stack of editors produces. A bound above that is not
+// closed and cannot be closed by any finite table; it is recorded here rather
+// than claimed. The earlier text said the range 1..40 was pinned, which was
+// WRONG in that direction - bound 37 columns and above survives - and this
+// paragraph replaces it with the measured boundary.
 const ROUND19_STRIP_CASES = [
-  { tag: "STRIP-5SP", prefix: "dnb-r19-strip5-", indent: "     ", label: "FIVE SPACES",
+  { tag: "STRIP-5SP", prefixTag: "ROUND19-", prefix: "dnb-r19-strip5-", indent: "     ", label: "FIVE SPACES",
     narrowing: "Narrowing the columns class to /^[ \t]/ (ONE character removed) leaves four columns behind - which"
       + " readHeading() answers null for, because contentLine()'s bound is three - so the guard counts ZERO sections."
       + " MEASURED: RED under /^[ \t]/ and under /^\t+/ (the class with its space removed); green under /^[ \t]{1,3}/,"
       + " which leaves only TWO columns, a heading the shared reader still reads." },
-  { tag: "STRIP-7SP", prefix: "dnb-r19-strip7-", indent: "       ", label: "SEVEN SPACES",
+  { tag: "STRIP-7SP", prefixTag: "ROUND19-", prefix: "dnb-r19-strip7-", indent: "       ", label: "SEVEN SPACES",
     narrowing: "Narrowing the columns class to /^[ \t]/ (one character) leaves six columns and to /^[ \t]{1,3}/"
       + " (at most three) leaves FOUR - both unreadable to readHeading(), whose bound is three - so the guard counts"
       + " ZERO sections. MEASURED: RED under /^[ \t]/, /^[ \t]{1,3}/ and /^\t+/." },
-  { tag: "STRIP-2BOM", prefix: "dnb-r19-strip2bom-", indent: "\uFEFF\uFEFF    ", label: "TWO BOMs PLUS FOUR SPACES",
+  { tag: "STRIP-2BOM", prefixTag: "ROUND19-", prefix: "dnb-r19-strip2bom-", indent: "\uFEFF\uFEFF    ", label: "TWO BOMs PLUS FOUR SPACES",
     narrowing: "Narrowing the BOM class to /^\uFEFF/ removes ONE BOM and nothing else: the columns class then sees the"
       + " SECOND BOM as its first character, removes nothing, and four columns of indentation are left. MEASURED: RED"
       + " under /^\uFEFF/ and under removing the BOM replace altogether (already pinned by ROUND18-STRIP-BOM's"
       + " single-BOM fixture), and RED under /^\t+/." },
+  // F32-2 (fix round 20, sweep 32): the depth range. See the header above for the
+  // residual-limit statement. Each prefix is DISTINCT so the cases never share a
+  // scratch directory, and each indent is a literal (or repeat()) so the witness
+  // bytes are what the label says.
+  { tag: "STRIP-8SP", prefixTag: "F32-2-", prefix: "dnb-r20-strip8-", indent: "        ", label: "EIGHT SPACES",
+    narrowing: "F32-2: RED under /^[ \t]{1,8}/ (eight columns IS the bound) and under every smaller bound. The"
+      + " round-19 witnesses stopped at SEVEN columns, which is exactly the sweep's GREEN row." },
+  { tag: "STRIP-12SP", prefixTag: "F32-2-", prefix: "dnb-r20-strip12-", indent: "            ", label: "TWELVE SPACES",
+    narrowing: "F32-2: RED under /^[ \t]{1,4}/, {1,5}, {1,8} - the sweep's three GREEN rows - and under every"
+      + " bound below twelve." },
+  { tag: "STRIP-20SP", prefixTag: "F32-2-", prefix: "dnb-r20-strip20-", indent: " ".repeat(20), label: "TWENTY SPACES",
+    narrowing: "F32-2: RED under every bounded strip of 1..20 columns." },
+  { tag: "STRIP-40SP", prefixTag: "F32-2-", prefix: "dnb-r20-strip40-", indent: " ".repeat(40), label: "FORTY SPACES",
+    narrowing: "F32-2: RED under every bounded strip of 1..40 columns - the DEEPEST column witness this round pins." },
+  { tag: "STRIP-3BOM", prefixTag: "F32-2-", prefix: "dnb-r20-strip3bom-", indent: "\uFEFF\uFEFF\uFEFF    ", label: "THREE BOMs PLUS FOUR SPACES",
+    narrowing: "F32-2: RED under /^\uFEFF{1,2}/ (the sweep's GREEN row), under /^\uFEFF/, and under every bounded"
+      + " BOM strip of 1..3." },
+  { tag: "STRIP-8BOM", prefixTag: "F32-2-", prefix: "dnb-r20-strip8bom-", indent: "\uFEFF".repeat(8) + "    ", label: "EIGHT BOMs PLUS FOUR SPACES",
+    narrowing: "F32-2: RED under every bounded BOM strip of 1..8 - the DEEPEST BOM witness this round pins." },
 ];
 
 for (const c of ROUND19_STRIP_CASES) {
-  test("ROUND19-" + c.tag + " [MEDIUM, coverage]: a TITLED, gate-refused document whose ONLY counted \"## \" heading sits behind " + c.label + " must not be recorded", (t) => {
+  test(c.prefixTag + c.tag + " [MEDIUM, coverage]: a TITLED, gate-refused document whose ONLY counted \"## \" heading sits behind " + c.label + " must not be recorded", (t) => {
     const { title, body } = demotedRefused();
     const md = [title, c.indent + "## Global", body, ROUND19_SOURCES_TAIL].join("\n");
     const shape = guardShape(md);
@@ -1856,3 +1925,445 @@ test("ROUND19-NBSP-TITLE [MEDIUM, coverage]: a TITLED, gate-refused document who
     + "\n" + (entry || ""));
 });
 
+
+// ===========================================================================
+// F32-1 (fix round 20, sweep 32) - THE F11-3 BY-NAME ARM AND THE EXTENSION'S
+// SPELLINGS. DATED_BRIEFING_NAME is /^briefing-(\d{4}-\d{2}-\d{2})\.[mM][dD]$/
+// (update-state.mjs:255). A two-slot class holds FOUR one-character spellings
+// - md, MD, mD, Md - and the arm at :917 used to probe exactly two of them
+// ('briefing-<runDate>.md' and 'briefing-<runDate>.MD'), while the comment above
+// it called [mM][dD] "the extension's two cases". MEASURED on c895fae through
+// the shipped CLI (raw output .hardening/fix-round-20/log/f321-prefix.log): a
+// gate-refused briefing-2026-10-12.<ext> moved one directory over - into the
+// CONTAINER of the own directory, or into a SIBLING of the own directory - is
+// exit 2, state untouched and the refusal naming the document for .md and .MD,
+// and exit 0, RECORDED and lastBriefingDate advanced 2026-10-11 -> 2026-10-12
+// for .mD and .Md. The own-name WALK reads all four alike, so the hole was
+// exactly the by-name arm's hard-coded list, live since F-22-4 (round 6) fixed
+// one of its two spellings.
+//
+// The fix derives the candidates from the pattern itself
+// (briefingNameSpellings(), update-state.mjs - an internal helper, NOT exported)
+// and checks the derivation's size and membership before the arm uses it, so the
+// count the comment states is the count the code uses. The rows below are RED
+// under each single-spelling removal from that derivation, and RED under each
+// single-alternative removal from the pattern's own [mM][dD] slots (the
+// derivation's count check catches all four). Raw TAP:
+// .hardening/fix-round-20/log/.
+//
+// NO IMPORT WAS ADDED FOR THESE ROWS, and none may be. A pin file is re-run
+// against ARCHIVE TREES of older revisions (this file's own header records whole
+// -file runs on 7e166cb, 5589a63 and 8f155a4), and 7e166cb's update-state.mjs
+// exported NOTHING. A named ESM import of a missing export is a LINK-TIME
+// SyntaxError, so every case in the file would redden for a module error instead
+// of for the defect it names - a hollow pin. MEASURED at this revision: the
+// current f24 and f21 were copied into a git-archive tree of 7e166cb and run
+// there (.hardening/fix-round-20/log/pin-at-7e166cb.tap): 101 tests, 94 pass,
+// 7 fail, 0 SyntaxError and 0 ReferenceError, and the two F32-1 rows red THERE
+// are exactly .mD and .Md - the fail-open this finding names - while F32-1-md,
+// F32-1-MD, F32-1-EXHAUSTIVE and F32-1-CANDIDATE-EXCLUSION are green, as a
+// correct-on-the-old-tree tripwire must be.
+// ===========================================================================
+
+const F32_1_SPELLINGS = [
+  { ext: "md", tag: "md", why: "the canonical lowercase spelling the arm already had" },
+  { ext: "MD", tag: "MD", why: "the spelling F-22-4 (round 6) added" },
+  { ext: "mD", tag: "mD", why: "the mixed spelling the arm never probed - LIVE FAIL-OPEN on c895fae" },
+  { ext: "Md", tag: "Md", why: "the other mixed spelling - LIVE FAIL-OPEN on c895fae" },
+];
+
+for (const spelling of F32_1_SPELLINGS) {
+  const name = "briefing-" + RUN_DATE + "." + spelling.ext;
+  test("F32-1-" + spelling.tag + " [MEDIUM, fail-open]: a gate-refused " + name
+    + " one directory OVER (in the own directory's container, and in a sibling of the own directory) must not be recorded, in either placement", (t) => {
+    const doc = refusedBriefing();
+    refusedByVerdict(doc, "the refused fixture");
+    assert.ok(DATED_BRIEFING_NAME_PREMISE.test(name), "fixture premise: " + name + " must be a name"
+      + " DATED_BRIEFING_NAME accepts, because the by-name arm's candidates are the pattern's own"
+      + " spellings of the run date");
+    assert.ok(/^briefing-\d{4}-\d{2}-\d{2}\.md$/i.test(name), "fixture premise: BRIEFING_DOC"
+      + " (/\\.md$/i, update-state.mjs:80) matches it too, so the one-directory-over name is a"
+      + " document the guard is allowed to rule on");
+    // The four spellings, declared HERE and not imported: a named ESM import of
+    // anything this module does not export at the revision the pin is re-run on
+    // (7e166cb exported NOTHING from update-state.mjs) is a LINK-TIME
+    // SyntaxError, which would redden every case in this file for a module error
+    // instead of for the defect it names. This list is a FIXTURE PREMISE, so the
+    // rows are decided by the SHIPPED CLI below.
+    const SPELLINGS = ["md", "MD", "mD", "Md"];
+    assert.equal(SPELLINGS.length, 4, "fixture premise: a two-slot one-character class has 2 x 2 = FOUR"
+      + " spellings, which is the root error F32-1 repairs (the comment said \"two cases\")");
+    assert.ok(SPELLINGS.includes(spelling.ext), "fixture premise: this row is one of the four. Observed: "
+      + spelling.ext);
+
+    // PLACEMENT 1: the own directory's CONTAINER (dirname(ownDir)).
+    const runParent = makeRun(t, "dnb-f321-" + spelling.tag + "-p-", { extras: { [name]: doc } });
+    const updParent = runUpdate(runParent);
+    assertVerdictCase(updParent, "[" + name + " in the container] the run");
+    const entryParent = refusedCaseEntryFor({ name: name + " in the container" }, updParent, runParent,
+      join(runParent.root, name));
+    assert.equal(entryParent, null, "F32-1-" + spelling.tag + ": the F11-3 by-name arm"
+      + " (update-state.mjs:917-939) probes the names briefingNameSpellings() derives from"
+      + " DATED_BRIEFING_NAME - " + spelling.why + ". A refused document with that name sitting in the"
+      + " own directory's container is read by name, refused by the gates and must stop the run; it was"
+      + " RECORDED on c895fae (exit 0, lastBriefingDate " + RUN_DATE + ") for .mD and .Md."
+      + "\n" + (entryParent || ""));
+
+    // PLACEMENT 2: a SIBLING of the own directory (a child of its container).
+    const runSib = makeRun(t, "dnb-f321-" + spelling.tag + "-s-", { extras: { [join("stage", name)]: doc } });
+    const updSib = runUpdate(runSib);
+    assertVerdictCase(updSib, "[" + name + " in a sibling] the run");
+    const entrySib = refusedCaseEntryFor({ name: name + " in a sibling" }, updSib, runSib,
+      join(runSib.stage, name));
+    assert.equal(entrySib, null, "F32-1-" + spelling.tag + ": the same name in a SIBLING of the own"
+      + " directory is reached by the same arm (subdirectories(dirname(ownDir))). It must be refused for"
+      + " every spelling the pattern accepts; it was RECORDED on c895fae for .mD and .Md."
+      + "\n" + (entrySib || ""));
+  });
+}
+
+test("F32-1-EXHAUSTIVE [MEDIUM, coverage]: the candidate list is exactly the four spellings DATED_BRIEFING_NAME accepts - the count is derived from the pattern's own source, and no three-character extension is accepted", () => {
+  // This row is decided by the PATTERN, which the pin carries as its own copy
+  // (DATED_BRIEFING_NAME_PREMISE): the behavioural half is the four F32-1-* rows
+  // above, driven through the shipped CLI. Nothing is imported from the script,
+  // so the file keeps its import list and still LOADS on 7e166cb, where
+  // update-state.mjs exported nothing at all.
+  const stem = "briefing-" + RUN_DATE + ".";
+  const accepted = ["md", "MD", "mD", "Md"].map((e) => stem + e);
+  assert.deepEqual([...accepted].sort(), [stem + "Md", stem + "MD", stem + "mD", stem + "md"].sort(),
+    "fixture premise: the four spellings of a two-slot one-character class, sorted");
+  for (const n of accepted) {
+    assert.ok(DATED_BRIEFING_NAME_PREMISE.test(n), "F32-1-EXHAUSTIVE: every spelling the arm probes must be a"
+      + " name the pattern accepts, so the arm never reads a document that is not this run's: " + n);
+  }
+  for (const ext of ["mdx", "MdX", "mdd", "m", ""]) {
+    assert.ok(!DATED_BRIEFING_NAME_PREMISE.test(stem + ext), "F32-1-EXHAUSTIVE: the extension is exactly TWO"
+      + " one-character slots, so it must NOT accept ." + ext + " - the count FOUR is a property of the"
+      + " pattern and not of this file");
+  }
+  assert.ok(!DATED_BRIEFING_NAME_PREMISE.test("x" + stem + "md"), "F32-1-EXHAUSTIVE: the anchored stem must"
+    + " reject a PREFIXED name");
+  assert.ok(!DATED_BRIEFING_NAME_PREMISE.test(stem + "mdx"), "F32-1-EXHAUSTIVE: and a SUFFIXED name");
+  assert.ok(!DATED_BRIEFING_NAME_PREMISE.test(stem.replace(RUN_DATE, "2026-10-1") + "md"),
+    "F32-1-EXHAUSTIVE: and a two-digit date");
+});
+
+test("F32-1-CANDIDATE-EXCLUSION [MEDIUM, coverage]: a run-date document whose extension or stem the pattern REJECTS must still be RECORDED (nothing reads it), and it is the candidate list alone that excludes it", (t) => {
+  // The other side of F32-1: the arm must not read names DATED_BRIEFING_NAME
+  // rejects. This is where an over-WIDE candidate list would show up - the
+  // misspelling below is a refused document in the own directory's container,
+  // reached only if the arm probed a name the pattern does not accept.
+  const doc = refusedBriefing();
+  refusedByVerdict(doc, "the refused fixture");
+  // (a) Names BRIEFING_DOC ADMITS to the walk but DATED_BRIEFING_NAME rejects. The
+  // walk considers these files and the dated-name pattern is the only reason the
+  // run does not read them, so a run over one of them MUST still record.
+  const WALK_CONSIDERED = [
+    { name: "briefing-2026-10-1.md", why: "a TWO-DIGIT day - the date field is exactly four-four-two" },
+    { name: "xbriefing-" + RUN_DATE + ".md", why: "a PREFIX before the contract stem - the leading '^' anchor" },
+    { name: "briefing-26-10-12.md", why: "a TWO-DIGIT year - the date field is exactly four-four-two" },
+  ];
+  for (const c of WALK_CONSIDERED) {
+    assert.ok(!DATED_BRIEFING_NAME_PREMISE.test(c.name), "fixture premise: " + c.name + " must be a name the"
+      + " ANCHORED pattern REJECTS (" + c.why + ")");
+    assert.ok(/\.md$/i.test(c.name), "fixture premise: BRIEFING_DOC (/\.md$/i, update-state.mjs:80) still"
+      + " matches " + c.name + ", so it is a file the WALK considers, and the only reason the run does not"
+      + " read it is that the dated-name pattern rejects it");
+    const run = makeRun(t, "dnb-f321-excl-", { extras: { [c.name]: doc } });
+    const upd = runUpdate(run);
+    assertVerdictCase(upd, "[" + c.name + "] the run");
+    assert.equal(upd.status, 0, "F32-1-CANDIDATE-EXCLUSION: " + c.name + " is NOT this run's document (the"
+      + " pattern REJECTS it: " + c.why + "), so nothing may read it and the run must RECORD. A refusal here"
+      + " would mean the candidate list or the pattern had gone WIDE. Observed status " + upd.status
+      + ", stderr " + JSON.stringify(upd.stderr.slice(0, 300)));
+    assert.equal(upd.recorded, true, "F32-1-CANDIDATE-EXCLUSION: the run must record over " + c.name);
+    assert.equal(run.lastBriefingDate(), RUN_DATE, "the recorded state must name the run date. Observed "
+      + run.lastBriefingDate());
+  }
+  // (b) A name the WALK already excludes, because BRIEFING_DOC (/\\.md$/i) is an
+  // INDEPENDENT gate: a three-character extension never reaches the dated-name
+  // test at all. Recorded too, and the row documents which gate excludes it.
+  const WALK_EXCLUDED = [{ name: "briefing-" + RUN_DATE + ".mdx", why: "BRIEFING_DOC's trailing '/\\.md$/i'" }];
+  for (const c of WALK_EXCLUDED) {
+    assert.ok(!/\.md$/i.test(c.name), "fixture premise: BRIEFING_DOC must reject " + c.name);
+    assert.ok(!DATED_BRIEFING_NAME_PREMISE.test(c.name), "fixture premise: and so must the dated-name pattern");
+    const run = makeRun(t, "dnb-f321-walkexcl-", { extras: { [c.name]: doc } });
+    const upd = runUpdate(run);
+    assertVerdictCase(upd, "[" + c.name + "] the run");
+    assert.equal(upd.status, 0, "F32-1-CANDIDATE-EXCLUSION: " + c.name + " never reaches the by-name arm,"
+      + " because " + c.why + " excludes it from the walk. The run must RECORD. Observed status "
+      + upd.status + ", stderr " + JSON.stringify(upd.stderr.slice(0, 300)));
+    assert.equal(upd.recorded, true, "F32-1-CANDIDATE-EXCLUSION: the run must record over " + c.name);
+  }
+});
+
+// ===========================================================================
+// F32-3 (fix round 20, sweep 32) - THE SEPARATOR CLASS IS FINITE, SO IT IS
+// PINNED EXHAUSTIVELY. ECMASCRIPT_WHITESPACE (scripts/lib/sections.mjs:258) is
+// read in exactly three places that decide a run's record:
+//   * readHeading()'s separator   /^(#{2,3})\s+(.*)$/ and its marks-only twin
+//     /^(#{2,3})\s+$/            (sections.mjs:353-368)
+//   * titleOfBareLine()'s separator /^#\s+(.*)$/ (sections.mjs:321-324)
+//   * contentPrefix()'s prefix scan, which SKIPS a class member without
+//     consuming an indentation column (sections.mjs:280-295)
+// Sweep 32 measured that narrowing any of them to [ \t\u00A0]+ - or trimming
+// U+2009 out of contentPrefix's class - leaves the TAB and NBSP pins of round 19
+// GREEN while a heading or title separated by U+2000/U+3000/U+FEFF, or a heading
+// behind a U+2009 prefix, is RECORDED. Round 19 pinned ONE member of the class
+// per reader; the class is FINITE, so unlike the strip witnesses of F32-2 this
+// set is a genuine closure and every visible member is pinned below.
+//
+// THE MEMBERS PINNED ARE THE NINETEEN the class enumerates that a DOCUMENT LINE
+// can carry: TAB, SP, NBSP, U+1680, U+2000..U+200A (eleven), U+202F, U+205F,
+// U+3000 and U+FEFF - enumerated from the SOURCE with
+//   node .hardening/fix-round-20/probe-ws.mjs
+// (raw output .hardening/fix-round-20/log/ws-roles.log). The class's other
+// members are the line terminators LF, VT, FF, CR, U+2028 and U+2029: a
+// terminator cannot separate two tokens ON a line, because contentLines()
+// (sections.mjs:233-235) splits the document there first. The F32-3-LINE-
+// TERMINATORS row below pins that boundary by measurement rather than asserting
+// it. U+0085 NEL is NOT a class member (sections.mjs:203-205 says why) and is
+// pinned by SA-26-2.
+//
+// MEASURED, one member at a time on fresh copies of this tree, 89-row file
+// (.hardening/fix-round-20/log/WS3-drop-*.tap):
+//   * 17 of the 23 class removals that CAN change a line's prefix redden
+//     F32-3-PREFIX - every member from NBSP and U+1680 through U+2009,
+//     U+200A, U+202F, U+205F, U+3000 and U+FEFF.
+//   * SP and TAB do NOT redden it: contentPrefix() consumes them in the branch
+//     ABOVE the class (sections.mjs:286), so removing them from the class leaves
+//     the prefix scan identical for every witness. They are pinned as heading
+//     and title SEPARATORS instead (F32-3-HEADING-SEP-SP/TAB,
+//     F32-3-TITLE-SEP-SP/TAB), where removing them from the class leaves the
+//     separator sequence shorter and the line unreadable - the rows that redden
+//     under the [ \t\u00A0]+ narrowing sweep 32 measured.
+//   * the SIX line terminators cannot redden anything here: contentLines()
+//     splits the document before any prefix scan sees them, which
+//     F32-3-LINE-TERMINATORS pins by measurement.
+// The narrowing direction - [ \t\u00A0]+ for either separator, or
+// ECMASCRIPT_WHITESPACE trimmed of U+2009 for the prefix - is the direction
+// sweep 32 measured GREEN, and it reddens these rows: the U+2009, U+2000,
+// U+3000 and U+FEFF prefixes all redden F32-3-PREFIX under a class that has lost
+// their member, which is exactly the class-removal measurement above. Raw TAP:
+// .hardening/fix-round-20/log/, table
+// .hardening/batches/fix-round-20-report.md.
+// ===========================================================================
+
+/** Every ECMASCRIPT_WHITESPACE member a document LINE can carry, from the source. */
+const F32_3_CLASS_MEMBERS = [
+  { tag: "TAB", text: "\t", label: "TAB (U+0009)" },
+  { tag: "SP", text: " ", label: "SPACE (U+0020)" },
+  { tag: "NBSP", text: "\u00A0", label: "NBSP (U+00A0)" },
+  { tag: "1680", text: "\u1680", label: "U+1680 OGHAM SPACE MARK" },
+  { tag: "2000", text: "\u2000", label: "U+2000 EN QUAD" },
+  { tag: "2001", text: "\u2001", label: "U+2001 EM QUAD" },
+  { tag: "2002", text: "\u2002", label: "U+2002 EN SPACE" },
+  { tag: "2003", text: "\u2003", label: "U+2003 EM SPACE" },
+  { tag: "2004", text: "\u2004", label: "U+2004 THREE-PER-EM SPACE" },
+  { tag: "2005", text: "\u2005", label: "U+2005 FOUR-PER-EM SPACE" },
+  { tag: "2006", text: "\u2006", label: "U+2006 SIX-PER-EM SPACE" },
+  { tag: "2007", text: "\u2007", label: "U+2007 FIGURE SPACE" },
+  { tag: "2008", text: "\u2008", label: "U+2008 PUNCTUATION SPACE" },
+  { tag: "2009", text: "\u2009", label: "U+2009 THIN SPACE" },
+  { tag: "200A", text: "\u200A", label: "U+200A HAIR SPACE" },
+  { tag: "202F", text: "\u202F", label: "U+202F NARROW NO-BREAK SPACE" },
+  { tag: "205F", text: "\u205F", label: "U+205F MEDIUM MATHEMATICAL SPACE" },
+  { tag: "3000", text: "\u3000", label: "U+3000 IDEOGRAPHIC SPACE" },
+  { tag: "FEFF", text: "\uFEFF", label: "U+FEFF ZWNBSP / BOM" },
+];
+assert.equal(F32_3_CLASS_MEMBERS.length, 19, "fixture premise: this table is the source's class member by member;"
+  + " a member added to ECMASCRIPT_WHITESPACE must be added here too, so this count is the tripwire");
+
+for (const m of F32_3_CLASS_MEMBERS) {
+  test("F32-3-HEADING-SEP-" + m.tag + " [MEDIUM, coverage]: a gate-refused document whose ONLY counted \"## \" heading is separated by " + m.label + " must not be recorded", (t) => {
+    const { title, body } = demotedRefused();
+    const md = [title, "##" + m.text + "Global", body, ROUND19_SOURCES_TAIL].join("\n");
+    const rh = readHeading("##" + m.text + "Global");
+    assert.ok(rh !== null && rh.level === 2 && rh.text === "Global", "fixture premise: the SHIPPED"
+      + " readHeading() must read this line as \"## Global\" through its \\s+ separator - the class member "
+      + m.label + " is what that separator matches. Observed: " + JSON.stringify(rh));
+    const shape = guardShape(md);
+    assert.equal(shape.headings, 1, "fixture premise: exactly ONE counted heading. Observed: " + JSON.stringify(shape));
+    assert.equal(shape.contractSections, 1, "fixture premise: that heading must name the contract section"
+      + " \"Global\". Observed: " + JSON.stringify(shape));
+    const causes = gateVerdict(md);
+    assert.ok(causes.length > 0, "fixture premise: gateVerdict() must refuse the document, so recording it is a"
+      + " fail-open. Kinds: " + [...new Set(causes.map((c) => c.kind))].sort().join(", "));
+    const run = makeRun(t, "dnb-f323-hs-" + m.tag + "-", { extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: md } });
+    const upd = runUpdate(run);
+    assertVerdictCase(upd, "[heading separated by " + m.label + "] the run");
+    const entry = refusedCaseEntry({ name: m.label }, upd, run);
+    assert.equal(entry, null, "F32-3-HEADING-SEP-" + m.tag + ": readHeading()'s separator is"
+      + " /^(#{2,3})\\s+(.*)$/ and its marks-only twin /^(#{2,3})\\s+$/ (sections.mjs:353-368), and \\s is the"
+      + " WHOLE ECMASCRIPT_WHITESPACE set (sections.mjs:258) - not space, tab and NBSP alone. Removing " + m.label
+      + " from that class leaves this heading unread: the guard counts ZERO sections, both disjuncts of the"
+      + " titled branch fail and the run is RECORDED while the gates refuse the same bytes.\n" + (entry || ""));
+  });
+
+  test("F32-3-TITLE-SEP-" + m.tag + " [MEDIUM, coverage]: a gate-refused document whose H1 title is separated by " + m.label + " must not be recorded", (t) => {
+    const { body } = demotedRefused();
+    const md = ["#" + m.text + "Title", "## Global", body, ROUND19_SOURCES_TAIL].join("\n");
+    const shape = guardShape(md);
+    assert.equal(shape.headings, 1, "fixture premise: the H1 is not a counted section, so exactly ONE counted"
+      + " heading. Observed: " + JSON.stringify(shape));
+    assert.equal(shape.contractSections, 1, "fixture premise: that heading must name \"Global\". Observed: "
+      + JSON.stringify(shape));
+    const causes = gateVerdict(md);
+    assert.ok(causes.length > 0, "fixture premise: gateVerdict() must refuse the document, so recording it is a"
+      + " fail-open. Kinds: " + [...new Set(causes.map((c) => c.kind))].sort().join(", "));
+    const run = makeRun(t, "dnb-f323-ts-" + m.tag + "-", { extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: md } });
+    const upd = runUpdate(run);
+    assertVerdictCase(upd, "[title separated by " + m.label + "] the run");
+    const entry = refusedCaseEntry({ name: m.label }, upd, run);
+    assert.equal(entry, null, "F32-3-TITLE-SEP-" + m.tag + ": the guard's title reader asks titleOfBareLine(),"
+      + " /^#\\s+(.*)$/ (sections.mjs:321-324), and its separator is the same ECMASCRIPT_WHITESPACE set."
+      + " Removing " + m.label + " from that class leaves the H1 unread as a title, so the TITLE-LESS branch"
+      + " (sections.length >= A_BRIEFING_SECTION_COUNT, three) governs a document carrying ONE counted section"
+      + " and the run is RECORDED while the gates refuse the same bytes.\n" + (entry || ""));
+  });
+}
+
+test("F32-3-PREFIX [MEDIUM, coverage]: every class member that strips WITHOUT consuming a column can stand between the line start and a counted \"## \" heading, and the heading must still be read", (t) => {
+  // contentPrefix() (sections.mjs:280-295) skips every ECMASCRIPT_WHITESPACE
+  // member WITHOUT consuming a column, so a heading behind any of them is the
+  // heading the writer meant - UNLESS the member is SP or TAB, which the branch
+  // above the class consumes as ONE column each. THE WITNESS IS THEREFORE
+  // "member + ONE SPACE": with the member in the class the scan skips it for
+  // free and then consumes the space, leaving a single column, so readHeading()
+  // reads the heading; with the member removed from the class the scan stops
+  // there, consumes that column as unrelated content, AND the space as a second
+  // column, so the line no longer begins with the marks and the guard counts
+  // zero sections. That is what makes the SP and TAB members measurable here as
+  // well: for them the two columns exceed nothing near the bound, but the line
+  // is still not a heading without the class.
+  const PREFIX_MEMBERS = F32_3_CLASS_MEMBERS;
+  assert.equal(PREFIX_MEMBERS.length, 19, "fixture premise: all nineteen visible members, SP and TAB included");
+  for (const m of PREFIX_MEMBERS) {
+    const { title, body } = demotedRefused();
+    // member + ONE SPACE: see the header above for why the space is part of the
+    // witness for every member, SP and TAB included.
+    const prefix = m.text + " ";
+    const md = [title, prefix + "## Global", body, ROUND19_SOURCES_TAIL].join("\n");
+    const rh = readHeading(prefix + "## Global");
+    assert.ok(rh !== null && rh.level === 2 && rh.text === "Global", "fixture premise: the SHIPPED"
+      + " readHeading() must see the heading behind the " + m.label + "+SPACE prefix: contentPrefix() skips the"
+      + " member without consuming a column and then consumes the space as one. Observed: " + JSON.stringify(rh));
+    const shape = guardShape(md);
+    assert.equal(shape.headings, 1, "fixture premise: exactly ONE counted heading. Observed: " + JSON.stringify(shape));
+    const causes = gateVerdict(md);
+    assert.ok(causes.length > 0, "fixture premise: gateVerdict() must refuse the document, so recording it is a"
+      + " fail-open. Kinds: " + [...new Set(causes.map((c) => c.kind))].sort().join(", "));
+    const run = makeRun(t, "dnb-f323-px-" + m.tag + "-", { extras: { [join("out", "briefing-" + RUN_DATE + ".md")]: md } });
+    const upd = runUpdate(run);
+    assertVerdictCase(upd, "[heading behind a " + m.label + " prefix] the run");
+    const entry = refusedCaseEntry({ name: "prefix " + m.label }, upd, run);
+    assert.equal(entry, null, "F32-3-PREFIX " + m.label + ": contentPrefix() skips every ECMASCRIPT_WHITESPACE"
+      + " member without consuming a column, so readHeading() - which reads through contentLine() and therefore"
+      + " contentPrefix() - sees this heading. Removing " + m.label + " from the class makes contentPrefix() stop"
+      + " there, the line no longer begins with the marks, the guard counts ZERO sections and the run is RECORDED"
+      + " while the gates refuse the same bytes.\n" + (entry || ""));
+  }
+});
+
+test("F32-3-LINE-TERMINATORS [LOW, boundary]: the six class members that are also mandatory line breaks DO match the shipped separator on a raw string, and contentLines() splits the same string first", () => {
+  // LF, VT, FF, CR, U+2028 and U+2029 are ECMASCRIPT_WHITESPACE members AND
+  // mandatory line breaks for contentLines() (sections.mjs:233-235), which splits
+  // on every one of them. MEASURED, and NOT what a first reading suggests: the
+  // separator class DOES match them - '##\\nGlobal' IS a heading to
+  // readHeading() on a raw string - and the guard never asks that question,
+  // because it hands readHeading() the SPLIT lines. So a terminator is a member
+  // of the separator class that the DOCUMENT path cannot use as a same-line
+  // separator, and this row pins both halves by measurement rather than asserting
+  // the boundary. The class therefore has TWENTY-FIVE members: the nineteen with a
+  // visible glyph pinned above, and these six.
+  const TERMINATORS = ["\n", "\u000b", "\u000c", "\r", "\u2028", "\u2029"];
+  assert.equal(TERMINATORS.length, 6, "the six mandatory breaks that are also ECMASCRIPT_WHITESPACE members");
+  for (const ch of TERMINATORS) {
+    const cp = "U+" + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
+    const line = "##" + ch + "Global";
+    const rh = readHeading(line);
+    assert.ok(rh !== null && rh.text === "Global", "F32-3-LINE-TERMINATORS: " + cp + " is a member of the class, so"
+      + " the shipped separator matches it on a raw string - the '.*' is what stops at LF and CR, not the"
+      + " separator. Observed: " + JSON.stringify(rh));
+    const lines = contentLines(line);
+    assert.equal(lines.length, 2, "F32-3-LINE-TERMINATORS: contentLines() must split \"##" + cp + "Global\" into two"
+      + " lines, which is why the guard never asks readHeading() about the raw string. Observed: "
+      + JSON.stringify(lines));
+    assert.equal(lines[0], "##", "F32-3-LINE-TERMINATORS: the first line is the bare marks");
+    assert.equal(lines[1], "Global", "F32-3-LINE-TERMINATORS: the second is a paragraph");
+  }
+});
+
+// ===========================================================================
+// ITEM 7 (sweep 32's ten unclassified GREEN rows) - CLASSIFIED, NOT PINNED.
+//
+// Each of the ten was re-measured at this revision on a fresh copy of the tree,
+// the whole suite at --test-concurrency=1, one mutation at a time (raw TAP
+// .hardening/fix-round-20/log/, table
+// .hardening/batches/fix-round-20-report.md). The classification is:
+//
+//   * SEMANTIC NO-OP - the mutation cannot change any CLI decision:
+//       F113-drop-up-eq   the first disjunct of "up === dir || TEMP_ROOT.test(up)"
+//                         is unreachable: up = dirname(dir) equals dir only for
+//                         the filesystem root, which is not a directory this
+//                         guard is ever constructed over (and if it were, the
+//                         second disjunct is false for it, so the arm ran there
+//                         before this fix too). MEASURED: 89/89/0 on f24.
+//       RH-hash-2-4       widening #{2,3} to #{2,4} adds a level-3 reader; the
+//                         guard counts only "heading.level === 2" (update-state
+//                         :181), so the count is unchanged. MEASURED: 89/89/0.
+//       CPREFIX-tab-no-col  a TAB falling to the class test is skipped without a
+//                         column instead of consuming one; every CLI path that
+//                         can observe the count goes through strippedLine()'s
+//                         own /^[ \t]+/ fallback as well, which erases the
+//                         difference. MEASURED: 89/89/0.
+//       CLINE-bound-2 and CLINE-bound-4  the bound is MASKED BY THE FALLBACK: a
+//                         line whose raw prefix exceeds the bound is re-read
+//                         through strippedLine(), which removes exactly the
+//                         spaces and tabs that were counted, so the fallback
+//                         answers for the SAME line that the un-mutated reader
+//                         answers for. MEASURED: 89/89/0 for bound 2 (the
+//                         narrowing) and 4 (the widening).
+//   * WIDENING THAT CAN ONLY FAIL CLOSED:
+//       STRIP-count-2-up  a strip that leaves ONE leading column of a heading the
+//                         guard would otherwise read: the guard then counts ZERO
+//                         sections and records, where the shipped reader refused.
+//                         FAIL-CLOSED, and not reachable from the shipped
+//                         configuration. MEASURED: 89/89/0 on f24; the sweeper's
+//                         full-suite colour was GREEN too.
+//       STRIP-star        the same shape: "/^[ \t]*/" on a ONE-column prefix
+//                         removes nothing, and the guard records where the
+//                         shipped reader refused. MEASURED: 89/89/0.
+//       STRIP-add-nbsp    ADDING NBSP to the strip class strips MORE, never less,
+//                         so it can only make the guard read a heading it would
+//                         otherwise have missed - fail-closed. MEASURED: 89/89/0.
+//       RH-single-sep / TB-single-sep / RH-marks-nbsp-narrow  requiring exactly
+//                         ONE separator character makes a heading or title
+//                         separated by two (or by a class member) UNREADABLE, so
+//                         the guard counts fewer sections and records where the
+//                         shipped reader refused - fail-closed in every case.
+//                         MEASURED: 89/89/0 on f24 for all three; the sweep's
+//                         full-suite colour was GREEN as well.
+//   * DETECTION GAP, UNOBSERVED - NOT a fail-open I can demonstrate:
+//       TEMP-mkdtemp-3    the macOS arm's second path segment '+': narrowing it
+//                         to one character lets a ONE-character second segment
+//                         match. MEASURED at full-suite scope (633/615/18 for
+//                         the mutation, all 18 red elsewhere) and with two
+//                         purpose-built layouts - an own directory directly under
+//                         '<scratch>/<dev>/T' and one level below it, each
+//                         carrying a refused briefing-<date>.md in its own
+//                         SUBDIRECTORY - the walk's answer is REFUSED in every
+//                         row, so the change is not observable through the CLI
+//                         in the shapes I could build. NO PIN IS COMMITTED: a row
+//                         that cannot redden under its own mutation would be a
+//                         hollow pin, which is the failure mode this file exists
+//                         to avoid. The row stays recorded as a known unobserved
+//                         region, not as a closed one.
+//
+// No other row from the ten is a GAP: the nine above are no-ops, masked by the
+// guard's own fallback, or fail-closed widenings. The residual honesty: a
+// mutation measured GREEN can still change behaviour in a region NONE of the
+// pins reaches; that is what "unobserved" means, and it is recorded rather than
+// claimed closed. No test row is added for the nine, because a row that cannot
+// redden under its mutation would be a hollow pin.
+// ===========================================================================

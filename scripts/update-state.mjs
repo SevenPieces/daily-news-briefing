@@ -648,6 +648,53 @@ function isRunDocumentName(name, runDate) {
   return m !== null && m[1] === runDate;
 }
 
+/**
+ * The variant positions DATED_BRIEFING_NAME's source writes into its extension,
+ * as one string of alternatives per position: [mM][dD] -> ['mM', 'dD']. The
+ * pattern is the ONE definition of the name, so the arm below reads it instead
+ * of restating it; a source that writes a fixed extension (say 'md') yields no
+ * positions and exactly one spelling.
+ */
+function briefingExtensionAlternatives() {
+  const source = DATED_BRIEFING_NAME.source;
+  // The extension's run of variant positions begins at the first '[' after the
+  // last escaped literal (the '.') the source writes before the extension: for
+  // '\\.[mM][dD]$' that is the '[mM]' at index 31, followed by '[dD]'. A fixed
+  // extension ('\\.md$') has no variant position at all and yields exactly ONE
+  // spelling. The number of spellings is the product of the positions'
+  // alternative counts - 2 x 2 for [mM][dD], which is FOUR, not two.
+  const dot = source.lastIndexOf('\\.');
+  const start = source.indexOf('[', dot === -1 ? 0 : dot);
+  if (start === -1) return [''];
+  const parts = [];
+  let i = start;
+  while (i < source.length && source[i] === '[') {
+    const end = source.indexOf(']', i);
+    if (end === -1) break;
+    const body = source.slice(i + 1, end);
+    if (body.startsWith('^')) break;
+    parts.push(body.split(''));
+    i = end + 1;
+  }
+  return parts;
+}
+
+/**
+ * Every 'briefing-<runDate>.<ext>' name DATED_BRIEFING_NAME accepts, for the
+ * given run date, in the order the pattern writes the extension's positions.
+ * The count is the product of the alternative counts - 2 x 2 = FOUR spellings
+ * for [mM][dD] - and the caller re-checks that the count and the pattern both
+ * hold before using the names, so a hand-written list can never again stand in
+ * for a derivation that is short by two spellings (F32-1).
+ */
+function briefingNameSpellings(runDate) {
+  let extensions = [''];
+  for (const alternatives of briefingExtensionAlternatives()) {
+    extensions = extensions.flatMap((prefix) => [...alternatives].map((ch) => prefix + ch));
+  }
+  return extensions.map((ext) => 'briefing-' + runDate + '.' + ext);
+}
+
 function isCalendarDate(value) {
   if (typeof value !== 'string') return false;
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -906,15 +953,35 @@ function briefingCandidates(itemsPath, statePath, runStartPath, dateArg, deliver
   // document there is reached only by name and only as a last resort, and
   // readsAsBriefing() applies the same file-type test, so nothing blocks here.
   //
-  // F-22-4 (fix round 6): the two names probed are DATED_BRIEFING_NAME's own
-  // spellings for this run - the literal lowercase prefix and date, and the
-  // extension's two cases - not one hard-coded lowercase name. MEASURED, with
-  // the literal '.md' alone a refused briefing-<runDate>.MD one directory over
-  // (a sibling of an own directory) was never read and the run RECORDED (exit
-  // 0, lastBriefingDate 2026-10-12), while the same document spelled .md was
-  // read and refused. The extension's case is stated not to matter, so both
-  // spellings answer alike here as they already do in the walk above.
-  const named = ['briefing-' + runDate + '.md', 'briefing-' + runDate + '.MD'];
+  // F-22-4 (fix round 6) fixed ONE of the extension's spellings here, and
+  // F32-1 (fix round 20) fixes the wrong count behind that: the comment above it
+  // said [mM][dD] is "the extension's two cases", and the list carried exactly
+  // those two ('md', 'MD'). A two-slot class holds FOUR one-character spellings,
+  // not two - md, MD, mD, Md - and DATED_BRIEFING_NAME accepts all four.
+  // MEASURED on c895fae with the list as it was: a gate-refused
+  // briefing-<runDate>.<ext> one directory over is exit 2 and NOT recorded for
+  // .md and .MD, and exit 0, RECORDED and dated for .mD and .Md - a live
+  // fail-open, since the own-name walk above reads all four alike.
+  //
+  // THE CANDIDATES ARE DERIVED FROM THE PATTERN, NOT RESTATED BESIDE IT. This
+  // arm is the only reader that names a document without seeing the directory,
+  // so a list that is written out by hand can drift from the pattern that
+  // defines the name - which is exactly what [mM][dD] read as "two cases" did.
+  // briefingNameSpellings(runDate) enumerates the suffixes DATED_BRIEFING_NAME
+  // itself accepts and builds the names from them, so the arm covers every
+  // spelling the pattern accepts by construction. Two properties are CHECKED
+  // here rather than assumed, because a silently empty or partial derivation
+  // would restore the fail-open: every candidate must match the pattern, and the
+  // set size must be the product of the variant positions the pattern's source
+  // writes - 2 x 2 for [mM][dD], the FOUR spellings. A pattern that stops
+  // matching its own candidate is a programming error, not a narrower run, so it
+  // throws instead of leaving the arm quietly reading fewer documents.
+  const named = briefingNameSpellings(runDate);
+  if (named.length !== 2 * briefingExtensionAlternatives().length
+      || !named.every((n) => DATED_BRIEFING_NAME.test(n))) {
+    throw new Error('briefing-name derivation is incomplete: ' + JSON.stringify(named)
+      + ' must cover every spelling of ' + DATED_BRIEFING_NAME.source);
+  }
   const outside = [];
   for (const dir of ownDirs) {
     const up = dirname(dir);

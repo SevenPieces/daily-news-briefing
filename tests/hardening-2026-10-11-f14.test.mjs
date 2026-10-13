@@ -673,16 +673,23 @@ for (const c of ROUND18_FLOOR_CASES) {
 //     if (isCalendarDate(runDate) && value > runDate) return null;
 //     return value;
 //
-// The ROUND18-FLOOR-EQ-RUN case above exercises the SECOND line only: a floor
-// that sorts ABOVE the run date. The FIRST line had no pin for the opposite
-// side - a floor that is not a calendar date yet sorts BELOW the run date, so
-// the future check passes it through. Removing that line left the whole
-// 571-test suite GREEN (measured, .hardening/fix-round-19/log/) and turns the
-// malformed floor into a real one: a refused document dated below it
-// ("2026-02-30" > "2026-01-15" as strings) is then stepped over by
-// briefingCandidates()'s floor skip (:612-614) and the run RECORDS - the A4
-// fail-open the guard exists to close, reached from the other side of the same
-// comparison.
+// The ROUND18-FLOOR-EQ-RUN case above exercises the SECOND line's EQUALITY
+// boundary, not a floor above the run date: its fixture sets floor = runDate =
+// "2026-10-11" (ROUND18_FLOOR_CASES above), and there is NO fixture in that
+// table whose floor sorts ABOVE its run date. The case is RED exactly under
+// the tightening "value > runDate" -> "value >= runDate" (measured, raw TAP
+// .hardening/adversarial/sweep32/log/FLOOR-ge-run.tap: 580 tests, 579 pass,
+// 1 fail, red = ROUND18-FLOOR-EQ-RUN ONLY), which is the run the case's own
+// mutation field names.
+//
+// The FIRST line had no pin for the opposite side - a floor that is not a
+// calendar date yet sorts BELOW the run date, so the future check passes it
+// through. Removing that line left the whole 571-test suite GREEN (measured,
+// .hardening/fix-round-19/log/) and turns the malformed floor into a real one:
+// a refused document dated below it ("2026-02-30" > "2026-01-15" as strings) is
+// then stepped over by briefingCandidates()'s floor skip (:612-614) and the run
+// RECORDS - the A4 fail-open the guard exists to close, reached from the
+// BELOW-run-date side of the same comparison.
 //
 // NO shipped revision is red here: the guard is correct at this revision, so
 // this is a FROZEN NARROWING TRIPWIRE in the style of RATIFIED FLOOR /

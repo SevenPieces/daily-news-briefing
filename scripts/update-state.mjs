@@ -686,25 +686,81 @@ function isRunDocumentName(name, runDate) {
  * filters the result through the COMPILED pattern, which is the only authority
  * on what it accepts.
  *
- * A SHAPE THE WALK CANNOT ENUMERATE IS A LOUD FAILURE, never a shorter list:
- * an unbounded repetition, a wildcard, a negated character class, a
- * backreference, an octal escape ('\0', '\047'), a word boundary, a lookaround
- * or any group other than '(?:...)', a top-level '|', a flag that changes
- * matching (u/x/s/g/y), an unanchored pattern, a date group that is not the run
- * date's, a second date group, or an alternative count above
- * MAX_BRIEFING_NAME_CANDIDATES throws BriefingNameDerivationError. The caller
- * (briefingCandidates()'s catch) turns that into an exit-2 diagnostic, so
- * editing DATED_BRIEFING_NAME into a shape this walk does not understand stops
- * the run with a message instead of quietly probing fewer names.
+ * FROM ROUND 23 THE WALK IS SAFE BY CONSTRUCTION, NOT EXACT BY ENDEAVOUR. It
+ * fully understands an EXPLICIT ALLOWLIST of constructs and throws a NAMED
+ * BriefingNameDerivationError for EVERYTHING ELSE, so a construct nobody has
+ * modelled cannot be reached without a throw:
+ *
+ *   ALLOWLIST  literals; character classes with ranges whose two endpoints are
+ *              single characters ('[mM]', '[a-c]') and the 'd' 'w' 's'
+ *              shorthands as members or as a single-character endpoint;
+ *              '(?:...)' and capturing groups with '|' alternation; the
+ *              quantifiers '?' '*' '+' '{n}' '{n,}' '{n,m}'; the 'i' flag (and
+ *              'd', which changes only what exec() reports); '\xHH' and
+ *              '\uHHHH'; and a control escape FOLLOWED BY A LETTER ('\cJ').
+ *   EVERYTHING ELSE THROWS, in particular: the NEGATED shorthands '\D' '\W'
+ *              '\S' and their class forms '\[\D]' (their member sets are the
+ *              complement of a huge class, so no finite enumeration IS the
+ *              accepted set - reading them as the letters D/W/S returned TWO
+ *              names where the compiled pattern accepts 28); a bare '\c' not
+ *              followed by a letter; the 'm' and 'v' flags; a literal line
+ *              terminator in the source; backreferences; named groups;
+ *              lookaround; '\p' and '\P'; and any escape this walk does not
+ *              model. The default is THROW. 'Treat the unrecognised construct as
+ *              a literal' is exactly the reading that produced the short lists
+ *              this round removes, so it is not the fallback any more.
+ *
+ * The allowlist is what .hardening/verify-d76c04d/REPORT.md and
+ * .hardening/adversarial/sweep35/REPORT.md together CONFIRM the walk understood
+ * at d76c04d: every shape either report measured EXACT stays inside it, and every
+ * shape either report measured SHORT is outside it and now throws. A pattern
+ * whose source a reader cannot classify against that list is a pattern this walk
+ * refuses by name rather than answering.
+ *
+ * DECISION ON THE 'm' FLAG - REJECT IT, and the reason is that no finite answer
+ * exists. The flag guard at the top of this function already refused 'u', 'x',
+ * 's', 'g' and 'y', but ACCEPTED 'm' (and 'v') while the self-check below
+ * rebuilds the pattern with 'i' alone - so the walk, the self-check and the
+ * compiled pattern could DISAGREE about a trailing line terminator (F35-2).
+ * Modelling multi-line would not have closed that: with 'm' the '$' anchor
+ * matches before ANY line terminator, so the accepted language has an INFINITE
+ * closure ('<name>' + '\n' repeated), which no finite candidate list can equal.
+ * Refusing is therefore the only non-truncating reading, and it is checked
+ * before parsing, so it cannot be forgotten at a second call site.
+ *
+ * DECISION ON A LITERAL LINE TERMINATOR IN THE SOURCE - REFUSE IT, and say
+ * which siblings a reader may still use. A pattern may carry a real '\n'
+ * between its own delimiters, where the character is a required member of every
+ * name the pattern accepts (F35-3: the compiled pattern accepts the name followed
+ * by a newline while the walk returned only the names without one); that is not a
+ * spelling, and a name carrying a line terminator is not a file this arm may
+ * probe. The SUPPORTED spellings are the ESCAPES: '\n' '\r' and '\cJ'/L'\cM'
+ * are read as their code point, and by a model of the named files this arm may
+ * probe they are out of reach, so where their reading leaves the derived set
+ * empty the walk says so ('no spelling was derived') instead of returning a
+ * short list. Class members are not touched: '\d' '\w' '\s' contain line
+ * terminators by definition and are part of the allowlist.
+ *
+ * THE BOUNDARY OF THE EXACTNESS CLAIM, stated so that nobody has to infer it:
+ * the walk is exact over the DOMAIN OF NAMES THE ARM MAY PROBE - strings with no
+ * trailing line terminator. In ECMAScript a '$' without 'm' also matches before
+ * a FINAL line terminator, so the shipped pattern's own compiled language
+ * contains 'briefing-<date>.md' + a final '\n'/'\r'/'\u2028'/'\u2029' as well.
+ * Those spellings are NOT candidates: the arm probes names, and a name that ends
+ * in a line terminator is not one. The walk neither returns them nor throws for
+ * them, and that is the ONE place where the derived set is a proper subset of the
+ * compiled pattern's accepted set. It is a property of the '$' anchor and not of
+ * any construct above; every construct in the allowlist is enumerated exactly,
+ * and every construct outside it throws.
  *
  * MEASURED (round 22; .hardening/fix-round-22/deriv-probe.mjs, with the
  * COMPILED pattern as the oracle): the shipped pattern -> exactly the 4
- * spellings; '\\.mdx?$' -> 8; '?', '{0,1}', '{1,2}', '{0,2}', '{2,3}', '{2,4}'
+ * spellings; '\.mdx?$' -> 8; '?', '{0,1}', '{1,2}', '{0,2}', '{2,3}', '{2,4}'
  * and '{2}' -> the union of their counts; a quantified group, an alternation
  * and an alternation behind a quantifier -> their unions; a class range and the
  * d/w/s shorthands -> their members; '[mMdD][dD]' and '[mM][dD][xX]' -> 8;
- * '\\.md$' -> 1; a case-tolerant stem -> 8; the 'i' flag -> the case closure of
- * every spelling (1024 for the shipped shape); '\\.md*$', '.*', a lookaround, a
+ * '\.md$' -> 1; a case-tolerant stem -> 8; the 'i' flag -> the case closure of
+ * every spelling (1024 for the shipped shape); '\.md*$', '.*', a lookaround, a
  * top-level '|', an octal escape and a second date group -> their own named
  * diagnostics.
  */
@@ -726,8 +782,17 @@ const REGEX_SHORTHAND = Object.freeze({
  * STATE; the escape is diagnosed instead (F33-D).
  */
 const CLASS_ESCAPES = Object.freeze({
-  n: '\n', r: '\r', t: '\t', v: '\u000B', f: '\u000C',
+  t: '\t', v: '\u000B', f: '\u000C',
 });
+
+/**
+ * The four ECMAScript LineTerminator code points. A source that reaches one
+ * as a CHARACTER throws (F35-3): V8 normalises the two-character LF/CR
+    * escapes to '\\n'/'\\r' but leaves '\\u2028'/'\\u2029' as the character,
+ * so both readings are refused by the escape reader when it sees the escape
+ * and by the literal branch when it sees the character.
+ */
+const LINE_TERMINATORS = ['\n', '\r', '\u2028', '\u2029'];
 
 /** The largest number of candidate spellings a derivation may produce. */
 const MAX_BRIEFING_NAME_CANDIDATES = 4096;
@@ -779,7 +844,17 @@ function briefingNameSpellings(runDate, pattern = DATED_BRIEFING_NAME) {
   };
   const tooMany = () => fail('more than ' + MAX_BRIEFING_NAME_CANDIDATES
     + ' spellings, so the derivation is not finite');
-  if (/[uxs]/.test(flags)) fail('the unsupported flag ' + JSON.stringify(flags));
+  // THE FLAGS ARE AN ALLOWLIST TOO (round 23, F35-2). 'i' is modelled (the
+  // case closure below), and 'd' is accepted because it changes only what
+  // exec() REPORTS, not the language; every other flag is diagnosed. 'm' was
+  // ACCEPTED here while the self-check below rebuilds the pattern with 'i'
+  // alone, so a trailing line terminator the compiled /m pattern accepted was
+  // invisible to the derivation: the walk, the self-check and the compiled
+  // pattern could DISAGREE. Modelling multi-line would not have closed that:
+  // with 'm' the '$' anchor matches before ANY line terminator, so the
+  // accepted language has an infinite closure and no finite candidate list
+  // can equal it. Refusing is the only non-truncating reading.
+  if (/[mxsv]/.test(flags)) fail('the unsupported flag ' + JSON.stringify(flags));
   if (flags.includes('g') || flags.includes('y')) fail('the stateful flag ' + JSON.stringify(flags));
   const ignoreCase = flags.includes('i');
   let i = 0;
@@ -801,10 +876,31 @@ function briefingNameSpellings(runDate, pattern = DATED_BRIEFING_NAME) {
     if (esc === undefined) fail('a trailing backslash');
     i++;
     if (/[0-9]/.test(esc)) fail('a backreference or octal escape');
+    // THE LINE-TERMINATOR ESCAPES ARE REFUSED (F35-3), and refusing them
+    // HERE is what makes a pattern that joins two spellings with one throw:
+    // RegExp's own parser NORMALISES a literal line terminator in a source
+    // to this escape form, so the literal construct and the escape arrive
+    // as ONE token - and a name carrying a line terminator inside it is not
+    // a file this arm may probe.
+    // esc is ONE character, so the '\\u2028'/'\\u2029' spellings are checked by
+    // looking ahead at their four hex digits, not by comparing esc to them.
+    const hex4 = esc === 'u' ? text.slice(i, i + 4) : '';
+    if (esc === 'n' || esc === 'r' || (esc === 'u' && (hex4 === '2028' || hex4 === '2029'))) {
+      fail('the line-terminator escape ' + JSON.stringify('\\' + esc)
+        + ', so a name this walk cannot derive would be required');
+    }
     if (CLASS_ESCAPES[esc] !== undefined) return [CLASS_ESCAPES[esc]];
     if (esc === 'd') fail('a digit run outside the date group');
-    if (REGEX_SHORTHAND[esc] !== undefined) return [...REGEX_SHORTHAND[esc]];
+    if (esc === 'w' || esc === 's') return [...REGEX_SHORTHAND[esc]];
+    if (esc === 'D' || esc === 'W' || esc === 'S') {
+      fail('the negated shorthand ' + JSON.stringify('\\' + esc)
+        + ', whose member set this walk cannot enumerate');
+    }
     if (esc === 'b' || esc === 'B') fail('a word boundary');
+    if (/[pP]/.test(esc)) {
+      fail('the Unicode property escape ' + JSON.stringify('\\' + esc)
+        + ', whose member set this walk cannot enumerate');
+    }
     if (esc === 'x' || esc === 'u') {
       const width = esc === 'x' ? 2 : 4;
       const digits = text.slice(i, i + width);
@@ -812,7 +908,8 @@ function briefingNameSpellings(runDate, pattern = DATED_BRIEFING_NAME) {
         i += width;
         return [String.fromCharCode(parseInt(digits, 16))];
       }
-      return [esc];
+      fail('a malformed ' + JSON.stringify('\\' + esc)
+        + ' escape, which JavaScript reads as an Annex B identity escape');
     }
     if (esc === 'c') {
       const letter = text[i];
@@ -820,9 +917,14 @@ function briefingNameSpellings(runDate, pattern = DATED_BRIEFING_NAME) {
         i++;
         return [String.fromCharCode(letter.toUpperCase().charCodeAt(0) % 32)];
       }
-      return [esc];
+      fail('a control escape ' + JSON.stringify('\\c')
+        + ' not followed by a letter, which JavaScript reads as an Annex B identity escape');
     }
-    return [esc];
+    // Annex B ExtendedPatternCharacter: the SYNTAX characters a backslash may
+    // escape, and the space after a backslash that stands for a space.
+    if (/[\^\$\.\*\+\?\(\)\[\]\{\}\|\/]/.test(esc)) return [esc];
+    if (esc === ' ') return [' '];
+    fail('an escape this walk does not model: ' + JSON.stringify('\\' + esc));
   };
   const atom = () => {
     const c = text[i];
@@ -891,7 +993,7 @@ function briefingNameSpellings(runDate, pattern = DATED_BRIEFING_NAME) {
             end = [text[i]];
             i++;
           }
-          if (end.length !== 1) fail('an unsupported range');
+          if (values.length !== 1 || end.length !== 1) fail('an unsupported range');
           const from = values[0].codePointAt(0);
           const to = end[0].codePointAt(0);
           if (to < from || to - from > 1024) fail('an unsupported range');
@@ -913,6 +1015,14 @@ function briefingNameSpellings(runDate, pattern = DATED_BRIEFING_NAME) {
     if (c === '$') { i++; sawEnd = true; return null; }
     if (c === '|') fail('an unescaped ' + JSON.stringify(c));
     if (c === '.') { i++; return [ANY_MARK]; }
+    // A REAL LINE TERMINATOR CHARACTER IN THE SOURCE IS NOT A SPELLING (F35-3).
+    // V8 NORMALISES only the two-character escapes for LF and CR, so
+    // '\\n'/'\\r' arrive at escapeAlternatives and a " + "\\u2028"/" + "\\u2029" or a raw character arrives
+    // HERE, as the character itself. Either reading is refused: a name that
+    // carries a line terminator inside it is not a file this arm may probe.
+    if (LINE_TERMINATORS.includes(c)) {
+      fail('a literal line terminator in the source: ' + JSON.stringify(c));
+    }
     i++;
     return [c];
   };

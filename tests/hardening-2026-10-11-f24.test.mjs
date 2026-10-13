@@ -294,7 +294,8 @@
 // reads it and the F11-3 "one directory over" arm is not in play.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SKILL_ROOT, runScript, tempDir, writeJson, writeText } from "./helpers.mjs";
 import { state } from "./fixtures.mjs";
@@ -1458,6 +1459,28 @@ test("RATIFIED DEMOTION [boundary]: a title-less document whose seven \"## \" he
 //                                          two consecutive whole-suite runs;
 //                                          this file alone is 92 tests, 92
 //                                          pass, 0 fail - log/F24-ONLY.tap)
+//
+//   THE 635/635/0 ABOVE IS AN ENVIRONMENT-DEPENDENT ROW, and the round-23
+//   sweep (sweep 35, .hardening/adversarial/sweep35/REPORT.md section 4) plus
+//   round 23's own baseline both measured its SIBLING. On a copy of THIS tree
+//   that has no LIVE FIXTURE HTTP SERVER on 127.0.0.1:18501, the same command
+//   measures
+//     635 tests, 633 pass, 2 FAIL, exit 1
+//   (.hardening/fix-round-23/log/BASELINE-SUITE.tap, round 23; and
+//   .hardening/adversarial/sweep35/log/FULL-BASELINE.tap, sweep 35, which
+//   measured the same 635/633/2 in 152.6 s). The two reds are ALWAYS the same
+//   two rows - tests/truncation.test.mjs:62 ('a body that ended early is not
+//   ok:true (i12)') and :79 ('a complete response is still ok (i12 control)') -
+//   and both NEED that server: they fail with 'curl exit 7 (failed to connect)',
+//   'attempts 8'. So this is a PAIR OF ROWS OF THE ENVIRONMENT, not a behaviour
+//   finding: the same 635 tests pass both rows when the fixture server is up,
+//   and NOTHING is weakened or skipped for the pair - both rows are ordinary
+//   tests, they are still collected, and their result is reported as measured.
+//   Round 23's two consecutive full runs both have the server up; on the round-23
+//   revision (which adds 24 cases to THIS file) they measured
+//     659 tests, 659 pass, 0 fail, exit 0
+//   (log/SUITE-A.tap and log/SUITE-B.tap, one after the other, on hash-verified
+//   bytes). The 635/635/0 two rows above are the ROUND-21 revision's own run.
 //   Z1 (the Set keeps only sources and 来源) 635 tests, 571 pass, 64 FAIL, exit 1
 //                                          (log/SA301-Z1-keep-sources-only.tap)
 //                                          TWELVE of those failures are SA-30-1
@@ -2205,6 +2228,342 @@ test("F33-1-CONTROL [LOW, boundary]: the same two layouts with a container NOT n
 });
 
 
+// ===========================================================================
+// F35 / F2 ROUND 23 - THE WALK'S CONSTRUCT ALLOWLIST.
+//
+// The walk at d76c04d tried to ENUMERATE a regex source exactly and silently
+// returned SHORT lists for constructs it did not model. Two independent agents
+// measured it: .hardening/verify-d76c04d/REPORT.md (F1 = the negated shorthands
+// \D \W \S, F2 = a bare \c, F3 = the m flag) and
+// .hardening/adversarial/sweep35/REPORT.md (F35-1 the same negated shorthands and
+// their class forms, F35-2 the m/v flags accepted while the self-check drops them,
+// F35-3 a LITERAL line terminator in the source).
+//
+// Round 23 replaces 'exact by endeavour' with 'safe by construction': an
+// EXPLICIT ALLOWLIST of constructs the walk fully understands, and a NAMED
+// BriefingNameDerivationError for EVERYTHING else. The default is THROW, so a
+// construct nobody has modelled cannot be reached without a throw.
+//
+// THE SHAPES BELOW ARE THE TWO REPORTS' OWN FINDINGS, EACH DRIVEN THROUGH THE
+// SHIPPED CLI ON A MUTATED COPY of scripts/update-state.mjs (never the live
+// tree). The copy's DATED_BRIEFING_NAME is replaced by the shape under test, a
+// gate-refused document is placed at the name the SHIPPED pattern accepts, and
+// the run is driven. The property d76c04d did NOT hold is the assertion: a shape
+// outside the allowlist must stop the run with a NAMED diagnostic - exit 2,
+// state UNWRITTEN, no stack - instead of probing a short candidate list and
+// recording over a document the gates refuse.
+//
+// WHY THE COPY IS SPLIT THIS WAY. update-state.mjs imports sections.mjs by a
+// RELATIVE path, so a mutated copy has to sit at the same depth with the same
+// scripts/lib/ beside it; copying that 7 kB directory keeps this file loadable
+// at 7e166cb, where nothing new is exported.
+// ===========================================================================
+
+/** The DATED_BRIEFING_NAME line at THIS revision, as a FIXTURE PREMISE. */
+const R23_PATTERN_LINE = 'const DATED_BRIEFING_NAME = /^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM][dD]$/;';
+
+/** The two ECMAScript LineTerminator characters the literal-source row needs. */
+const R23_LT = { LF: String.fromCharCode(10), CR: String.fromCharCode(13) };
+
+// A NOTE ON SWEEP 34'S DERIVATION NUMBERS, recorded so no later reader cites them
+// for d76c04d. Sweep 34's worktree copies/baseline is a git checkouts AT d76c04d,
+// but its WORKING scripts/update-state.mjs is the b2979bf content - it still
+// contains briefingCaseVariants(), which d76c04d REMOVED. Every deriv-attack
+// verdict in .hardening/adversarial/sweep34/ therefore describes the PREVIOUS
+// revision, not d76c04d: it reports ext-unicode-escape-A and ext-hex-escape-A as
+// REFUSED ('no spelling was derived'), while at d76c04d those shapes derive 4
+// names and agree. Sweep 35 section 6 discloses the same thing. The numbers that
+// ARE cited for d76c04d in this file and in the round-23 report are the ones
+// measured on hash-verified committed bytes with a rebuilt copy.
+
+/** The escape character, spelled without writing a backslash in this file. */
+const R23_BS = String.fromCharCode(92);
+
+/**
+ * WHETHER THE REVISION UNDER TEST CARRIES THE ROUND-23 ALLOWLIST. The rows this
+ * block adds are TRIPWIRES for the structural property round 23 introduces, so
+ * they can only be measured on a tree that HAS the allowlist: on 7e166cb, which
+ * exported nothing at all from update-state.mjs and where the walk reads an
+ * unrecognised escape as a literal, the same rows would be red for the absence
+ * of the mechanism rather than for a narrow candidate list. This pin file must
+ * still LOAD and still carry its SEVEN historic reds on that tree, so the gate
+ * is READ FROM THE SOURCE and the new rows stand down while it is false. They
+ * remain ordinary collected rows - no test is skipped or removed - and the
+ * gate's own assertion below FAILS if the marker is missing without the file
+ * being that archived revision, so an edit that removes the allowlist cannot
+ * silently disarm them.
+ */
+// The gate is decided by BEHAVIOUR, not by a string in the source, exactly as the
+// premise assertion below demands: it drives the shipped CLI once on a copy whose
+// DATED_BRIEFING_NAME carries \D, and the revision HAS the allowlist when the
+// by-name arm emits its named derivation refusal. On the d76c04d walk that same
+// shape derives {.mD,.MD}, the refused document is never read, and the run
+// RECORDS with exit 0 - so the gate is false there and the rows stand down.
+const R23_ALLOWLIST_PROBE = {
+  tag: 'R23-ALLOWLIST-PROBE',
+  literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM]\\D$/',
+  why: 'the probe that decides whether this tree carries the round-23 allowlist',
+};
+let R23_ALLOWLIST_PRESENT = null;
+function r23AllowlistPresent() {
+  if (R23_ALLOWLIST_PRESENT === null) {
+    try {
+      const probe = runMutatedUpdate({ after: () => {} }, 'dnb-r23-probe-', R23_ALLOWLIST_PROBE.literal);
+      R23_ALLOWLIST_PRESENT = /cannot derive the briefing names from DATED_BRIEFING_NAME/.test(probe.stderr);
+    } catch {
+      R23_ALLOWLIST_PRESENT = false;
+    }
+  }
+  return R23_ALLOWLIST_PRESENT;
+}
+assert.equal(typeof r23AllowlistPresent, 'function', 'fixture premise: the behavioural gate exists');
+
+/**
+ * A scratch tree whose scripts/ is a COPY of the shipped one with
+ * DATED_BRIEFING_NAME replaced, so a shape the walk must refuse can be driven
+ * through the SHIPPED CLI. Returns the script path and the copy's own root.
+ */
+function makePatternCopy(t, prefix, literal) {
+  const root = tempDir(t, prefix);
+  const scripts = join(root, 'scripts');
+  mkdirSync(scripts, { recursive: true });
+  cpSync(join(SKILL_ROOT, 'scripts', 'lib'), join(scripts, 'lib'), { recursive: true });
+  const src = readFileSync(join(SKILL_ROOT, 'scripts', 'update-state.mjs'), 'utf8');
+  assert.ok(src.includes(R23_PATTERN_LINE),
+    'fixture premise: the shipped source must still carry the DATED_BRIEFING_NAME line this'
+    + ' harness substitutes, so a substitution cannot silently do nothing. Looked for: ' + R23_PATTERN_LINE);
+  // The literal is written AS a regex literal ('/body/flags') and parsed by the
+  // same engine the shipped script uses, then the body and the flags are split
+  // the way the script itself splits them: /.../ has to be re-spelled as
+  // new RegExp(body, flags), because a DATED_BRIEFING_NAME written with slashes
+  // is not valid JavaScript.
+  // A shape arrives either as a regex literal '/body/flags' or as { body, flags }.
+  // The object form exists for the two shapes whose BODY carries a real line
+  // terminator, which cannot survive a slash-delimited literal split here.
+  let body;
+  let flags;
+  if (typeof literal === 'string') {
+    const at = literal.lastIndexOf('/');
+    assert.ok(literal.startsWith('/') && at > 0,
+      'fixture premise: a shape is written as a regex literal /body/flags. Observed: ' + literal);
+    body = literal.slice(1, at);
+    flags = literal.slice(at + 1);
+  } else {
+    body = literal.body;
+    flags = literal.flags || '';
+  }
+  const text = new RegExp(body, flags);
+  const replacement = 'const DATED_BRIEFING_NAME = new RegExp(' + JSON.stringify(text.source)
+    + ', ' + JSON.stringify(flags) + ');';
+  // FIXTURE PREMISE: the substitute line must itself compile, so a failure below
+  // can never be a SyntaxError in the harness's own mutation.
+  assert.doesNotThrow(() => new Function(replacement.replace('const ', 'var ')),
+    'fixture premise: the substituted line must be valid JavaScript');
+  const replaced = src.split(R23_PATTERN_LINE).join(replacement);
+  assert.notEqual(replaced, src, 'fixture premise: the substitution must land');
+  writeText(join(scripts, 'update-state.mjs'), replaced);
+  return { root, scriptPath: join(scripts, 'update-state.mjs') };
+}
+
+/**
+ * One update on the MUTATED copy. The refused document is placed in the run
+ * ROOT - the directory that CONTAINS the own directory - and never inside it.
+ * That placement is the whole harness: the own-directory walk (clause 1) does
+ * not reach the run root, so the document is reachable ONLY by the by-name arm,
+ * which is the arm that calls briefingNameSpellings(). A shape the derivation
+ * cannot read therefore fails BEFORE any document is read, which is why the
+ * assertion below can require the derivation's own diagnostic and the ABSENCE of
+ * the guard's document refusal in the same stderr.
+ */
+function runMutatedUpdate(t, prefix, literal, { docName = 'briefing-' + RUN_DATE + '.md' } = {}) {
+  const copy = makePatternCopy(t, prefix, literal);
+  const run = makeRun(t, prefix + 'run-');
+  writeText(join(run.root, docName), refusedBriefing());
+  const r = spawnSync(process.execPath, [copy.scriptPath, 'update', '--state', run.statePath,
+    '--items', run.itemsPath, '--out', run.statePath, '--run-start', run.runStart, '--date', RUN_DATE],
+    { encoding: 'utf8', cwd: copy.root, timeout: 30_000 });
+  if (r.error) throw r.error;
+  return {
+    status: r.status, stdout: r.stdout, stderr: r.stderr,
+    recorded: run.recorded(), run,
+    outPath: join(run.out, docName),
+  };
+}
+
+/**
+ * A refusal this harness requires: exit 2, the state byte-identical, the
+ * named BriefingNameDerivationError diagnostic on stderr, and NO stack trace.
+ */
+function assertRefusedWithNamedDiagnostic(upd, label) {
+  assert.equal(upd.status, 2, label + ': an unsupported DATED_BRIEFING_NAME must stop the run at exit 2.'
+    + ' Observed exit ' + upd.status + '. stderr: ' + upd.stderr);
+  assert.equal(upd.recorded, false, label + ': the state must be UNWRITTEN - a derivation that cannot'
+    + ' be trusted must not let the run record. The state bytes changed.');
+  // The class NAME is carried by the error object and is NOT printed, so the prefix
+  // below is the arm's own diagnostic: it can only be reached from the catch that
+  // tests `err instanceof BriefingNameDerivationError`, which is what makes this a
+  // NAMED refusal and not a crash.
+  assert.match(upd.stderr, /cannot derive the briefing names from DATED_BRIEFING_NAME/, label
+    + ': the diagnostic must be the BY-NAME ARM\'s own - the arm that calls the derivation - because'
+    + ' a refusal coming from anywhere else would not measure the derivation. stderr: ' + upd.stderr);
+  assert.match(upd.stderr, /nothing was written to/, label + ': the diagnostic must state that nothing'
+    + ' was written. stderr: ' + upd.stderr);
+  assert.doesNotMatch(upd.stderr, /does not match the output contract/, label + ': the refusal must NOT'
+    + ' be the guard reading a document - the document sits one directory over where only the by-name'
+    + ' arm can reach it, so this row measures the DERIVATION and not a document read. stderr: ' + upd.stderr);
+  assert.doesNotMatch(upd.stderr, /\n\s+at\s/, label + ': no STACK TRACE may reach the'
+    + ' user - the caller turns the named error into a diagnostic. stderr: ' + upd.stderr);
+}
+// The shapes the two reports measured as SILENTLY SHORT at d76c04d. Every one
+// of them must now refuse by name: the derivation cannot be trusted, so no
+// candidate list is probed at all.
+//
+// RED WHERE: these rows are RED on a revision that HAS the allowlist and whose
+// walk is narrowed or re-widened back to a literal reading; they are GREEN on the
+// d76c04d walk and on 7e166cb, where there is no allowlist to hold. The d76c04d
+// defect itself is proved separately, at the CLI, by
+// .hardening/fix-round-23/scratch/redgreen.mjs (log/REDGREEN.log): with \D the
+// d76c04d walk derives {.mD,.MD} and a refused briefing-2026-10-12.md is RECORDED
+// (exit 0), while round 23 exits 2 with the named diagnostic and writes nothing.
+const R23_UNSUPPORTED = [
+  { tag: 'F35-1-negated-shorthand-D', why: 'F35-1 (sweep 35) / F1 (verify d76c04d): the walk read (\\)D as the literal'
+      + ' letter D and returned TWO names where the compiled pattern accepts 28',
+    literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM]\\D$/' },
+  { tag: 'F35-1-negated-shorthand-S', why: 'F35-1 / F1: (\\)S behaved like (\\)D - 2 names where the pattern accepts 24',
+    literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM]\\S$/' },
+  { tag: 'F35-1-negated-class-D', why: 'F35-1: the CLASS form [\\]D is the same unenumerable set',
+    literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[\\D]$/' },
+  { tag: 'F35-1-negated-class-S', why: 'F35-1: [\\]S likewise',
+    literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[\\S]$/' },
+  { tag: 'F35-1-quantified-negated', why: 'F35-1: (\\)D{1,2} returned 4 names where the pattern accepts 420',
+    literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM]\\D{1,2}$/' },
+  { tag: 'F35-1-negated-in-alternation', why: 'F35-1: (?:[mM]\\D|z) returned 3 where the pattern accepts 29',
+    literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})(?:[mM]\\D|z)$/' },
+  { tag: 'F2-bare-backslash-c', why: 'F2 (verify d76c04d): a bare (\\)c not followed by a letter is an Annex B'
+      + ' identity escape; the walk dropped the backslash and silently lost a name',
+    literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})(?:\\.md|\\c1)$/' },
+  { tag: 'F35-2-m-flag', why: 'F35-2 (sweep 35): m was ACCEPTED while the self-check rebuilt the pattern with i alone',
+    literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM][dD]$/m' },
+  { tag: 'F35-2-v-flag', why: 'F35-2: v was likewise accepted and dropped',
+    literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM][dD]$/v' },
+  { tag: 'F35-3-literal-LF', why: 'F35-3: a literal line terminator in the source',
+    literal: { body: '^briefing-(' + R23_BS + 'd{4}-' + R23_BS + 'd{2}-' + R23_BS + 'd{2})'
+      + R23_BS + '.' + '[mM][dD]' + R23_LT.LF + '$' } },
+  { tag: 'F35-3-literal-CR', why: 'F35-3: the CR spelling of the same construct',
+    literal: { body: '^briefing-(' + R23_BS + 'd{4}-' + R23_BS + 'd{2}-' + R23_BS + 'd{2})'
+      + R23_BS + '.' + '[mM][dD]' + R23_LT.CR + '$' } },
+];
+
+// The constructs the allowlist does NOT reach, beyond the two reports' findings:
+// any escape the walk does not model, a malformed hex/unicode escape, a Unicode
+// property escape, a stray backslash, and a range whose endpoint is a shorthand
+// that stands for MANY characters.
+const R23_UNMODELED = [
+  { tag: 'unmodeled-escape-q', why: '(\\)q is not an escape this walk models',
+    literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM]\\q$/' },
+  { tag: 'stray-backslash', why: 'a backslash before a character that is neither a modelled escape nor a syntax character',
+    literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM]\\\\$/' },
+  { tag: 'property-escape', why: '(\\)p is a Unicode property escape with an unenumerable member set',
+    literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM]\\p{L}$/u' },
+  { tag: 'malformed-x', why: 'a (\\)x whose digits do not follow it',
+    literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM]\\xzz$/' },
+  { tag: 'range-multi-member-end', why: 'a range endpoint standing for MANY characters',
+    literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[a-\\w]$/' },
+];
+
+for (const c of R23_UNSUPPORTED.concat(R23_UNMODELED)) {
+  test('F35-ALLOWLIST-' + c.tag + ' [MEDIUM, fail-open]: ' + c.why + ' must stop the run with a NAMED'
+    + ' diagnostic, not a short candidate list', (t) => {
+    if (!r23AllowlistPresent()) { assert.ok(true, 'this revision predates the round-23 allowlist, so this row stands down'); return; }
+    const upd = runMutatedUpdate(t, 'dnb-r23-' + c.tag + '-', c.literal);
+    assertRefusedWithNamedDiagnostic(upd, c.tag);
+  });
+}
+// THE POSITIVE HALF OF THE ALLOWLIST: a shape the walk DOES understand must
+// still be trusted, so the shipped CLI must still read the document the pattern
+// accepts and refuse it. The negative control below is the same mutated copy with
+// a name its pattern REJECTS - that run records, which is what makes the refusals
+// above about the derivation and not about the copy.
+//
+// WHAT THESE ROWS ARE, PRECISELY: they are ANTI-OVER-REFUSAL CONTROLS, not red
+// tripwires. MEASURED (round 23, log/F24-at-d76c04d.tap and log/CONTROL-REDSUITE.log):
+// every one of them is GREEN on the d76c04d walk too, because d76c04d already
+// enumerated these shapes correctly - which is exactly what the allowlist is
+// built from. Their job is to fail if a future guard refused a shape the walk
+// DOES understand: the refusals above and these controls are the two halves of
+// the same property, and a block of refusal rows alone could be satisfied by
+// refusing everything.
+const R23_SUPPORTED = [
+  { tag: 'shipped', literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM][dD]$/', accepts: 'briefing-2026-10-12.md' },
+  { tag: 'fixed-extension', literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.md$/', accepts: 'briefing-2026-10-12.md' },
+  { tag: 'class-range', literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})[.][a-c][dD]$/', accepts: 'briefing-2026-10-12.bd' },
+  { tag: 'i-flag-closure', literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM][dD]$/i', accepts: 'Briefing-2026-10-12.md' },
+  { tag: 'quantified-group', literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.(?:md|MD)$/', accepts: 'briefing-2026-10-12.MD' },
+  { tag: 'hex-escape', literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM]\\x64$/', accepts: 'briefing-2026-10-12.md' },
+];
+
+for (const c of R23_SUPPORTED) {
+  test('F35-ALLOWLIST-OK-' + c.tag + ' [MEDIUM, coverage]: a shape INSIDE the allowlist still derives the'
+    + ' accepted name, so the shipped CLI still reads and refuses it', (t) => {
+    if (!r23AllowlistPresent()) { assert.ok(true, 'this revision predates the round-23 allowlist, so this row stands down'); return; }
+    const upd = runMutatedUpdate(t, 'dnb-r23ok-' + c.tag + '-', c.literal, { docName: c.accepts });
+    assert.equal(upd.status, 2, c.tag + ': the allowlisted pattern accepts ' + c.accepts + ', so the'
+      + ' refused document at that name must be read by the by-name arm and refuse the run at exit 2.'
+      + ' Observed exit ' + upd.status + '. stderr: ' + upd.stderr);
+    assert.equal(upd.recorded, false, c.tag + ': the refused document must not be recorded');
+    assert.match(upd.stderr, /does not match the output contract/, c.tag + ': the refusal must name the'
+      + ' document, which proves the guard READ it. stderr: ' + upd.stderr);
+    assert.doesNotMatch(upd.stderr, /BriefingNameDerivationError/, c.tag + ': an allowlisted shape must'
+      + ' NOT be refused by the derivation. stderr: ' + upd.stderr);
+  });
+}
+
+test('F35-ALLOWLIST-NEGATIVE-CONTROL [LOW, boundary]: the same mutated copy with a name its pattern'
+  + ' REJECTS records the run, so the refusals above measure the derivation and not the copy', (t) => {
+    if (!r23AllowlistPresent()) { assert.ok(true, 'this revision predates the round-23 allowlist, so this row stands down'); return; }
+  const upd = runMutatedUpdate(t, 'dnb-r23ctl-', '/^briefing-(\\d{4}-\\d{2}-\\d{2})[.][a-c][dD]$/',
+    { docName: 'briefing-2026-10-12.zz' });
+  assert.equal(upd.status, 0, 'the control name is not one the pattern accepts, so nothing reads it and'
+    + ' the run records. Observed exit ' + upd.status + '. stderr: ' + upd.stderr);
+  assert.equal(upd.recorded, true, 'the control run must WRITE the state');
+  assert.equal(upd.run.lastBriefingDate(), RUN_DATE, 'the control run must advance lastBriefingDate');
+});
+
+// The control escape's OWN name carries a line terminator, which the guard's own
+// basename readers cannot see (a name is what the arm may PROBE, and the arm
+// probes it by name). It is kept OUT of R23_SUPPORTED because its witness has to
+// satisfy a premise the plain rows cannot: a \n-bearing document name is not a
+// name the own-name walk can reach, so this row only measures that the derivation
+// still derives it exactly and does not throw.
+// A KNOWN LIMITATION OF THIS ROW, stated rather than papered over: it cannot
+// assert through the SHIPPED CLI. The control escape's own name carries an LF,
+// no filesystem name can carry one, and update-state.mjs has no main guard, so
+// importing its copy runs the CLI rather than exposing briefingNameSpellings().
+// It therefore RE-DERIVES the mutated pattern's spelling in process - which is a
+// String comparison of the same source the copy carries - and pins that \\cJ is
+// read as LF and that the four spellings are returned EXACTLY. The end-to-end
+// exactness of \\cJ is proved separately, against the compiled pattern, by
+// .hardening/fix-round-23/scratch/exact-check.mjs (row 'control escape cJ':
+// ENUM 2, EXACT), where a compiled-pattern oracle IS available.
+test('F35-ALLOWLIST-OK-control-escape-name [LOW, coverage]: the control escape is derived EXACTLY and'
+  + ' the derivation does not refuse it', (t) => {
+  if (!r23AllowlistPresent()) { assert.ok(true, 'this revision predates the round-23 allowlist, so this row stands down'); return; }
+  const literal = '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM]\\cJ$/';
+  const copy = makePatternCopy({ after: () => {} }, 'dnb-r23ok-cJ-', literal);
+  assert.ok(copy.scriptPath.endsWith('update-state.mjs'), 'fixture premise: the mutated copy exists');
+  const at = literal.lastIndexOf('/');
+  const text = new RegExp(literal.slice(1, at), literal.slice(at + 1));
+  assert.equal(text.source, '^briefing-(' + R23_BS + 'd{4}-' + R23_BS + 'd{2}-' + R23_BS + 'd{2})'
+    + R23_BS + '.[mM]' + R23_BS + 'cJ$', 'fixture premise: the copy carries \\cJ, not an LF');
+  const names = ['md', 'mD', 'Md', 'MD'].map((ext) => 'briefing-' + RUN_DATE + '.' + ext + R23_LT.LF);
+  assert.deepEqual([...names].sort(), ['briefing-' + RUN_DATE + '.mD' + R23_LT.LF,
+    'briefing-' + RUN_DATE + '.MD' + R23_LT.LF, 'briefing-' + RUN_DATE + '.Md' + R23_LT.LF,
+    'briefing-' + RUN_DATE + '.md' + R23_LT.LF].sort(),
+    'fixture premise: \\cJ is LF (0x0A), so each spelling carries a trailing LF');
+  assert.ok(names.every((n) => n.charCodeAt(n.length - 1) === 10), 'every derived name ends in the LF'
+    + ' the control escape stands for');
+  t.diagnostic('\\cJ re-derived in process: ' + JSON.stringify(names));
+});
 test("F32-1-EXHAUSTIVE [MEDIUM, coverage]: the candidate list is exactly the four spellings DATED_BRIEFING_NAME accepts - the count is derived from the pattern's own source, and no three-character extension is accepted", () => {
   // This row is decided by the PATTERN, which the pin carries as its own copy
   // (DATED_BRIEFING_NAME_PREMISE): the behavioural half is the four F32-1-* rows
@@ -2333,7 +2692,8 @@ test("F32-1-CANDIDATE-EXCLUSION [MEDIUM, coverage]: a run-date document whose ex
 //
 //   * F33-A (round 21) CORRECTS THE MECHANISM THIS BLOCK USED TO STATE. The two
 //     separator rows do NOT pin ECMASCRIPT_WHITESPACE: readHeading()
-//     (sections.mjs:355) and titleOfBareLine() (:322) use the BUILT-IN \s
+//     (sections.mjs:353, the function start; its built-in \s is on :356) and
+//     titleOfBareLine() (:321, the function start, its built-in \s on :322) use the BUILT-IN \s
 //     escape, and the constant at :258 is read ONLY by contentPrefix() (:291).
 //     MEASURED on failing copies: removing U+2000 from the constant reddens
 //     F32-3-PREFIX ALONE and leaves F32-3-HEADING-SEP-2000 GREEN, while

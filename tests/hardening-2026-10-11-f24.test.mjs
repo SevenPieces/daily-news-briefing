@@ -2582,6 +2582,27 @@ function r23AssertCanonicalSourceShape(src) {
   // and the fail-open returns. The proxy below is a PREFIX, not the full line, so an
   // LF split ('const DATED_BRIEFING_NAME =' alone on a line) is caught by the SAME
   // check as a duplicate - and a cosmetic edit to ANY such line is caught by it too.
+  // AND THERE MUST BE EXACTLY ONE OCCURRENCE OF THE CANONICAL TEXT ANYWHERE.
+  // A STRING LITERAL carrying the declaration's bytes - the round-27 decoy-strlit
+  // tree - is not a binding, so the prefix scan below cannot see it, but it IS a
+  // second occurrence of the text the shape locator may land on. MEASURED: with only
+  // the checks below, decoy-strlit PASSES the whole invariant while its unique shape
+  // match is the string's copy. The count is of the CANONICAL text, which is exactly
+  // the whitelist's subject, so it cannot be evaded by a spelling the whitelist does
+  // not list and it cannot false-refuse a source that carries only the shipped line.
+  const occurrences = src.split(R23_CANONICAL_LINE_TEXT).length - 1;
+  if (occurrences !== 1) {
+    throw new R23HarnessError('R23-STRUCTURAL-INVARIANT [rule 1]: the source contains ' + occurrences
+      + ' occurrence(s) of the canonical declaration text, and this harness substitutes EXACTLY ONE -'
+      + ' the LIVE declaration. A copy inside a STRING LITERAL, a template literal or a block comment is'
+      + ' not a binding, but it IS a line the shape locator can land on, and round 26 shipped exactly'
+      + ' that defect (the substitute went into a non-live copy while the live declaration was never'
+      + ' touched). MEASURED on the round-27 decoy-strlit tree in the round-30 decoy table: 134 tests /'
+      + ' 105 pass / 29 fail at EXIT 0 with 27 HARNESS-ERROR rows under BOTH pins, and this is the ONLY'
+      + ' check that fires on it - the blank-line-free string copy defeats the occurrence count of any'
+      + ' single SHAPE match and the prefix scan alike. HARNESS ERROR: never a pass, a stand-down or a'
+      + ' skip, under either pin.');
+  }
   const declaratorPrefix = R23_CANONICAL_LINE_TEXT.slice(0, R23_CANONICAL_LINE_TEXT.indexOf('=') + 1);
   const declaratorLines = src.split(String.fromCharCode(10))
     .filter((l) => l.startsWith(declaratorPrefix));

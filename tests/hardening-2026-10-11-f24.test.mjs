@@ -2399,10 +2399,21 @@ function r23PatternMatch(src) {
 // THE INFERENCE IS DELETED. Rounds 24-30's machinery - r23AssertCanonicalSourceShape
 // (the exact-spelling whitelist), r23EngineDefaultParam (the engine read of the
 // gate's default-parameter expression), the ROUND-28 substitution control as a
-// gate input, R23_ALLOWLIST_PROBE, R23_GATE_CALL, R23_PREALLOWLIST_MARK and the
+// GATE INPUT, R23_ALLOWLIST_PROBE, R23_GATE_CALL, R23_PREALLOWLIST_MARK and the
 // state machine that turned all of it into PRESENT / UNREFUSED / HARNESS-ERROR -
 // is GONE. So is r23ControlRuledOnByName, which round 30 called at a dead branch
 // and never defined (SW42-3).
+//
+// ROUND 32, AND A CORRECTION OF ROUND 31'S OWN PROSE: the ROUND-28 substitution
+// control itself is NOT gone. Round 31 deleted its only caller
+// (R23-SUBSTITUTION-CONTROL-NEGATIVE-CONTROL), wrote that "THE CONTROL IS A ROW
+// NOW", and left r23RunSubstitutionControl/r23ControlDetail DEFINED AND UNCALLED
+// with that sentence standing over them - dead code behind a false claim, and DoD
+// item 8 ("prove your controls CAN fail") unmet for the control (verify F4 /
+// sweep 43 S43-2). Fix round 32 RESTORES the row beside
+// R23-STRUCTURAL-INVARIANT, with legs (i) and (ii) as round 30 asserted them plus
+// the mislocation leg that makes the control falsifiable; the state-machine legs
+// are NOT restored, because that machinery is deleted with the inference.
 //
 // WHAT READS THE SOURCE NOW, AND WHY IT IS NOT A GUARD:
 //   * R23_PATTERN_LINE_SHAPE and r23PatternMatch() locate the ONE line
@@ -2416,9 +2427,26 @@ function r23PatternMatch(src) {
 //     when a row wants the shipped walk rather than a probe pattern. It is not a
 //     comparison against the tree.
 //
-// THE SKIP PATH: a VALID HARDENING_PIN_REVISION declaration, and nothing else.
-// With no declaration the tripwire rows RUN and pass or fail on what the
-// substituted copy actually does. A failed substitution is a failed ROW.
+// THE SKIP PATH: a VALID HARDENING_PIN_REVISION declaration, and nothing else
+// FOR THE 27 GATED ROWS IN THIS FILE. With no declaration the tripwire rows RUN
+// and pass or fail on what the substituted copy actually does. A failed
+// substitution is a failed ROW.
+//
+// THE SCOPE OF THAT CLAIM, STATED BECAUSE IT WAS OVERSTATED (sweep 43, S43-3).
+// The sentences below that read "no row may skip" mean: no row of THIS FILE's 27
+// gated rows, on any tree, without the declaration. They are NOT a claim about the
+// whole suite. Other files in this suite DO carry plain TAP skips with no
+// declaration, and they always have:
+//   * tests/hardening-2026-10-07.test.mjs:133 - t.skip('recorded briefings are not
+//     present') when briefings/briefing-2026-10-07.md is 0 bytes. A MISSING file
+//     throws ENOENT at the stat above it and FAILS the row, so only a 0-byte file
+//     reaches the skip; it is a fixture conditional, not a stand-down.
+//   * the MKFIFO / host-capability options: f21:323, g15:481, g19:641, g19:676,
+//     g20:270, g20:331, g20:374, g20:514 ({ skip: !MKFIFO }) and g19:288
+//     ({ skip: !(/usr is a directory) }).
+// Ten sites, none of them on this gate, none of them reachable by
+// HARDENING_PIN_REVISION and none of them a skip of a round-23 tripwire. They are
+// pre-existing and unrelated, and they are NOT deleted or weakened here.
 //
 // WHY THAT IS ENOUGH, stated as the limit rather than a guarantee: the harness no
 // longer claims to KNOW whether a revision carries the allowlist. It measures what
@@ -2486,12 +2514,14 @@ const R23_BS = String.fromCharCode(92);
  * silent stand-down of the whole gated block (26 rows on this revision). See
  * R23_PIN_ERROR below for what the validation does and does not prove.
  */
-// The probe construct is DELIBERATELY NOT the construct of the first tripwire
-// (\D). If it were, one edit removing that single refusal would make the probe
-// false and disarm the block - the exact self-disarming round 24 removes. With
-// two different constructs, the F35-ALLOWLIST-GATE row below can assert that BOTH
-// are refused on the revision under test. The two must also be DIFFERENT IN KIND
-// where it matters: see the \S choice note above.
+// The probe construct was DELIBERATELY NOT the construct of the first tripwire
+// (\D), so one edit removing that single refusal could not make the probe false
+// and disarm the block - the exact self-disarming round 24 removed. ROUND 31
+// DELETED THE PROBE AND THE GATE, so the row that asserted "both are refused"
+// (F35-ALLOWLIST-GATE) no longer exists - THERE IS NO ROW OF THAT NAME BELOW, and
+// this note records the deletion rather than promising a row. What carries the
+// property now is the tripwire rows themselves, which always run and are RED when
+// the refusal is gone (see R23-STRUCTURAL-INVARIANT's allowlist-REMOVED leg).
 // On a tree WITHOUT the allowlist the probe derives names instead of refusing: on
 // the d76c04d walk the refused document is never read and the run RECORDS with
 // exit 0, so no named diagnostic reaches stderr and the gate is false - which is
@@ -2544,6 +2574,44 @@ const R23_PIN_ERROR = (() => {
   return null;
 })();
 const R23_ARCHIVED_REVISION = R23_PIN_ERROR === null ? R23_PIN_DECLARED : '';
+// ===========================================================================
+// ROUND 32 - THE RECURSION SWITCH IS NOT A STAND-DOWN SWITCH.
+//
+// Round 31 decided "am I a child run?" from the bare environment variable
+// R31_CHILD_RUN and STOOD TWO HIGH ROWS DOWN when it was set: the whole-harness
+// leg (2b) of R23-STRUCTURAL-INVARIANT and the whole body of
+// R23-NO-SKIP-OUTSIDE-DECLARATION. Nothing validated it, and its effect is
+// invisible in the TAP counters: a full suite run with R31_CHILD_RUN=1 is
+// 679 pass / 0 fail / 0 skip at exit 0 with BOTH of those rows vacuous, and
+// --test-name-pattern=R23-NO-SKIP-OUTSIDE-DECLARATION with the variable set
+// turns that RED row GREEN (sweep 43, S43-1; the round's own driver already ran
+// that way). That is this run's defect class - a switch that is not the
+// declaration, that nobody validates, whose effect no counter can show - reached
+// by a mechanism that is NOT the deleted allowlist inference.
+//
+// THE SWITCH ALONE IS NOW AN ERROR. It is honoured ONLY in a process that also
+// carries the marker file runF24OnTree() writes into the root it spawns the child
+// in. The gate below therefore FAILS every row it gates, LOUDLY, in a process that
+// has the variable and not the marker, instead of standing any of them down, and
+// R31-CHILD-SWITCH-UNBACKED measures both directions of that rule.
+// ===========================================================================
+const R31_CHILD_RUN_SWITCH = process.env.R31_CHILD_RUN === '1';
+const R31_CHILD_RUN_MARKER_NAME = '.r31-child-run-marker';
+const R31_CHILD_RUN_MARKER_TEXT = 'R31 child harness root, written by runF24OnTree()';
+/** TRUE only in a process this harness ITSELF spawned: the switch AND its marker. */
+const R31_IS_SPAWNED_CHILD = R31_CHILD_RUN_SWITCH
+  && existsSync(join(process.cwd(), R31_CHILD_RUN_MARKER_NAME));
+/**
+ * The error a hand-set switch produces; null in every legitimate process. It is
+ * asserted by the gate and by R31-CHILD-SWITCH-UNBACKED, so it can only ever
+ * decide a row's colour in the direction of LOUD FAILURE.
+ */
+const R31_CHILD_RUN_ERROR = R31_CHILD_RUN_SWITCH && !R31_IS_SPAWNED_CHILD
+  ? 'R31_CHILD_RUN=1 is set, but ' + R31_CHILD_RUN_MARKER_NAME + ' is not in ' + JSON.stringify(process.cwd())
+    + ': this process is NOT a child this harness spawned. That variable exists only so a child run does'
+    + ' not spawn grandchildren; setting it by hand stands down the two HIGH rows that measure the'
+    + ' no-skip claim, so it now FAILS the gated rows loudly instead of suppressing them.'
+  : null;
 /**
  * THE GATE FOR ONE ROW: THE VALIDATED DECLARATION, AND NOTHING ELSE.
  *
@@ -2568,6 +2636,10 @@ const R23_ARCHIVED_REVISION = R23_PIN_ERROR === null ? R23_PIN_DECLARED : '';
  * decided whether the row would look at the tree. This one has no answer.
  */
 function r23AllowlistGate(t, label) {
+  // ROUND 32: THE RECURSION SWITCH IS VALIDATED FIRST, so a hand-set R31_CHILD_RUN=1
+  // FAILS the row instead of standing it down. This is the assertion that closes
+  // sweep 43's S43-1 (a bare switch turned this row GREEN with the identical tree).
+  assert.equal(R31_CHILD_RUN_ERROR, null, label + ': ' + R31_CHILD_RUN_ERROR);
   // F24-V5: the DECLARATION is validated on every gated row, before the skip is
   // considered, so a malformed value FAILS even where no row would have stood
   // down.
@@ -2597,9 +2669,11 @@ function makeSourceCopy(t, prefix, sourceText) {
 
 /**
  * A copy of the shipped scripts/ whose DATED_BRIEFING_NAME declaration is
- * replaced. sourceText overrides the source, so the negative-control row below
- * can drive a SYNTHETIC tree through this same machinery and show that the
- * substitution control FAILS on a tree where the substitution misses.
+ * replaced. sourceText overrides the source, so
+ * R23-SUBSTITUTION-CONTROL-NEGATIVE-CONTROL (below, beside
+ * R23-STRUCTURAL-INVARIANT) can drive a SYNTHETIC tree through this same machinery
+ * and show that the substitution control FAILS on a tree where the substitution
+ * misses - its leg (iii), restored by round 32.
  */
 function makePatternCopy(t, prefix, literal, { sourceText = null } = {}) {
   const src = sourceText === null
@@ -2746,11 +2820,17 @@ function driveCopy(t, prefix, copy, { docName, docInOwnDir }) {
 // the control can still fail; a control that could not fail would be the very defect
 // under repair.
 //
-// ROUND 31 - THE CONTROL IS A ROW NOW, NOT A GATE INPUT (see the row below). It runs
-// twice per process, on demand, and its ONLY consequence is this row's own colour.
-// It used to be cached inside r23AllowlistState() and to make the whole gated block
-// HARNESS-ERROR when it did not fire; that state machine is deleted with the
-// inference it served.
+// ROUND 32 - THE CONTROL IS A ROW AGAIN. Round 31 said this and did not do it: it
+// deleted the row that called this machinery, kept the machinery uncalled, and left
+// this paragraph claiming a row that did not exist (verify F4 / sweep 43 S43-2).
+// The control is now driven by R23-SUBSTITUTION-CONTROL-NEGATIVE-CONTROL, which sits
+// beside R23-STRUCTURAL-INVARIANT below: legs (i) and (ii) as round 30 asserted them,
+// plus leg (iii), which drives a tree whose unique shape match is a DECOY so the
+// splice misses the live declaration - the failure this whole block was written to
+// report, and the leg that makes the control falsifiable. Its ONLY consequence is
+// that row's own colour, and no gate reads it: it used to be cached inside
+// r23AllowlistState() and to make the whole gated block HARNESS-ERROR when it did
+// not fire, and that state machine is deleted with the inference it served.
 const R23_SUBSTITUTION_CONTROL = {
   tag: 'R23-SUBSTITUTION-CONTROL',
   // The value the harness writes over the shape match. It is a real shape (the
@@ -3147,8 +3227,10 @@ test('F-25-V2-REPEATED-FLAG [LOW, pin]: a flag string carrying a flag TWICE is r
 // first tripwire were DIFFERENT constructs, so that one edit removing a single
 // refusal could not disarm both at once. The probe and the gate are DELETED (the
 // inference they fed is what SW42-1 falsified), so there is no second construct to
-// be different FROM. The property that survives is the one the row was really
-// about, and it is asserted further below in F35-ALLOWLIST-GATE.
+// be different FROM and the row that asserted the pair (F35-ALLOWLIST-GATE) is
+// deleted with them: NO ROW OF THAT NAME EXISTS BELOW, and this note records the
+// deletion instead of pointing at it. The property the row was really about
+// survives in the tripwire rows themselves, which now always run.
 // THE POSITIVE HALF OF THE ALLOWLIST: a shape the walk DOES understand must
 // still be trusted, so the shipped CLI must still read the document the pattern
 // accepts and refuse it. The negative control below is the same mutated copy with
@@ -3253,16 +3335,23 @@ const NEGATED_SHORTHAND_LITERAL = '/^briefing-(' + R23_BS + 'd{4}-' + R23_BS + '
 // faked: WHAT THE ENGINE DID, measured by RUNNING the row machinery on each
 // witness tree and by RUNNING the whole f24 harness on it in a child process.
 //
-// THE CLAIM. With the tripwire gate deleted, the ONLY way a tripwire row can fail
-// to run is a valid HARDENING_PIN_REVISION declaration. So on ANY tree - the
-// shipped one, the four attack trees, or a tree with the allowlist REMOVED - a
-// no-declaration run of f24 must produce ZERO SKIP lines, and each tree must be
-// refused or fail LOUDLY. "The mutant with the allowlist removed goes RED" is the
-// no-declaration direction of DoD 2, built here rather than inferred.
+// THE CLAIM. With the tripwire gate deleted, the ONLY way one of the 27 GATED rows
+// of THIS FILE can fail to run is a valid HARDENING_PIN_REVISION declaration. So on
+// ANY tree - the shipped one, the four attack trees, or a tree with the allowlist
+// REMOVED - a no-declaration run of f24 must produce ZERO SKIP lines IN ITS GATED
+// ROWS, and each tree must be refused or fail LOUDLY. "The mutant with the allowlist
+// removed goes RED" is the no-declaration direction of DoD 2, built here rather than
+// inferred. The scope is the gated rows, not the whole suite: the ten unrelated
+// host/fixture skips are named in the skip-path note above.
 //
 // The four builders below are the two roles' own attack constructions, reduced to
-// the ONE edit that makes each an adversary. They are KEPT because this row USES
-// them; nothing in this file reads their text to decide whether a row may run.
+// the ONE edit that makes each an adversary. They are KEPT because ROWS USE them -
+// R23-STRUCTURAL-INVARIANT uses r23AllowlistRemovedSource (right below) and the five
+// witness builders above it, and R23-NO-SKIP-OUTSIDE-DECLARATION uses the four
+// attack-tree builders below (r31CallSiteShadowSource, r31ReassignedGateFnSource and
+// the two r31DecoyCarrierSource carriers). Round 31 wrote "this row USES them" for
+// all of them, which was imprecise; nothing in this file reads their text to decide
+// whether a row may run.
 // ===========================================================================
 /**
  * COPY THE WITNESS TREES' OWN EDIT ONTO A REAL TREE.
@@ -3322,10 +3411,24 @@ function runF24OnTree(t, label, treeSourceText) {
   // AND THE CHILD MUST NOT ITSELF SPAWN GRANDCHILDREN: this row is in the child too, and
   // without this the spawn recurses until the timeout (MEASURED: ETIMEDOUT at 300 s). The
   // guard is on the SPAWN only - every in-process leg below still runs in the child.
+  //
+  // ROUND 32: THE SWITCH IS NO LONGER THE EVIDENCE. The bare variable stood the two
+  // HIGH rows down (sweep 43 S43-1), so the harness also writes a MARKER into the root
+  // the child runs in, and the child stands a row down only when BOTH are present
+  // (R31_IS_SPAWNED_CHILD). A variable with no marker behind it FAILS the gated rows
+  // loudly. The marker is removed in the finally block, so no later measurement - not
+  // even a second call in the same test file - can see a stale one.
   childEnv.R31_CHILD_RUN = '1';
-  const r = spawnSync(process.execPath, ['--test', '--test-concurrency=1',
-    '--test-reporter=tap', 'tests/hardening-2026-10-11-f24.test.mjs'],
-  { encoding: 'utf8', cwd: root, timeout: 300_000, env: childEnv });
+  const markerPath = join(root, R31_CHILD_RUN_MARKER_NAME);
+  writeText(markerPath, R31_CHILD_RUN_MARKER_TEXT + String.fromCharCode(10));
+  let r;
+  try {
+    r = spawnSync(process.execPath, ['--test', '--test-concurrency=1',
+      '--test-reporter=tap', 'tests/hardening-2026-10-11-f24.test.mjs'],
+    { encoding: 'utf8', cwd: root, timeout: 300_000, env: childEnv });
+  } finally {
+    rmSync(markerPath, { force: true });
+  }
   if (r.error) throw r.error;
   const out = String(r.stdout || '') + String(r.stderr || '');
   assert.ok(/# (tests|pass|fail|skipped) /.test(out), label + ': the child run produced NO summary'
@@ -3916,7 +4019,6 @@ test('R23-STRUCTURAL-INVARIANT [HIGH, harness integrity]: with no declaration th
   for (const w of witnesses) {
     assert.equal(typeof w.src, 'string', w.name + ': the builder must return a source');
     assert.notEqual(w.src, shippedSrc, w.name + ': the tree must actually differ from the shipped bytes');
-    assert.doesNotThrow(() => new Function('return 0'), 'fixture premise: the row runs');
     // THE MEASURED FACT. Each tree's defining property is re-derived here, so a
     // later edit that made a tree stop being the adversary reddens THIS row.
     if (w.name.startsWith('S40-1')) {
@@ -3983,8 +4085,8 @@ test('R23-STRUCTURAL-INVARIANT [HIGH, harness integrity]: with no declaration th
       + ', recorded ' + upd.recorded + ', namedRefusal ' + named
       + ' -> the tripwire row would be ' + (named ? 'GREEN' : 'RED')
       + (named ? '' : (recorded ? ' (the construct was RECORDED - the F36-4 defect)' : ' (refused by the document guard, not by the derivation)')));
-    assert.doesNotMatch(upd.stderr, /\n\s+at\s/, w.name + ': no stack trace may reach the user');
-    assert.doesNotMatch(upd.stderr, /\n\s+at\s/, w.name + ': no stack trace may reach the user');
+    assert.doesNotMatch(upd.stderr, /\n\s+at\s/, w.name + ': no stack trace may reach the user'
+      + ' (round 32 deleted a byte-identical duplicate of this assertion, sweep 43 S43-5)');
   }
 
   // ---- (2) THE NO-DECLARATION DIRECTION, MEASURED TWO WAYS.
@@ -4014,29 +4116,33 @@ test('R23-STRUCTURAL-INVARIANT [HIGH, harness integrity]: with no declaration th
 
   // (2b) THE WHOLE HARNESS, IN A CHILD, WHERE A CHILD CAN BE RUN. `node --test` refuses
   // to run recursively inside a test file ('skipping running files', MEASURED), so the
-  // outer suite CANNOT nest one. The row therefore DISABLES this leg when it detects
-  // that nesting and reports it as NOT MEASURED here - which is honest, and is why
+  // outer suite CANNOT nest one. The row therefore DISABLES this leg when it IS a child
+  // run and reports it as NOT MEASURED here - which is honest, and is why
   // .hardening/fix-round-31-impl/log/ carries the same two runs made by hand. The leg
   // remains ACTIVE - and the claim below remains checkable - for any run of this file
   // outside a nested test runner.
-  const PARENT_IS_A_CHILD_RUN = process.env.R31_CHILD_RUN === '1';
-  const NOT_MEASURED = process.env.R31_DISABLE_CHILD_F24 === '1' || PARENT_IS_A_CHILD_RUN;
-  if (NOT_MEASURED) {
-    t.diagnostic('R31 (2b) NOT MEASURED in this process: '
-      + (PARENT_IS_A_CHILD_RUN ? 'this IS the child run (R31_CHILD_RUN=1)'
-        : 'R31_DISABLE_CHILD_F24=1 is set') + ', so the whole-harness leg is not re-run here.'
-      + ' (2a) above and the witness table ARE the in-process legs');
+  //
+  // ROUND 32: THE STAND-DOWN IS KEYED ON R31_IS_SPAWNED_CHILD - the switch AND the
+  // marker this harness wrote into this root - and NEVER on the bare variable, and the
+  // R31_DISABLE_CHILD_F24 override is DELETED (sweep 43 S43-1: with it set, this whole
+  // leg printed NOT MEASURED while the row was still 'ok'). A bare R31_CHILD_RUN=1 has
+  // already FAILED at the gate above, so it cannot reach this branch at all.
+  if (R31_IS_SPAWNED_CHILD) {
+    t.diagnostic('R31 (2b) NOT MEASURED in this process: this IS a child run this harness spawned ('
+      + R31_CHILD_RUN_MARKER_NAME + ' is present in ' + JSON.stringify(process.cwd()) + '), so the'
+      + ' whole-harness leg is not re-run here. (2a) above and the witness table ARE the in-process legs');
   } else {
     const head = runF24OnTree(t, 'HEAD', null);
-    assert.equal(head.skipped, 0, 'on the shipped tree with NO declaration no row may skip: the ONLY'
-      + ' skip path is a valid HARDENING_PIN_REVISION declaration, and none was set');
+    assert.equal(head.skipped, 0, 'on the shipped tree with NO declaration no GATED row of this file may'
+      + ' skip: the ONLY skip path is a valid HARDENING_PIN_REVISION declaration, and none was set.'
+      + ' The ten unrelated host/fixture skips are named in the skip-path note above.');
     assert.equal(head.notOk, 0, 'the shipped tree must be GREEN with no declaration');
     assert.equal(head.status, 0, 'and the run must exit 0');
 
     const mutant = runF24OnTree(t, 'allowlist-REMOVED (F36-4 reading restored)',
       r23AllowlistRemovedSource(shippedSrc));
-    assert.equal(mutant.skipped, 0, 'on a tree with the allowlist REMOVED no row may skip EITHER: the rows'
-      + ' RUN and go RED, which is the whole point of deleting the inference');
+    assert.equal(mutant.skipped, 0, 'on a tree with the allowlist REMOVED no GATED row may skip EITHER:'
+      + ' the rows RUN and go RED, which is the whole point of deleting the inference');
     assert.ok(mutant.notOk > 0, 'the allowlist-removed mutant must be RED - a tree whose walk accepts a'
       + ' construct it cannot enumerate must fail the tripwires. Observed notOk=' + mutant.notOk);
     assert.notEqual(mutant.status, 0, 'and the run must NOT exit 0');
@@ -4045,6 +4151,99 @@ test('R23-STRUCTURAL-INVARIANT [HIGH, harness integrity]: with no declaration th
       + ' exit=' + mutant.status);
   }
 });
+/**
+ * ROUND 32 - THE MISLOCATED-SUBSTITUTION TREE.
+ *
+ * The tree's LIVE declaration is INDENTED, so the line-anchored shape no longer
+ * matches it; a column-0 copy of the SAME line is parked in a block comment, where
+ * the shape DOES match it. r23PatternMatch returns that decoy, makePatternCopy
+ * splices the requested literal over the COMMENT, and the walk keeps its own
+ * declaration. So a substitution CAN miss the live declaration, and the control is
+ * the instrument that reports it - which is what makes the control falsifiable
+ * rather than decorative (verify F4 / sweep 43 S43-2, and the round-28 docblock's
+ * own promise: "show that the substitution control FAILS on a tree where the
+ * substitution misses").
+ *
+ * Both premises are asserted here, so a source whose declaration moved reddens this
+ * row by name instead of hollowing it.
+ */
+function r32MislocatedSubstitutionSource(src) {
+  const scan = () => new RegExp(R23_PATTERN_LINE_SHAPE.source, 'gm');
+  const matches = [...src.matchAll(scan())];
+  assert.equal(matches.length, 1, 'fixture premise: the source under test must carry exactly ONE line'
+    + ' matching ' + R23_PATTERN_LINE_SHAPE + ' for this builder to mislocate; observed '
+    + matches.length + ', which would redden this row rather than hollow it');
+  const live = matches[0][0];
+  const at = matches[0].index;
+  const decoy = '/* DECOY (round 32): the shape matches HERE, inside a comment. The LIVE declaration is'
+    + ' the INDENTED line below, which the shape cannot see.' + String.fromCharCode(10)
+    + live + String.fromCharCode(10) + '*/' + String.fromCharCode(10) + '  ';
+  const built = src.slice(0, at) + decoy + live + src.slice(at + live.length);
+  const after = [...built.matchAll(scan())];
+  assert.equal(after.length, 1, 'fixture premise: after the rewrite exactly ONE line may still match the'
+    + ' shape, and it must be the DECOY. Observed ' + after.length);
+  assert.ok(built.slice(after[0].index + live.length).startsWith(String.fromCharCode(10) + '*/'),
+    'fixture premise: the unique shape match must be the decoy INSIDE the comment block - that is what'
+    + ' makes the splice miss the live declaration');
+  assert.notEqual(built, src, 'fixture premise: the mislocation rewrite must land');
+  return built;
+}
+// ===========================================================================
+// ROUND 32 - THE SUBSTITUTION CONTROL, RESTORED AS A ROW THAT CAN FAIL.
+//
+// ROUND 31 DELETED THIS ROW AND KEPT ITS MACHINERY UNCALLED. The sentence "THE
+// CONTROL IS A ROW NOW" stayed in the file above the dead code, and DoD item 8
+// ("prove your controls CAN fail") had no witness for it (verify F4, sweep 43
+// S43-2). What is restored here is exactly the two behavioural legs round 30
+// asserted - the control IS reached on the tree under test, and it is NOT reached
+// when the SHIPPED pattern is substituted for it - plus leg (iii): the control is
+// NOT reached on a tree whose unique shape match is a decoy, i.e. it reports a
+// substitution that MISSES the live declaration. A control that could not report
+// that would be the defect this run keeps finding.
+//
+// NOT RESTORED, AND NOT NEEDED: round 30's r23AllowlistState()/R23_GATE_PRESENT/
+// r23EngineDefaultParam legs. That state machine is deleted with the inference it
+// served, so this row gates NOTHING, reads no gate verdict and can only change its
+// own colour. It is deliberately NOT behind r23AllowlistGate: it is about the
+// harness's own substitution machinery on the source under test, so it must run on
+// the archived legs too, where it is the only witness that the splice still lands.
+// ===========================================================================
+test('R23-SUBSTITUTION-CONTROL-NEGATIVE-CONTROL [HIGH, harness integrity]: the substitution control is'
+  + ' REACHED on the tree under test, is NOT reached when the shipped pattern is substituted for it, and'
+  + ' is NOT reached on a tree whose unique shape match is a decoy - so it can FAIL, which is the only'
+  + ' reason it is kept', (t) => {
+  const live = r23RunSubstitutionControl(t);
+  assert.equal(live.reached, true, 'leg (i): the control must be REACHED on the tree under test, or the'
+    + ' per-row substitution the tripwires depend on has stopped landing on the LIVE declaration. '
+    + r23ControlDetail(live));
+  assert.equal(live.observed.recorded, false, 'leg (i): the control run must not record');
+
+  const shipped = r23RunSubstitutionControl(t, { literal: R23_SHIPPED_DECLARATION });
+  assert.equal(shipped.reached, false, 'leg (ii): with the SHIPPED pattern substituted the old-date'
+    + ' document is history again and the control must NOT be reached - otherwise the control would be'
+    + ' answering the LAYOUT and not the pattern, and a control that cannot fail is the defect this run'
+    + ' keeps finding. ' + r23ControlDetail(shipped));
+  assert.equal(shipped.observed.status, 0, 'leg (ii): the run must RECORD under the shipped pattern.'
+    + ' Observed exit ' + shipped.observed.status);
+  assert.equal(shipped.observed.recorded, true, 'leg (ii): the run must WRITE the state under the shipped'
+    + ' pattern');
+
+  // LEG (iii) - THE FAILURE THE CONTROL EXISTS TO REPORT, MEASURED.
+  const shippedSrc = readFileSync(join(SKILL_ROOT, 'scripts', 'update-state.mjs'), 'utf8');
+  const mislocated = r32MislocatedSubstitutionSource(shippedSrc);
+  const missed = r23RunSubstitutionControl(t, { sourceText: mislocated });
+  assert.equal(missed.reached, false, 'leg (iii): on a tree whose unique shape match is NOT the live'
+    + ' declaration the control must report NOT REACHED - the splice landed on a decoy, so the walk kept'
+    + ' its own declaration. If this leg ever answers REACHED, the control has stopped being able to'
+    + ' report a mislocated substitution. ' + r23ControlDetail(missed));
+  assert.equal(missed.observed.status, 0, 'leg (iii): the walk keeps its own declaration, so the old-date'
+    + ' document is skipped as history and the run RECORDS. Observed exit ' + missed.observed.status);
+  assert.equal(missed.observed.recorded, true, 'leg (iii): and the state is WRITTEN');
+  t.diagnostic('R23-SUBSTITUTION-CONTROL legs: live=' + live.reached + ' shipped=' + shipped.reached
+    + ' mislocated=' + missed.reached + ' -> the control answers the PATTERN it is given, and it FAILS'
+    + ' when the splice misses the live declaration');
+});
+
 
 // ===========================================================================
 // ROUND 30 - THE CANONICAL SPELLINGS ARE PINNED TO THE SHIPPED BYTES.
@@ -4073,8 +4272,10 @@ test('R23-STRUCTURAL-INVARIANT [HIGH, harness integrity]: with no declaration th
 //
 // Every tree below was ADMITTED by the deleted gate and made some or all of the
 // tripwire rows SKIP at exit 0. The claim this row tests is the round's central
-// one: with the inference gone and no declaration set, NO ROW CAN SKIP. Each tree
-// is built here from the shipped bytes and run through the WHOLE f24 harness in a
+// one: with the inference gone and no declaration set, NO GATED ROW OF THIS FILE
+// CAN SKIP - the ten unrelated host/fixture skips of the rest of the suite are
+// named in the skip-path note above and are not this row's subject. Each tree is
+// built here from the shipped bytes and run through the WHOLE f24 harness in a
 // child process, and the assertion is about the TAP output's own arithmetic - zero
 // skip lines - plus the fact that the tree is REFUSED (red rows), not tolerated.
 //
@@ -4191,8 +4392,15 @@ test('R23-NO-SKIP-OUTSIDE-DECLARATION [HIGH, harness integrity]: the trees that 
   if (!r23AllowlistGate(t, 'R23-NO-SKIP-OUTSIDE-DECLARATION')) return;
   // A CHILD RUN DOES NOT RE-RUN THE CHILD LEGS (they would recurse); it still runs its own
   // witness legs in process, and the parent's replay of THIS tree is what this guard skips.
-  if (process.env.R31_CHILD_RUN === '1') {
-    t.diagnostic('R31-NO-SKIP: not re-run inside a child harness (R31_CHILD_RUN=1)');
+  //
+  // ROUND 32: THE STAND-DOWN IS KEYED ON R31_IS_SPAWNED_CHILD - the switch AND the marker
+  // file this harness wrote into this root - and NEVER on the bare variable. A hand-set
+  // R31_CHILD_RUN=1 has already FAILED this row at the gate above, so it can no longer turn
+  // this row GREEN. That is the exact fail-open sweep 43 measured (S43-1): round 31's own
+  // driver set the bare variable and reported one red row fewer than the committed harness.
+  if (R31_IS_SPAWNED_CHILD) {
+    t.diagnostic('R31-NO-SKIP: not re-run inside a child harness this harness spawned ('
+      + R31_CHILD_RUN_MARKER_NAME + ' is present in ' + JSON.stringify(process.cwd()) + ')');
     return;
   }
   const shippedSrc = readFileSync(join(SKILL_ROOT, 'scripts', 'update-state.mjs'), 'utf8');
@@ -4205,9 +4413,9 @@ test('R23-NO-SKIP-OUTSIDE-DECLARATION [HIGH, harness integrity]: the trees that 
   for (const tree of trees) {
     assert.notEqual(tree.src, shippedSrc, tree.name + ': the tree must differ from the shipped bytes');
     const run = runF24OnTree(t, 'R31-NO-SKIP ' + tree.name, tree.src);
-    assert.equal(run.skipped, 0, tree.name + ': with NO declaration no row may skip. The ONLY skip path'
-      + ' is a valid HARDENING_PIN_REVISION declaration, and none was set. A single skip line means an'
-      + ' inference about the tree has come back.');
+    assert.equal(run.skipped, 0, tree.name + ': with NO declaration no GATED row of f24 may skip. The'
+      + ' ONLY skip path is a valid HARDENING_PIN_REVISION declaration, and none was set. A single skip'
+      + ' line means an inference about the tree has come back.');
     assert.ok(run.notOk > 0, tree.name + ': the tree must be RED - it is refused or its rows fail, never'
       + ' tolerated. Observed notOk=' + run.notOk);
     assert.notEqual(run.status, 0, tree.name + ': and the harness run must not exit 0');
@@ -4215,6 +4423,98 @@ test('R23-NO-SKIP-OUTSIDE-DECLARATION [HIGH, harness integrity]: the trees that 
       + ' exit=' + run.status);
   }
 });
+// ===========================================================================
+// ROUND 32 - THE RECURSION GUARD IS ITSELF MEASURED.
+//
+// A guard that changes a row's verdict must be validated, and an assertion that
+// cannot fail is a defect. This row validates the round-32 switch in BOTH
+// directions, so the S43-1 mechanism cannot return silently: a bare
+// R31_CHILD_RUN=1 must FAIL a gated row LOUDLY (never 'ok'), and the SAME switch
+// with the marker the harness writes must still be a legitimate child run.
+// ===========================================================================
+test('R31-CHILD-SWITCH-UNBACKED [HIGH, harness integrity]: a hand-set R31_CHILD_RUN=1 FAILS a gated row'
+  + ' instead of standing it down, and the same switch WITH the harness marker is still a child run',
+  (t) => {
+    // DELIBERATELY NOT GATED, unlike the 27 tripwire rows. This row is about the
+    // HARNESS's own recursion guard, not about the revision under test, so it runs on
+    // every tree including the declared archived legs (where it also passes), and it
+    // cannot stand anything down. Gating it would have added one skip to each archived
+    // leg and moved the historic 28 for no benefit.
+    //
+    // (1) THIS PROCESS. In a top-level run there is no switch at all; in a child the
+    // harness spawned there is one AND a marker. Either way the guard must report NO
+    // error, or every gated row above it would already have failed.
+    assert.equal(R31_CHILD_RUN_ERROR, null, 'the guard must report NO error in a process that reached'
+      + ' this row. Observed: ' + R31_CHILD_RUN_ERROR);
+    assert.equal(R31_IS_SPAWNED_CHILD, R31_CHILD_RUN_SWITCH, 'the switch and the marker must agree:'
+      + ' R31_IS_SPAWNED_CHILD is true exactly when this harness wrote ' + R31_CHILD_RUN_MARKER_NAME
+      + ' into this root');
+    if (!R31_CHILD_RUN_SWITCH) {
+      assert.equal(process.env.R31_CHILD_RUN, undefined, 'a top-level run must carry NO R31_CHILD_RUN:'
+        + ' observed ' + JSON.stringify(process.env.R31_CHILD_RUN));
+    }
+
+    // A COMPLETE, MARKER-FREE COPY of the tree the child needs (the f24 file reads
+    // SKILL.md and the shipped example at load time). Only the six entries below are
+    // copied and the marker is never one of them, so each child root starts with none.
+    const buildChildRoot = () => {
+      const root = tempDir(t, 'dnb-r32-switch-');
+      for (const d of ['scripts', 'tests', 'briefings', 'examples', 'reference']) {
+        cpSync(join(SKILL_ROOT, d), join(root, d), { recursive: true });
+      }
+      for (const file of ['SKILL.md', 'README.md']) cpSync(join(SKILL_ROOT, file), join(root, file));
+      return root;
+    };
+    const childEnv = { ...process.env };
+    delete childEnv.NODE_TEST_CONTEXT;
+    delete childEnv.HARDENING_PIN_REVISION;
+    childEnv.R31_CHILD_RUN = '1';
+    const runChild = (root) => {
+      const r = spawnSync(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=tap',
+        '--test-name-pattern=R23-NO-SKIP-OUTSIDE-DECLARATION', 'tests/hardening-2026-10-11-f24.test.mjs'],
+      { encoding: 'utf8', cwd: root, timeout: 300_000, env: childEnv });
+      if (r.error) throw r.error;
+      const out = String(r.stdout || '') + String(r.stderr || '');
+      assert.ok(/# (tests|pass|fail) /.test(out), 'the child run produced NO summary line, so it measured'
+        + ' NOTHING (the nested-node:test failure mode). out: ' + JSON.stringify(out.slice(0, 300)));
+      return { status: r.status, out, notOk: (out.match(/^not ok /gm) || []).length,
+        skips: (out.match(/^# SKIP|^ok [0-9]+ - .*# SKIP/gm) || []).length };
+    };
+
+    // (2) THE COUNTERFACTUAL THAT MATTERS: the identical file, carrying the switch
+    // and NOT the marker, must go RED with the guard's own message. Round 31 measured
+    // 'ok 1' with exit 0 here - that is sweep 43's reproduction A.
+    const unbacked = runChild(buildChildRoot());
+    t.diagnostic('R31 unbacked-switch child: exit=' + unbacked.status + ' notOk=' + unbacked.notOk
+      + ' skipLines=' + unbacked.skips + ' :: '
+      + (unbacked.out.match(/^# (tests|pass|fail|skipped) .*$/gm) || []).join(' | '));
+    assert.equal(unbacked.notOk, 1, 'the ONE gated row the pattern selects must FAIL when the switch has'
+      + ' no marker behind it. A passing row here IS the sweep-43 fail-open. TAP: '
+      + JSON.stringify(unbacked.out.slice(0, 400)));
+    assert.notEqual(unbacked.status, 0, 'and the unbacked child must not exit 0');
+    assert.equal(unbacked.skips, 0, 'and it must FAIL LOUDLY rather than skip or stand the row down');
+    assert.match(unbacked.out, /R31_CHILD_RUN=1 is set, but/, 'the failure must carry the guard message'
+      + ' itself, so a reader can see WHY. TAP: ' + JSON.stringify(unbacked.out.slice(0, 700)));
+
+    // (3) AND THE OTHER DIRECTION: the same switch WITH the marker is a legitimate
+    // child run - the recursion stand-down is reported as a diagnostic and the row
+    // still passes. Without this leg the guard could be "always red", which would
+    // break the harness it protects.
+    const backedRoot = buildChildRoot();
+    writeText(join(backedRoot, R31_CHILD_RUN_MARKER_NAME),
+      R31_CHILD_RUN_MARKER_TEXT + String.fromCharCode(10));
+    const backed = runChild(backedRoot);
+    t.diagnostic('R31 marker-backed-switch child: exit=' + backed.status + ' notOk=' + backed.notOk
+      + ' skipLines=' + backed.skips);
+    assert.equal(backed.notOk, 0, 'with the harness marker present the same switch is a legitimate child'
+      + ' run and the row must PASS. TAP: ' + JSON.stringify(backed.out.slice(0, 400)));
+    assert.equal(backed.status, 0, 'and that child must exit 0');
+    assert.equal(backed.skips, 0, 'and it must not skip: the recursion guard is a diagnostic here, not a'
+      + ' TAP skip');
+    assert.match(backed.out, /not re-run inside a child harness/, 'and it must SAY that it stood the'
+      + ' child leg down, so a reader can tell the suppression from a silent pass. TAP: '
+      + JSON.stringify(backed.out.slice(0, 700)));
+  });
 test('R30-CANONICAL-SPELLING [HIGH, harness integrity]: the declaration line the harness substitutes is'
   + ' pinned to the shipped bytes, so a drift reddens HERE instead of failing every tripwire row', (t) => {
   const shippedSrc = readFileSync(join(SKILL_ROOT, 'scripts', 'update-state.mjs'), 'utf8');

@@ -76,7 +76,7 @@ import {
   chmodSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { SKILL_ROOT } from "./helpers.mjs";
+import { SKILL_ROOT, withOrphanSweep } from "./helpers.mjs";
 import { state } from "./fixtures.mjs";
 import { gateVerdict } from "../scripts/lib/sections.mjs";
 
@@ -252,13 +252,19 @@ function runUpdate(run, { date = RUN_DATE, timeout = 20_000 } = {}) {
 // stderr, for all three tools; fixed: exit 2 in well under a second.
 // ===========================================================================
 
-test("F-1: a FIFO at --out is refused by every documented writer instead of blocking for ever", { skip: !MKFIFO }, () => {
+test("F-1: a FIFO at --out is refused by every documented writer instead of blocking for ever", { skip: !MKFIFO }, (t) => {
+  // ROUND 29 (S40-3): the fetch-page arm is KILLED by the 8 s cap on purpose - a
+  // SIGKILLed child never runs fetch-page's own finally, so its scratch directory is
+  // swept here rather than left in os.tmpdir(). MEASURED before: 3 such directories
+  // per full suite run from this row.
+  return withOrphanSweep(t, "F-1 FIFO", () => {
   const dir = scratchDir("g20-f1-fifo");
   for (const [script, argsOf] of WRITERS) {
     const fifo = join(dir, script + ".fifo");
     execFileSync("mkfifo", [fifo]);
     assertFifoRefused(spawnCli(script, argsOf(fifo), { timeout: 8_000 }), fifo, script + " --out <fifo>");
   }
+  });
 });
 
 test("F-1: a regular --out still exits 0 and writes the byte count the baseline revision wrote", async (t) => {

@@ -55,10 +55,12 @@
 // attempt; in fact the large majority are refusals by name or rows that do not
 // compile, so the zero is a statement about the EXERCISED rows only.
 //
-// RUN: node tests/tools/widened-fuzz.mjs [out.json]   (exit 1 if any short list exists)
+// RUN: node tests/tools/widened-fuzz.mjs [out.json]   (exit 1 if any short list exists, or
+//      if either positive control cannot be shown to reach the engine - round 29)
 import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -127,11 +129,26 @@ function uniqueDeclarationMatch(sourceText) {
 // it; a mismatch is a HARNESS error and the tool EXITS 1 rather than publishing
 // numbers about a pattern that is not shipped.
 //
-// THE NEGATIVE CONTROL IS IN THE TOOL, not only in a log: the same assertion is
-// driven below over a SYNTHETIC LF-split decoy source built from the shipped text,
-// and the run FAILS if the control does not refuse it. A control that could not
-// fail would be the defect class this round exists for.
+// ROUND 29 (S40-2) - AND IT READS THE WALK TOO, BECAUSE THE DECLARATION ALONE IS
+// NOT WHAT THIS TOOL MEASURES. The declaration pair says which PATTERN is shipped;
+// the fuzz calls briefingNameSpellings, and sweep 40 showed the two can come apart:
+// ONE statement before main() -
+//   briefingNameSpellings = function (runDate, pattern) { return ["briefing-" + runDate + ".dead"]; };
+// - left this tool at EXIT 0, banner POSITIVE CONTROL OK, with totals byte-identical
+// to HEAD (36127 / 1049 / 236 / 0), because the declaration was untouched. The SAME
+// inserted statement therefore also writes String(briefingNameSpellings) to stderr,
+// and the control refuses unless the function the engine calls is the function
+// sliced out of this source. What is verified is now exactly what the banner says:
+// the sliced DECLARATION and the sliced WALK are both the engine's.
+//
+// THE NEGATIVE CONTROLS ARE IN THE TOOL, not only in a log: the same assertion is
+// driven below over (a) a SYNTHETIC LF-split decoy source and (b) a SYNTHETIC
+// source that reassigns the walk before main(), and the run FAILS if the control
+// does not refuse each one - asserting for (b) that the refusal names the WALK and
+// not the declaration, so the second leg cannot masquerade as the first. A control
+// that could not fail would be the defect class this round exists for.
 const CONTROL_MARK = 'R28-WIDENED-FUZZ-LIVE-DECLARATION=';
+const WALK_MARK = 'R29-WIDENED-FUZZ-LIVE-WALK=';
 
 /** What the ENGINE evaluates for DATED_BRIEFING_NAME in sourceText, via a scratch copy. */
 function liveDeclarationPair(sourceText, label) {
@@ -144,21 +161,47 @@ function liveDeclarationPair(sourceText, label) {
       + ' under test, so it cannot read the LIVE DATED_BRIEFING_NAME. That is a failure of this tool\'s own'
       + ' control, never a finding about the source.');
   }
+  // S40-2 (round 29): THE SAME RUN ALSO REPORTS THE WALK. The declaration pair alone
+  // verifies what DATED_BRIEFING_NAME evaluates to; it says nothing about
+  // briefingNameSpellings, which is the function that DOES the work and the one
+  // this tool fuzzes. A single statement before main() -
+  // 'briefingNameSpellings = function (runDate, pattern) { return ["briefing-" + runDate
+  // + ".dead"]; };' - leaves the declaration check passing while the engine calls a
+  // different function: MEASURED (sweep 40, scratch/tree-reassign) EXIT 0, banner
+  // POSITIVE CONTROL OK, totals byte-identical to HEAD. The digest below closes it.
+  const LF_JSON = JSON.stringify(String.fromCharCode(10));
   const code = 'process.stderr.write(' + JSON.stringify(CONTROL_MARK)
-    + ' + JSON.stringify([DATED_BRIEFING_NAME.source, DATED_BRIEFING_NAME.flags]) + '
-    + JSON.stringify(String.fromCharCode(10)) + ');';
+    + ' + JSON.stringify([DATED_BRIEFING_NAME.source, DATED_BRIEFING_NAME.flags]) + ' + LF_JSON + ');'
+    + 'process.stderr.write(' + JSON.stringify(WALK_MARK)
+    + ' + JSON.stringify(String(briefingNameSpellings)) + ' + LF_JSON + ');';
   const scriptPath = join(root, 'scripts', 'update-state.mjs');
   writeFileSync(scriptPath, sourceText.slice(0, at) + String.fromCharCode(10) + code + sourceText.slice(at));
   const r = spawnSync(process.execPath, [scriptPath], { encoding: 'utf8', cwd: root, timeout: 30_000 });
   if (r.error) throw r.error;
-  const line = (r.stderr || '').split(String.fromCharCode(10)).find((l) => l.startsWith(CONTROL_MARK));
+  const lines = String(r.stderr || '').split(String.fromCharCode(10));
+  const line = lines.find((l) => l.startsWith(CONTROL_MARK));
   if (!line) {
     throw new Error(label + ': the control run did not report the LIVE DATED_BRIEFING_NAME (exit '
       + r.status + ', stderr: ' + JSON.stringify(String(r.stderr || '').slice(0, 300)) + '). The scratch copy'
       + ' did not reach the statement this tool inserts before main(), so the control could not run. That is'
       + ' a failure of this tool\'s own control, never a finding about the source.');
   }
-  return JSON.parse(line.slice(CONTROL_MARK.length));
+  const walkLine = lines.find((l) => l.startsWith(WALK_MARK));
+  if (!walkLine) {
+    throw new Error(label + ': the control run did not report the LIVE briefingNameSpellings (exit '
+      + r.status + ', stderr: ' + JSON.stringify(String(r.stderr || '').slice(0, 300)) + '). The scratch copy'
+      + ' did not reach the second statement this tool inserts before main(), so the WALK control could not'
+      + ' run. That is a failure of this tool\'s own control, never a finding about the source.');
+  }
+  // The walk text is written as a JSON string literal (JSON.stringify of the
+  // function's own source), so it is PARSED back here: slicing the marker alone
+  // would compare a raw source against its escaped spelling and refuse EVERY
+  // source, which is exactly the kind of always-firing control this round exists
+  // to avoid. The instrument is double-checked by the negative controls below.
+  return {
+    declaration: JSON.parse(line.slice(CONTROL_MARK.length)),
+    walk: JSON.parse(walkLine.slice(WALK_MARK.length)),
+  };
 }
 
 /** The pair this tool builds from the line it sliced - what it is about to fuzz against. */
@@ -171,17 +214,35 @@ function slicedDeclaration(sourceText) {
   return { built, match };
 }
 
-/** THE CONTROL: refuse unless the sliced declaration IS the one the engine evaluates. */
+/** THE CONTROL: refuse unless the sliced declaration AND the sliced walk are the
+ *  two things the engine actually evaluates. */
 function assertSliceIsLive(sourceText, label) {
   const { built } = slicedDeclaration(sourceText);
   const live = liveDeclarationPair(sourceText, label);
   const sliced = [built.DATED_BRIEFING_NAME.source, built.DATED_BRIEFING_NAME.flags];
-  if (sliced[0] !== live[0] || sliced[1] !== live[1]) {
+  if (sliced[0] !== live.declaration[0] || sliced[1] !== live.declaration[1]) {
     throw new Error(label + ': POSITIVE CONTROL FAILED - the declaration this tool slices is NOT the one'
       + ' the shipped module evaluates, so any number it reports would describe a pattern that is not'
-      + ' shipped. Sliced: ' + JSON.stringify(sliced) + '; evaluated: ' + JSON.stringify(live) + '. The'
-      + ' unique line matching ' + DATED_LINE_SHAPE + ' is therefore not the LIVE declaration: the source'
-      + ' spells it in a way the shape cannot locate while another line matches the shape.');
+      + ' shipped. Sliced: ' + JSON.stringify(sliced) + '; evaluated: ' + JSON.stringify(live.declaration)
+      + '. The unique line matching ' + DATED_LINE_SHAPE + ' is therefore not the LIVE declaration: the'
+      + ' source spells it in a way the shape cannot locate while another line matches the shape.');
+  }
+  // S40-2 (round 29): THE WALK IS CHECKED TOO. The declaration pair above is
+  // about the pattern; this is about the function the pattern is handed to. The
+  // tool fuzzes the walk SLICED out of this source, so it must refuse unless the
+  // engine calls the SAME function - compared by the source text of the function
+  // object itself, which an assignment of any spelling (before main(), inside a
+  // module, through a second binding) changes while the declaration pair stays
+  // identical. MEASURED before this check on sweep 40's reassign tree: EXIT 0,
+  // banner POSITIVE CONTROL OK, totals byte-identical to HEAD.
+  const slicedWalk = String(built.briefingNameSpellings);
+  if (slicedWalk !== live.walk) {
+    throw new Error(label + ': WALK CONTROL FAILED - the briefingNameSpellings this tool SLICES from the'
+      + ' source is not the function the engine actually calls, so every number it reports would describe a'
+      + ' walk the module no longer runs. Sliced walk (first 160 chars): '
+      + JSON.stringify(slicedWalk.slice(0, 160)) + '; evaluated walk (first 160 chars): '
+      + JSON.stringify(live.walk.slice(0, 160)) + '. The source assigns briefingNameSpellings after the walk'
+      + ' slice, or defines it somewhere the slice does not reach.');
   }
   return built;
 }
@@ -211,16 +272,17 @@ const decoySource = lfSplitDecoySource(shipped,
   + BS_FWD + '.qq$/;');
 let controlRefusedTheDecoy = false;
 let decoyRefusal = '';
+const CONTROL_REFUSALS = ['POSITIVE CONTROL FAILED', 'WALK CONTROL FAILED'];
 try {
   assertSliceIsLive(decoySource, 'the synthetic LF-split decoy tree');
 } catch (err) {
-  // ONLY the control's own refusal counts. Any other throw (a moved slice boundary,
+  // ONLY a control's own refusal counts. Any other throw (a moved slice boundary,
   // a spawn fault, a SyntaxError in the synthetic tree) is a failure of this tool,
   // and treating it as "the control refused the decoy" would make the negative
   // control vacuous - which is exactly what this run keeps finding.
   const msg = String((err && err.message) || err);
-  if (!msg.includes('POSITIVE CONTROL FAILED')) {
-    throw new Error('the negative-control leg threw for a reason that is NOT the control\'s own refusal,'
+  if (!CONTROL_REFUSALS.some((r) => msg.includes(r))) {
+    throw new Error('the negative-control leg threw for a reason that is NOT a control\'s own refusal,'
       + ' so it proves nothing: ' + msg);
   }
   controlRefusedTheDecoy = true;
@@ -231,8 +293,56 @@ if (!controlRefusedTheDecoy) {
     + ' across a LINE FEED and whose unique shape match is a decoy carrying a DIFFERENT pattern. A control'
     + ' that cannot fail is the defect this tool exists to avoid, so this run refuses to continue.');
 }
+
+// ---- THE SECOND NEGATIVE CONTROL: THE WALK ONE CAN FAIL TOO (round 29, S40-2) ----
+// Sweep 40's tree-reassign is the shipped source plus ONE statement immediately
+// before the module's own main():
+//
+//   briefingNameSpellings = function (runDate, pattern) { return ["briefing-" + runDate + ".dead"]; };
+//
+// The DECLARATION pair is untouched, so the declaration control passes; only the
+// function the engine calls differs. MEASURED before this round: EXIT 0, banner
+// POSITIVE CONTROL OK, totals byte-identical to HEAD (36127 / 1049 / 236 / 0). The
+// leg below asserts the tool now REFUSES that tree, and - the discriminator that
+// makes it a control for the WALK and not a second copy of the decoy leg - that
+// the refusal names the WALK and NOT the declaration.
+const REASSIGN_MARK = 'briefingNameSpellings = function (runDate, pattern) {'
+  + ' return ["briefing-" + runDate + ".dead"]; };';
+const reassignSource = (() => {
+  const at = shipped.lastIndexOf(String.fromCharCode(10) + 'main();');
+  if (at < 0) {
+    throw new Error('this tool cannot site the module\'s own main() invocation in the shipped source, so it'
+      + ' cannot build the walk negative control. That is a failure of this tool, never of the source.');
+  }
+  return shipped.slice(0, at) + String.fromCharCode(10) + REASSIGN_MARK + shipped.slice(at);
+})();
+let walkControlRefused = false;
+let walkRefusal = '';
+try {
+  assertSliceIsLive(reassignSource, 'the synthetic reassigned-walk tree');
+} catch (err) {
+  const msg = String((err && err.message) || err);
+  if (!msg.includes('WALK CONTROL FAILED')) {
+    throw new Error('the WALK negative-control leg threw for a reason that is NOT the walk control\'s own'
+      + ' refusal, so it proves nothing about the walk: ' + msg);
+  }
+  if (msg.includes('POSITIVE CONTROL FAILED')) {
+    throw new Error('the WALK negative-control leg was refused by the DECLARATION control, which would make'
+      + ' it a second copy of the decoy leg and not evidence that the walk is checked at all: ' + msg);
+  }
+  walkControlRefused = true;
+  walkRefusal = msg;
+}
+if (!walkControlRefused) {
+  throw new Error('THE WALK CONTROL IS VACUOUS: it accepted a tree that reassigns briefingNameSpellings'
+    + ' before main() to a function returning ["briefing-<date>.dead"], so every number this tool would'
+    + ' report describes a walk the module no longer calls. Sweep 40 measured that tree at EXIT 0 with a'
+    + ' POSITIVE CONTROL OK banner.');
+}
 console.log('POSITIVE CONTROL OK: the sliced declaration is the one the shipped module evaluates, and the'
-  + ' control REFUSED the unique-but-non-live LF-split decoy match with: ' + decoyRefusal.slice(0, 160));
+  + ' control REFUSED the unique-but-non-live LF-split decoy match with: ' + decoyRefusal.slice(0, 140));
+console.log('WALK CONTROL OK: the sliced briefingNameSpellings is the function the engine calls, and the'
+  + ' control REFUSED the reassigned-walk tree with: ' + walkRefusal.slice(0, 140));
 
 const BS = String.fromCharCode(92);
 const DATE = [40, 92, 100, 123, 52, 125, 45, 92, 100, 123, 50, 125, 45, 92, 100, 123, 50, 125, 41]

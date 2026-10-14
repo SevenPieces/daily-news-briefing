@@ -295,9 +295,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SKILL_ROOT, runScript, tempDir, writeJson, writeText } from "./helpers.mjs";
+import { cleanupTrackedTempDirs, SKILL_ROOT, runScript, sweepChildTempDirs, tempDir, trackedTempDirs,
+  writeJson, writeText } from "./helpers.mjs";
 import { state } from "./fixtures.mjs";
 import { gateVerdict, readHeading } from "../scripts/lib/sections.mjs";
 
@@ -2314,6 +2316,254 @@ test("F33-1-CONTROL [LOW, boundary]: the same two layouts with a container NOT n
  */
 const R23_PATTERN_LINE_SHAPE = /^const DATED_BRIEFING_NAME[ \t]*=[ \t]*[^\n\r\u2028\u2029]*;[ \t]*(?:\/\/[^\n\r\u2028\u2029]*)?$/m;
 
+// ===========================================================================
+// ROUND 29 - THE STRUCTURAL INVARIANT ON THE INPUT SOURCE (S40-1 / V28-1).
+//
+// WHAT ROUND 28 LEFT OPEN, AND WHY NO FURTHER HEURISTIC CLOSES IT. Round 28's
+// control is a USE-SITE reading: it asks dateInName() whether the substituted
+// declaration reached the walk, and it answered correctly on every tree that
+// round had seen. Sweep 40 and the independent verification of 8be00cc then
+// built the tree it cannot see, and BOTH reported the same fail-open:
+//
+//   * the MODULE-scope declaration is split across a LINE FEED, so the shape
+//     cannot locate it, and
+//   * a column-0 SHADOW 'const DATED_BRIEFING_NAME = ...' at the top of
+//     dateInName() is then the UNIQUE shape match.
+//
+// makePatternCopy splices over the shadow. The control's use site (dateInName)
+// reads the substitute and FIRES TRUTHFULLY; the probe's use site
+// (briefingNameSpellings' DEFAULT PARAMETER = the module-scope binding) is
+// untouched, so the derivation still succeeds and the probe answers UNREFUSED.
+// MEASURED by sweep 40 on the round-28 harness: no pin 121/94/27/0 at EXIT 1;
+// HARDENING_PIN_REVISION=d76c04d 121/94/0/27 at EXIT 0 with ZERO red rows and
+// ZERO HARNESS-ERROR - 27 real gated failures became 27 TAP SKIPs. The control
+// was never consulted on the binding that decides the answer.
+//
+// THE FIX IS AN INVARIANT ON THE INPUT, NOT ANOTHER HEURISTIC. Any further
+// enumeration of "use sites" or of "spellings the live declaration might carry"
+// only moves the hole, because the question is not which line LOOKS like the
+// declaration but WHICH BINDING THE ENGINE EVALUATES. Before ANY source is
+// substituted, r23AssertSubstitutableSource() requires ALL of:
+//
+//   (1) EXACTLY ONE binding of DATED_BRIEFING_NAME IN THE WHOLE SOURCE - the
+//       count below, at any column and in any scope. More than one binding is a
+//       HARNESS ERROR, because the probe and a control can then resolve
+//       DIFFERENT bindings and no single substitution can reach both. This is
+//       the rule that catches the S40-1 shadow tree: the module declaration and
+//       the shadow are two bindings.
+//   (2) The shape-located line must PARSE to the intended literal. The line is
+//       read with the SAME split makePatternCopy uses to build the substitute
+//       (r23LiteralPattern), so 'the shape located a declaration' and 'the
+//       harness knows what value it is writing' are one fact and not two. A line
+//       the shape matched but the engine would not evaluate as that regex - the
+//       round-27 'swallows up to the last ;' tolerance, say - is refused HERE.
+//   (3) THE ENGINE-EVALUATED MODULE VALUE OF DATED_BRIEFING_NAME MUST EQUAL THE
+//       INTENDED LITERAL. This is the check that survives an LF-split
+//       declaration, because the EVALUATED value - not the located line - is
+//       what briefingNameSpellings' default parameter actually reads. It is read
+//       the way tests/tools/widened-fuzz.mjs reads it: a scratch copy of
+//       scripts/ with one statement inserted before the module's own main()
+//       that prints .source and .flags, then a comparison. A copy that does not
+//       compile, or whose main() cannot be sited, is a failure of THIS HARNESS
+//       and never a finding about the tree.
+//
+// (1) and (3) are not redundant with each other, and the shadow tree is the
+// witness: on it (3) PASSES (the shadow's value and the module binding's value
+// are the same pattern, which is why the tree's CLI behaviour is HEAD's) and
+// only (1) fails. Conversely a tree that re-assigns the ONE binding to another
+// value before main() satisfies (1) and fails (3). (2) is what ties the splice
+// index to the value the harness believes it is writing.
+//
+// ANY violation raises R23HarnessError, which r23AllowlistState() turns into
+// HARNESS-ERROR. r23AllowlistGate() evaluates HARNESS-ERROR BEFORE the
+// declaration branch, so every gated row FAILS LOUDLY UNDER BOTH PIN SETTINGS:
+// no declaration can stand the rows down, and no row can skip.
+//
+// THE INVARIANT IS CACHED BY THE SAME GATE. It runs once per process, as the
+// first statement of r23AllowlistState(), before the control and the probe; the
+// other 26 gated rows read the cached state. One extra CLI invocation per f24
+// process, and its scratch copy is registered for removal (see tests/helpers.mjs
+// and the S40-3 note below).
+//
+// WHAT THE INVARIANT READS, AND WHERE IT IS ENFORCED. r23AssertSubstitutableSource
+// runs at the TOP of makePatternCopy, on the source that is about to be copied -
+// so it governs every splice the harness performs, the gate's control and probe
+// AND the synthetic trees the negative-control rows pass in. The values it
+// compares are the ones that will be spliced: when makePatternCopy is called with
+// an explicit literal, rule 3's engine read is taken from the SUBSTITUTED copy
+// (the scratch source) and the intended value is that literal, so a legitimate
+// override still passes; on the shipped path both sides are R23_SHIPPED_DECLARATION.
+// That is the correct reading here, because what the harness needs to know before
+// splicing is whether the substitute it is about to write is the value the walk
+// will evaluate - not which literal was originally shipped.
+//
+// RULE 1 (one binding) IS THE RULE THAT CATCHES S40-1, AND IT IS ASSERTED TO BE
+// THAT ONE on the built tree (the row below names rule 1 in its assertion), so a
+// later edit that made some other check fire first would redden it rather than
+// leave it green for a reason its label does not state.
+// ===========================================================================
+
+/** The value the harness INTENDS to be testing, in the same spelling
+ *  r23LiteralPattern parses: the shipped declaration the walk is built around. */
+const R23_SHIPPED_DECLARATION = '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM][dD]$/';
+
+/**
+ * Parse a declaration spelling - either the regex-literal form '/body/flags' or
+ * { body, flags } - into the RegExp the ENGINE would evaluate for it. This is
+ * the ONE split makePatternCopy uses to build the substitute, so the line the
+ * shape located and the value the harness writes can never be read two ways.
+ */
+function r23LiteralPattern(literal, label) {
+  let body;
+  let flags;
+  if (typeof literal === 'string') {
+    const at = literal.lastIndexOf('/');
+    if (!literal.startsWith('/') || at <= 0) {
+      throw new R23HarnessError(label + ': a shape is written as a regex literal /body/flags. Observed: '
+        + JSON.stringify(literal));
+    }
+    body = literal.slice(1, at);
+    flags = literal.slice(at + 1);
+  } else {
+    body = literal.body;
+    flags = literal.flags || '';
+  }
+  return new RegExp(body, flags);
+}
+
+/**
+ * The regex a shape-LOCATED declaration line carries: the text between the FIRST
+ * '/' after the '=' and the LAST '/' of the line, compiled. This is the same
+ * split makePatternCopy applies below, so 'what value does the line the shape
+ * located mean?' and 'what value is the harness about to write?' are answered by
+ * ONE reader and cannot drift. (Round 27 disclosed the 'swallows up to the last ;
+ * on a column-0 line' tolerance: such a line still compiles to the value the
+ * leading declaration carries - 'const DATED_BRIEFING_NAME = /x/; const y = 1;'
+ * means /x/ - but the ENGINE then evaluates 'new RegExp("x", "")' AND 'const y =
+ * 1;', so rule 3 refuses the tree and rule 2 no longer has to guess.)
+ */
+function r23DeclarationPatternOf(lineText, label) {
+  // The value runs from the FIRST '/' after the '=' to the matching closing '/',
+  // whose following run of ASCII letters is the flag string. Anchoring at the
+  // declaration (and not at 'the last / on the line') is what keeps a trailing
+  // '// note' comment - which the shape tolerates - from being read as flags,
+  // and a '/' inside the body itself must be escaped, so it cannot be confused
+  // with the closing delimiter.
+  const eq = lineText.indexOf('=');
+  const rest = eq < 0 ? '' : lineText.slice(eq + 1);
+  const literal = /^\s*\/((?:\\.|[^\/\\])*)\/([a-z]*)/.exec(rest);
+  if (eq < 0 || literal === null) {
+    throw new R23HarnessError(label + ': the line the shape located does not carry a regex literal as its'
+      + ' value, so the harness cannot read what it means. Observed: ' + JSON.stringify(lineText));
+  }
+  return new RegExp(literal[1], literal[2]);
+}
+
+/**
+ * Every lexical binding of DATED_BRIEFING_NAME in ANY scope (round 29, rule 1).
+ * The brief's own pattern: a declaration keyword preceded by a start-of-input or
+ * a non-identifier, non-'$' character, so a mention in prose, a doc comment, a
+ * template literal or another identifier that merely CONTAINS the name is not
+ * counted, while a genuine second binding in a nested function is.
+ */
+function r23DeclarationBindings(src) {
+  return [...src.matchAll(/(?:^|[^\w$])(?:const|let|var)\s+DATED_BRIEFING_NAME\b/g)];
+}
+
+const R23_ENGINE_MARK = 'R29-LIVE-DECLARATION=';
+
+/**
+ * WHAT THE ENGINE EVALUATES for DATED_BRIEFING_NAME in a source, read from a
+ * scratch copy with one statement inserted immediately before the module's own
+ * main() (the instrument tests/tools/widened-fuzz.mjs already uses). A failure
+ * to read it is a failure of THIS HARNESS, never of the tree under test.
+ */
+const R23_ENGINE_CACHE = new Map();
+let R23_ENGINE_RUNS = 0;
+function r23EngineDeclaration(src) {
+  // CACHED PER SOURCE TEXT, like the gate itself. The invariant runs before the
+  // control and the probe and the result is cached with the gate state, but the
+  // synthetic trees the negative-control rows build below reach this function
+  // directly; without this map each of their legs would spawn another CLI.
+  // R23_ENGINE_RUNS lets a row assert the cache is real rather than assumed.
+  if (R23_ENGINE_CACHE.has(src)) return R23_ENGINE_CACHE.get(src);
+  R23_ENGINE_RUNS++;
+  const at = src.lastIndexOf(String.fromCharCode(10) + 'main();');
+  if (at < 0) {
+    throw new R23HarnessError('R23-STRUCTURAL-INVARIANT: the harness cannot site the module\'s own main()'
+      + ' invocation in the source under test, so it cannot read the LIVE DATED_BRIEFING_NAME. That is a'
+      + ' failure of the HARNESS\'s own control, never a finding about the tree under test.');
+  }
+  const root = tempDir({ after: () => {} }, 'dnb-r23-live-');
+  mkdirSync(join(root, 'scripts'), { recursive: true });
+  cpSync(join(SKILL_ROOT, 'scripts', 'lib'), join(root, 'scripts', 'lib'), { recursive: true });
+  const code = 'process.stderr.write(' + JSON.stringify(R23_ENGINE_MARK)
+    + ' + JSON.stringify([DATED_BRIEFING_NAME.source, DATED_BRIEFING_NAME.flags]) + '
+    + JSON.stringify(String.fromCharCode(10)) + ');';
+  const scriptPath = join(root, 'scripts', 'update-state.mjs');
+  writeText(scriptPath, src.slice(0, at) + String.fromCharCode(10) + code + src.slice(at));
+  const r = spawnSync(process.execPath, [scriptPath], { encoding: 'utf8', cwd: root, timeout: 30_000 });
+  if (r.error) throw r.error;
+  const line = (r.stderr || '').split(String.fromCharCode(10)).find((l) => l.startsWith(R23_ENGINE_MARK));
+  if (!line) {
+    throw new R23HarnessError('R23-STRUCTURAL-INVARIANT: the scratch copy did not report the LIVE'
+      + ' DATED_BRIEFING_NAME (exit ' + r.status + ', stderr: ' + JSON.stringify(String(r.stderr || '').slice(0, 300))
+      + '), so the harness could not read the binding the walk actually resolves. That is a failure of the'
+      + ' HARNESS\'s own control, never a finding about the tree under test.');
+  }
+  const value = JSON.parse(line.slice(R23_ENGINE_MARK.length));
+  R23_ENGINE_CACHE.set(src, value);
+  return value;
+}
+
+/**
+ * THE INVARIANT. Refuse - as a HARNESS ERROR, never as a stand-down - any source
+ * the harness cannot substitute safely. See the docblock above for the three
+ * requirements, the S40-1 tree they catch, and why (1) and (3) are both needed.
+ * Returns the shape match so makePatternCopy need not locate it again.
+ */
+function r23AssertSubstitutableSource(src, literal) {
+  const intended = r23LiteralPattern(literal, 'R23-STRUCTURAL-INVARIANT');
+  const bindings = r23DeclarationBindings(src);
+  if (bindings.length !== 1) {
+    throw new R23HarnessError('R23-STRUCTURAL-INVARIANT [S40-1]: the source binds DATED_BRIEFING_NAME '
+      + bindings.length + ' time(s), and this harness substitutes EXACTLY ONE binding (at character offsets '
+      + bindings.map((m) => m.index).join(', ') + '). With two bindings the probe and a control can resolve'
+      + ' DIFFERENT ones, so a substitution can reach one while the value that decides the gate is read from'
+      + ' the other: that is the failing tree sweep 40 and the 8be00cc verification both built (an LF-split'
+      + ' module declaration plus a column-0 shadow inside dateInName()). This is a failure of the HARNESS\'s'
+      + ' own fixture premise, so it FAILS every gated row under BOTH pin settings and is NEVER a skip.');
+  }
+  // (2) the shape-located line IS that one binding, and the value it means IS
+  // the intended one. Read by the same split the substitute below is written
+  // from, so the splice index and the value written are one fact.
+  const match = r23PatternMatch(src);
+  const located = r23DeclarationPatternOf(match[0], 'R23-STRUCTURAL-INVARIANT [rule 2]');
+  if (located.source !== intended.source || located.flags !== intended.flags) {
+    throw new R23HarnessError('R23-STRUCTURAL-INVARIANT [rule 2]: the line the shape located does not mean'
+      + ' the value this harness intends to substitute. Located: ' + JSON.stringify(match[0]) + ' -> ['
+      + JSON.stringify(located.source) + ', ' + JSON.stringify(located.flags) + ']; intended: ['
+      + JSON.stringify(intended.source) + ', ' + JSON.stringify(intended.flags) + ']. The harness splices the'
+      + ' substitute at that match, so a line that means a different value means the splice index and the'
+      + ' value written are not the same fact. HARNESS ERROR: it says nothing about the revision under test'
+      + ' and is never a stand-down or a skip.');
+  }
+  // (3) the value the ENGINE evaluates for the module binding equals the
+  // intended one. This is the check the LF-split spelling cannot evade.
+  const live = r23EngineDeclaration(src);
+  if (live[0] !== intended.source || live[1] !== intended.flags) {
+    throw new R23HarnessError('R23-STRUCTURAL-INVARIANT [rule 3, S40-1]: the value the ENGINE evaluates for'
+      + ' DATED_BRIEFING_NAME is [' + JSON.stringify(live[0]) + ', ' + JSON.stringify(live[1]) + '], not the'
+      + ' intended [' + JSON.stringify(intended.source) + ', ' + JSON.stringify(intended.flags) + ']. The shape'
+      + ' located a line that is NOT the declaration the walk\'s own use site resolves - the tree spells its'
+      + ' LIVE declaration in a way the shape cannot locate (a value split across a LINE FEED is valid'
+      + ' JavaScript), so any substitution the harness writes there would describe a pattern the shipped'
+      + ' module does not use. This is a failure of the HARNESS\'s own fixture premise: HARNESS ERROR, never a'
+      + ' pass, a stand-down or a skip, under either pin setting.');
+  }
+  return match;
+}
+
 /** A HARNESS failure. Never a statement about the revision under test. */
 class R23HarnessError extends Error {
   constructor(message) { super(message); this.name = 'R23HarnessError'; }
@@ -2613,6 +2863,13 @@ function makePatternCopy(t, prefix, literal, { sourceText = null } = {}) {
   const src = sourceText === null
     ? readFileSync(join(SKILL_ROOT, 'scripts', 'update-state.mjs'), 'utf8')
     : sourceText;
+  // ROUND 29: THE STRUCTURAL INVARIANT RUNS BEFORE ANY SUBSTITUTION, on the
+  // source that is about to be copied - whether it is the shipped one or a
+  // synthetic tree a control leg passes in. It refuses an LF-split declaration
+  // behind a shape-located shadow (rule 1: two bindings) and a shape-located
+  // line whose ENGINE value is not the intended literal (rule 3), both as
+  // R23HarnessError => HARNESS-ERROR => a loud failure under BOTH pins. See the
+  // ROUND-29 docblock above R23_SHIPPED_DECLARATION.
   // LOCATED BY SHAPE, UNIQUELY, AND SPLICED AT THE MATCH'S OWN INDEX (round 26,
   // SW38-3; round 27, SW39-2/SW39-4). The shape accepts the ordinary whitespace
   // spellings (see R23_PATTERN_LINE_SHAPE), so a cosmetic edit to the live line can
@@ -2620,7 +2877,10 @@ function makePatternCopy(t, prefix, literal, { sourceText = null } = {}) {
   // splice uses that match's own index, no decoy line can be substituted for the live
   // declaration. A line that is absent, or one of several, raises R23HarnessError,
   // which fails loudly and is never a stand-down.
-  const patternMatch = r23PatternMatch(src);
+  // ROUND 29 RULE 1/3: the source must carry EXACTLY ONE binding of
+  // DATED_BRIEFING_NAME, and the value the ENGINE evaluates for it must be the
+  // one this harness intends. Called here, before the locate-and-splice below.
+  const patternMatch = r23AssertSubstitutableSource(src, R23_SHIPPED_DECLARATION);
   // The literal is written AS a regex literal ('/body/flags') and parsed by the
   // same engine the shipped script uses, then the body and the flags are split
   // the way the script itself splits them: /.../ has to be re-spelled as
@@ -2629,21 +2889,12 @@ function makePatternCopy(t, prefix, literal, { sourceText = null } = {}) {
   // A shape arrives either as a regex literal '/body/flags' or as { body, flags }.
   // The object form exists for the two shapes whose BODY carries a real line
   // terminator, which cannot survive a slash-delimited literal split here.
-  let body;
-  let flags;
-  if (typeof literal === 'string') {
-    const at = literal.lastIndexOf('/');
-    assert.ok(literal.startsWith('/') && at > 0,
-      'fixture premise: a shape is written as a regex literal /body/flags. Observed: ' + literal);
-    body = literal.slice(1, at);
-    flags = literal.slice(at + 1);
-  } else {
-    body = literal.body;
-    flags = literal.flags || '';
-  }
-  const text = new RegExp(body, flags);
+  // ROUND 29: THE SPLIT IS r23LiteralPattern's, the same call rule 2 uses to ask
+  // what value the shape-located line means. One reader, so 'the pattern the
+  // harness writes' and 'the pattern the located line means' cannot drift.
+  const text = r23LiteralPattern(literal, 'fixture premise');
   const replacement = 'const DATED_BRIEFING_NAME = new RegExp(' + JSON.stringify(text.source)
-    + ', ' + JSON.stringify(flags) + ');';
+    + ', ' + JSON.stringify(text.flags) + ');';
   // FIXTURE PREMISE: the substitute line must itself compile, so a failure below
   // can never be a SyntaxError in the harness's own mutation.
   assert.doesNotThrow(() => new Function(replacement.replace('const ', 'var ')),
@@ -2763,6 +3014,22 @@ const R23_SUBSTITUTION_CONTROL = {
   // (FLOOR, '2026-10-11'), so clause 3 of the walk skips it under the shipped
   // pattern and rules on it under the control pattern.
   docName: 'briefing-2020-01-01.md',
+  // ROUND 29, BELT AND BRACES - THE CONTROL ON THE BINDING THE PROBE DEPENDS ON.
+  // The leg above reads dateInName(), the OWN-DIRECTORY walk's use site. The
+  // probe's answer is decided by briefingNameSpellings' DEFAULT PARAMETER, which
+  // resolves the MODULE-scope binding; on the S40-1 tree those were two
+  // different bindings. This leg closes that: the same substitute carries an
+  // unenumerable construct (an identity escape the walk cannot spell), so a
+  // document at the run ROOT - reachable ONLY by the by-name arm - makes the
+  // derivation refuse BY NAME, and that diagnostic can only come from the
+  // default-parameter binding. MEASURED: exit 2, the state unwritten, the
+  // document untouched - and, the discriminator that makes the leg non-vacuous,
+  // NO 'does not match the output contract' anywhere on stderr. The same
+  // document and layout under the SHIPPED pattern give exit 2 WITH that
+  // document-refusal text and WITHOUT the derivation diagnostic, which is what
+  // the negative leg below asserts.
+  byNameLiteral: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.r28ctl' + R23_BS + '0$/',
+  byNameDocName: 'briefing-' + RUN_DATE + '.md',
 };
 
 /** Whether the copy RULED ON the control document - the control's whole answer. */
@@ -2774,10 +3041,43 @@ function r23ControlRuledOn(observed) {
 }
 
 /** The control, run once. reached === true means the CLI evaluated the substituted declaration. */
-function r23RunSubstitutionControl(t, { sourceText = null, literal = R23_SUBSTITUTION_CONTROL.literal } = {}) {
-  const observed = runMutatedUpdate(t, 'dnb-r23-ctl-', literal,
-    { docName: R23_SUBSTITUTION_CONTROL.docName, docInOwnDir: true, sourceText });
-  return { reached: r23ControlRuledOn(observed), observed };
+function r23RunSubstitutionControl(t, { sourceText = null, literal = R23_SUBSTITUTION_CONTROL.literal,
+  docName = R23_SUBSTITUTION_CONTROL.docName, docInOwnDir = true } = {}) {
+  const observed = runMutatedUpdate(t, 'dnb-r23-ctl-', literal, { docName, docInOwnDir, sourceText });
+  if (docInOwnDir) return { reached: r23ControlRuledOn(observed), observed };
+  return { reached: r23ControlRuledOnByName(observed), observed };
+}
+
+/**
+ * WHETHER THE BY-NAME ARM RAN THE SUBSTITUTED DERIVATION AND REFUSED BY NAME -
+ * the belt-and-braces leg of the round-29 control. The document sits at the run
+ * ROOT, where ONLY the by-name arm can reach it; the substitute carries an
+ * identity escape the walk cannot enumerate, so the arm refuses with its own
+ * diagnostic and never reads the document. The NEGATIVE of
+ * 'does not match the output contract' is half the assertion on purpose: a tree
+ * whose by-name arm did NOT read the substitute emits the guard's
+ * document-refusal text instead, which is how the leg can fail rather than pass
+ * on any refusal at all.
+ */
+function r23ControlRuledOnByName(observed) {
+  return observed.status === 2 && observed.recorded === false
+    && observed.stderr.includes('cannot derive the briefing names from DATED_BRIEFING_NAME')
+    && observed.stderr.includes('nothing was written to')
+    && !observed.stderr.includes('does not match the output contract');
+}
+
+/** The HARNESS-ERROR text for the by-name leg, with the raw observation in it. */
+function r23ControlDetailByName(result) {
+  const o = result.observed;
+  return R23_SUBSTITUTION_CONTROL.tag + '-BY-NAME: the substituted declaration did NOT reach the'
+    + ' module-scope binding that briefingNameSpellings\' DEFAULT PARAMETER resolves. The harness wrote '
+    + R23_SUBSTITUTION_CONTROL.byNameLiteral + ' over the ONE line matching ' + R23_PATTERN_LINE_SHAPE
+    + ', then ran the shipped CLI with a refused briefing at the run ROOT (' + o.outPath + '), where only the'
+    + ' by-name arm can reach it. Under the substitute that arm must refuse BY NAME before reading anything;'
+    + ' observed exit ' + o.status + ', state recorded: ' + o.recorded + ', by-name derivation refusal: '
+    + r23ControlRuledOnByName(o) + '. So the binding the probe\'s answer depends on is NOT the binding the'
+    + ' harness substituted. This is a failure of the HARNESS\'s own fixture premise: never a pass, never a'
+    + ' stand-down, never a skip. stderr: ' + JSON.stringify(o.stderr.slice(0, 400));
 }
 
 /** The HARNESS-ERROR text a failed control produces, with the raw observation in it. */
@@ -2818,7 +3118,57 @@ function r23LfSplitDecoySource(src) {
     'fixture premise: the built decoy tree must carry exactly one shape match (the decoy)');
   assert.ok(built.includes(split) && !new RegExp(R23_PATTERN_LINE_SHAPE.source, 'gm').test(split),
     'fixture premise: the built decoy tree must carry the LF-split live declaration');
+  // ROUND 29, FIXTURE PREMISE for the STRUCTURAL INVARIANT: the decoy sits inside
+  // a BLOCK COMMENT, so it is a second SHAPE match but NOT a second BINDING (the
+  // binding count requires the 'const' keyword, which the comment line does not
+  // have before the name). The tree therefore fails the invariant at RULE 3 -
+  // the engine value is the shipped pattern, not the intended one - and not at
+  // rule 1. That is what makes this tree the negative control for rule 3; the
+  // S40-1 shadow tree built by the round-29 row below is the control for rule 1.
+  assert.equal(r23DeclarationBindings(built).length, 1,
+    'fixture premise: the comment decoy is not a second lexical binding; only the LF-split live'
+    + ' declaration is bound');
+  assert.equal(built.split('const DATED_BRIEFING_NAME').length - 1, 1,
+    'fixture premise: the decoy line must carry NO const keyword (it is the comment copy of the declaration'
+    + ' TEXT), so the binding count above is genuinely one');
   return built;
+}
+
+// ===========================================================================
+// ROUND 29 - THE S40-1 SHADOW TREE, BUILT EXACTLY AS THE TWO REPORTS BUILT IT.
+//
+// Sweep 40 (scratch/mutate.mjs shadow-datename) and the 8be00cc verification
+// independently built the same tree from the shipped source, with two edits:
+//
+//   * the MODULE-scope declaration split across a LINE FEED, so the shape cannot
+//     locate it, and
+//   * a column-0 'const DATED_BRIEFING_NAME = ...' at the top of dateInName()'s
+//     body - the SHADOW the walk's own use site resolves - which is then the
+//     UNIQUE shape match.
+//
+// The two bindings evaluate to the SAME pattern, so the tree's CLI behaviour is
+// HEAD's; only the harness is fooled. On the round-28 harness: no pin
+// 121/94/27/0 EXIT 1, HARDENING_PIN_REVISION=d76c04d 121/94/0/27 EXIT 0 with
+// ZERO red rows. The row below re-derives the invariant's verdict on it, and
+// .hardening/fix-round-29/ re-runs the WHOLE harness on it under both pins.
+// ===========================================================================
+/** The S40-1 shadow tree, built from any source: LF-split module declaration + a
+ *  column-0 shadow declaration inside dateInName(). */
+function r23ShadowedDeclarationSource(src) {
+  const LF = String.fromCharCode(10);
+  const match = r23PatternMatch(src);
+  const line = match[0];
+  const eq = line.indexOf('=');
+  const split = line.slice(0, eq + 1) + LF + '  ' + line.slice(eq + 1).trim();
+  const fn = 'function dateInName(name) {' + LF;
+  const at = src.indexOf(fn);
+  assert.ok(at > 0, 'fixture premise: the shipped source must carry dateInName(), which the shadow shadows');
+  const shadowAt = at + fn.length;
+  const built = src.slice(0, match.index) + split + src.slice(match.index + line.length);
+  // Splice the shadow into the LF-split text at the character offset dateInName's
+  // body begins at, adjusted for the length change the first edit made above it.
+  const shift = split.length - line.length;
+  return built.slice(0, shadowAt + shift) + line + LF + built.slice(shadowAt + shift);
 }
 
 /**
@@ -3556,25 +3906,23 @@ test("F32-3-LINE-TERMINATORS [LOW, boundary]: the six class members that are als
 //         regardless of the pattern would answer 'reached' here and fail this row.
 // ===========================================================================
 test('R23-SUBSTITUTION-CONTROL-NEGATIVE-CONTROL [HIGH, harness integrity]: the substitution control is'
-  + ' REACHED on the tree under test, NOT reached on a tree whose LIVE declaration is LF-split behind a'
-  + ' decoy the shape locates, and NOT reached when the SHIPPED pattern is substituted - so it can fail', (t) => {
+  + ' REACHED on the tree under test, NOT reached when the SHIPPED pattern is substituted, and NOT reached'
+  + ' on the by-name arm when the substitute is not the module-scope binding - so it can fail', (t) => {
   const live = r23RunSubstitutionControl(t);
   assert.equal(live.reached, true, 'leg (i): the control must be REACHED on the tree under test, or the'
     + ' gated block cannot trust any probe answer on this tree. ' + r23ControlDetail(live));
   assert.equal(live.observed.recorded, false, 'leg (i): the control run must not record');
 
-  const decoySource = r23LfSplitDecoySource(
-    readFileSync(join(SKILL_ROOT, 'scripts', 'update-state.mjs'), 'utf8'));
-  const decoy = r23RunSubstitutionControl(t, { sourceText: decoySource });
-  assert.equal(decoy.reached, false, 'leg (ii): the control MUST NOT be reached on a tree whose LIVE'
-    + ' declaration the shape cannot locate and whose unique shape match is a decoy - the round-28 STEP 1'
-    + ' tree. If it were reached there, the control would be vacuous. ' + r23ControlDetail(decoy));
-  assert.equal(decoy.observed.status, 0, 'leg (ii): the reason the control is not reached must be that the'
-    + ' walk SKIPPED the old-date document and the run RECORDED - the fail-open itself - not a crash, a'
-    + ' usage error or a spawn fault. Observed exit ' + decoy.observed.status + '. stderr: '
-    + decoy.observed.stderr);
-  assert.equal(decoy.observed.recorded, true, 'leg (ii): the decoy tree must RECORD the run, which is the'
-    + ' fail-open the substitution control exists to catch');
+  // ROUND 29: THE ENGINE VALUE IS ASSERTED HERE TOO. rule 3 of the invariant is
+  // what makes the S40-1 tree loud, and this is its direct measurement on the
+  // tree under test: the module binding the by-name arm's default parameter
+  // resolves DOES carry the shipped declaration. It is read from a scratch copy
+  // before any substitution, so it cannot be satisfied by the substitute.
+  const shippedSrc = readFileSync(join(SKILL_ROOT, 'scripts', 'update-state.mjs'), 'utf8');
+  const enginePair = r23EngineDeclaration(shippedSrc);
+  const intended = r23LiteralPattern(R23_SHIPPED_DECLARATION, 'leg (i)');
+  assert.deepEqual(enginePair, [intended.source, intended.flags], 'leg (i): the ENGINE-evaluated module'
+    + ' value of DATED_BRIEFING_NAME must be the shipped declaration. Observed: ' + JSON.stringify(enginePair));
 
   const shipped = r23RunSubstitutionControl(t,
     { literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM][dD]$/' });
@@ -3584,6 +3932,206 @@ test('R23-SUBSTITUTION-CONTROL-NEGATIVE-CONTROL [HIGH, harness integrity]: the s
   assert.equal(shipped.observed.status, 0, 'leg (iii): the run must RECORD under the shipped pattern');
   assert.equal(shipped.observed.recorded, true, 'leg (iii): the run must WRITE the state under the'
     + ' shipped pattern');
+
+  // ROUND 29, BELT AND BRACES: THE CONTROL ON THE BINDING THE PROBE DEPENDS ON.
+  // Same tree, same substitute machinery, but the document sits at the run ROOT
+  // where only the by-name arm reaches it, and the substitute carries an
+  // unenumerable construct so the arm must refuse BY NAME. That diagnostic is
+  // produced from briefingNameSpellings' DEFAULT PARAMETER - the binding the
+  // probe's verdict depends on - so this leg and the probe can no longer read
+  // different bindings without one of them failing.
+  // The two legs below measure the PROBE'S OWN BINDING, so they stand down with the
+  // gated rows on a revision the harness DECLARES archived - the same single
+  // stand-down this file allows, through the same gate, and never a pass on the
+  // strength of an undeclared tree. On 7e166cb and d76c04d the arm's behaviour is
+  // not this round's subject; the shipped-pattern leg above still reddens on
+  // 7e166cb, which is what keeps the row's coverage of that revision honest.
+  if (!r23AllowlistGate(t, 'R23-SUBSTITUTION-CONTROL-NEGATIVE-CONTROL/by-name')) return;
+  const byNameSubstitute = r23LiteralPattern(R23_SUBSTITUTION_CONTROL.byNameLiteral, 'leg (ii)');
+  assert.equal(byNameSubstitute.test('briefing-' + RUN_DATE + '.md'), false,
+    'fixture premise: the by-name substitute must NOT accept the lowercase .md document name, so the'
+    + ' document can only be reached through the derivation');
+  const byName = r23RunSubstitutionControl(t, {
+    literal: R23_SUBSTITUTION_CONTROL.byNameLiteral,
+    docName: R23_SUBSTITUTION_CONTROL.byNameDocName,
+    docInOwnDir: false,
+  });
+  assert.equal(byName.reached, true, 'leg (ii): the substituted declaration MUST reach the binding the'
+    + ' by-name arm reads - the module-scope binding the probe\'s answer depends on. If it does not, the'
+    + ' control and the probe can resolve different bindings, which is exactly the S40-1 fail-open. '
+    + r23ControlDetailByName(byName));
+
+  // AND THE LEG CAN FAIL: the SAME document, the SAME layout, with the SHIPPED
+  // pattern substituted instead. The derivation now succeeds (the shipped pattern
+  // is enumerable), the by-name arm derives the four .md spellings, reads the
+  // document and refuses it for its CONTENT - a different refusal, on a different
+  // observable. A leg that passed on any exit 2 would prove nothing; this is the
+  // measurement that says it answers the DERIVATION.
+  const byNameShipped = r23RunSubstitutionControl(t, {
+    literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM][dD]$/',
+    docName: R23_SUBSTITUTION_CONTROL.byNameDocName,
+    docInOwnDir: false,
+  });
+  assert.equal(byNameShipped.reached, false, 'leg (ii)-negative: with the SHIPPED pattern substituted the'
+    + ' derivation must SUCCEED and the arm must read the document, so the by-name leg must NOT be reached.'
+    + ' If it were reached here the leg would be answering the LAYOUT (exit 2 of any kind) and not the'
+    + ' derivation. ' + r23ControlDetailByName(byNameShipped));
+  assert.equal(byNameShipped.observed.status, 2, 'leg (ii)-negative: the shipped pattern still refuses the'
+    + ' document, but for its CONTENT. Observed exit ' + byNameShipped.observed.status + '. stderr: '
+    + byNameShipped.observed.stderr);
+  assert.match(byNameShipped.observed.stderr, /does not match the output contract/, 'leg (ii)-negative: the'
+    + ' refusal must be the guard reading the document - the discriminator between the two legs. stderr: '
+    + byNameShipped.observed.stderr);
+});
+
+// ===========================================================================
+// ROUND 29 - S40-1: THE STRUCTURAL INVARIANT REFUSES THE SHADOW TREE, AND THE
+// REFUSAL IS HARNESS-ERROR (LOUD), NEVER A STAND-DOWN.
+//
+// The row above is the round-28 control's own negative control. It could not
+// see the tree sweep 40 built, because the control reads ONE use site
+// (dateInName) while the probe's verdict is decided by ANOTHER (the default
+// parameter of briefingNameSpellings, which resolves the module-scope binding).
+// This row drives the tree both roles built, re-derives the properties that make
+// it the adversary, and asserts that the STRUCTURAL INVARIANT refuses it - and
+// that the gate classifies the refusal as HARNESS-ERROR, which
+// r23AllowlistGate() evaluates BEFORE the declaration branch, so no pin can
+// stand a row down and no row can skip.
+//
+// The whole-harness measurement (both pin settings, TAP counters, HE line count,
+// skip count) is not a row here: the pin is read once per PROCESS, so it lives
+// in .hardening/fix-round-29/ where the shipped file is run over the tree with
+// and without HARDENING_PIN_REVISION. This row is the executable unit pin.
+// ===========================================================================
+// ===========================================================================
+// ROUND 29 - S40-3: NO SCRATCH DIRECTORY SURVIVES THE RUN, AND THE CLEANUP CAN
+// BE SEEN TO WORK.
+//
+// Round 28's control and probe ran with a stub test context ('{ after: () => {} }'),
+// so tempDir()'s t.after(rmSync) never registered: MEASURED before this round, 13
+// os.tmpdir() children survived ONE full suite run. The fix is the registry in
+// tests/helpers.mjs: every directory the module creates is tracked at creation and
+// swept when the process exits, with or without a test context.
+//
+// A cleanup path that could never be observed would be the same "guard that cannot
+// fail" defect this run keeps finding, so this row drives BOTH removal paths on a
+// real scratch directory and asserts the directory is GONE and DEREGISTERED - the
+// same pair of observations the suite-wide /tmp delta is measured with.
+// ===========================================================================
+test('R23-SCRATCH-CLEANUP [LOW, hygiene]: a scratch directory with NO test context is registered and can'
+  + ' be swept, on both the exit registry and the killed-child path - so the cleanup can be observed', (t) => {
+  const orphan = tempDir({ after: () => {} }, 'dnb-r29-orphan-');
+  assert.equal(existsSync(orphan), true, 'fixture premise: the scratch directory exists');
+  assert.ok(trackedTempDirs().includes(orphan), 'the scratch directory must be REGISTERED at creation:'
+    + ' that registration is what removes the round-28 control/probe trees, which are made outside any test');
+  const before = new Set(readdirSync(tmpdir()));
+  assert.deepEqual(sweepChildTempDirs(before, 'R23-SCRATCH-CLEANUP'), [],
+    'a directory that existed BEFORE the snapshot must NOT be swept: the killed-child path is'
+    + ' snapshot-scoped so a shared temp root is never damaged');
+  assert.equal(existsSync(orphan), true, 'and it must still be there');
+
+  // The exit registry's own removal is cleanupTrackedTempDirs(); this row drives the
+  // same delete-and-deregister pair on one more directory so the observation is
+  // local and immediate rather than only visible at process exit.
+  const swept = tempDir({ after: () => {} }, 'dnb-r29-swept-');
+  cleanupTrackedTempDirs();
+  assert.equal(existsSync(orphan), false, 'the registry sweep must REMOVE the registered directories');
+  assert.equal(existsSync(swept), false, 'both of them');
+  assert.deepEqual(trackedTempDirs(), [], 'and it must DEREGISTER them, or the exit path would grow without'
+    + ' bound across a long-lived process');
+  t.diagnostic('R29 scratch cleanup observed: registered -> swept -> deregistered');
+});
+
+test('R23-STRUCTURAL-INVARIANT [HIGH, harness integrity]: the S40-1 shadow tree - an LF-split module'
+  + ' declaration behind a column-0 shadow in dateInName() - is refused as a HARNESS ERROR, so its 27 gated'
+  + ' rows fail loudly under BOTH pins and can never skip', (t) => {
+  const shippedSrc = readFileSync(join(SKILL_ROOT, 'scripts', 'update-state.mjs'), 'utf8');
+  const shadow = r23ShadowedDeclarationSource(shippedSrc);
+  const LF = String.fromCharCode(10);
+  const shape = () => new RegExp(R23_PATTERN_LINE_SHAPE.source, 'gm');
+
+  // FIXTURE PREMISES - the tree really is the adversary the two reports built.
+  const match = r23PatternMatch(shippedSrc);
+  const line = match[0];
+  const eq = line.indexOf('=');
+  const split = line.slice(0, eq + 1) + LF + '  ' + line.slice(eq + 1).trim();
+  assert.ok(shadow.includes(split), 'fixture premise: the built tree must carry the LF-split module-scope'
+    + ' declaration, which the shape cannot locate');
+  assert.equal([...shadow.matchAll(shape())].length, 1, 'fixture premise: the built tree must carry exactly'
+    + ' ONE shape match - the column-0 shadow inside dateInName()');
+  assert.equal([...shadow.matchAll(shape())][0][0], line, 'fixture premise: the unique shape match must be'
+    + ' the shadow line, not the LF-split declaration');
+  assert.equal(r23DeclarationBindings(shadow).length, 2, 'fixture premise: the built tree binds'
+    + ' DATED_BRIEFING_NAME TWICE - the module declaration and the shadow - which is what rule 1 refuses and'
+    + ' what makes it possible for the control and the probe to resolve different bindings');
+
+  // THE ADVERSARY'S OWN CLI BEHAVIOUR IS HEAD'S: both bindings evaluate to the
+  // same pattern, which is why this tree is not a broken tree being misjudged -
+  // it is a working allowlist being skipped. Read by the same instrument the
+  // invariant uses (the engine evaluates it), plus an in-process compilation of
+  // the shadow line itself.
+  const engine = r23EngineDeclaration(shadow);
+  const intended = r23LiteralPattern(R23_SHIPPED_DECLARATION, 'S40-1 premise');
+  assert.deepEqual(engine, [intended.source, intended.flags], 'fixture premise: the module-scope binding the'
+    + ' ENGINE evaluates on the shadow tree carries the SHIPPED declaration, exactly as on the shipped tree');
+  const shadowLine = [...shadow.matchAll(shape())][0][0];
+  const shadowText = r23DeclarationPatternOf(shadowLine, 'S40-1 premise');
+  assert.deepEqual([shadowText.source, shadowText.flags], [intended.source, intended.flags],
+    'fixture premise: the shadow evaluates to the SAME pattern, so the tree behaves like HEAD and rule 3'
+    + ' alone would PASS it - only rule 1 sees the second binding');
+
+  // THE VERDICT. A refusal is required, and it must NAME rule 1, so a future
+  // edit that made some other check fire first would fail this row rather than
+  // leave it green for a reason its label does not state.
+  let caught = null;
+  try { r23AssertSubstitutableSource(shadow, R23_SHIPPED_DECLARATION); } catch (err) { caught = err; }
+  t.diagnostic('R29 invariant verdict on the S40-1 tree: ' + (caught === null ? 'NO THROW'
+    : String(caught.message).slice(0, 200)));
+  assert.throws(() => r23AssertSubstitutableSource(shadow, R23_SHIPPED_DECLARATION),
+    (err) => err instanceof R23HarnessError && /R23-STRUCTURAL-INVARIANT/.test(err.message)
+      && /binds DATED_BRIEFING_NAME 2 time/.test(err.message),
+    'the S40-1 shadow tree MUST be refused by rule 1 (exactly one binding), as a HARNESS ERROR. A tree that'
+    + ' the invariant accepts is a tree on which the control and the probe can read different bindings -'
+    + ' sweep 40 measured that as 27 gated failures becoming 27 TAP SKIPs at EXIT 0 with zero red rows.');
+
+  // AND THE GATE CLASSIFIES THE REFUSAL AS HARNESS-ERROR. r23AllowlistState() is
+  // cached, so the state below is the one every gated row reads on this process's
+  // tree; on the shipped source it is PRESENT (the rows run), and the assertion
+  // is that the ERROR path is what a structurally invalid source produces.
+  // The invariant's own verdict on the SHIPPED source is what the gate state
+  // encodes, and the shape of a good outcome is narrow: PRESENT on a tree that
+  // carries the round-23 allowlist (the gate rows RUN), UNREFUSED on a DECLARED
+  // archived revision whose walk predates it (the gate rows stand down). What it
+  // must NEVER be is HARNESS-ERROR: that is what the S40-1 tree produces above, and
+  // it would mean the invariant refuses the real source too.
+  const state = r23AllowlistState();
+  assert.notEqual(state, R23_GATE_HARNESS_ERROR, 'the invariant must NOT refuse the shipped source - a'
+    + ' HARNESS-ERROR here would fail every gated row on every tree. ' + R23_HARNESS_ERROR);
+  // THE ROW READS THE SHIPPED SOURCE, SO IT STAND DOWN WHENEVER A DECLARATION IS IN
+  // FORCE - that declaration is the only stand-down this file allows, and it is
+  // about the TREE UNDER TEST, not about this row's own premise. Rows that read the
+  // shipped source are exactly the rows the archived legs of every other round
+  // stand down: on 7e166cb and d76c04d the invariant's verdict is still reached
+  // (the assertion above ran), but the revision is not this round's subject.
+  if (R23_ARCHIVED_REVISION !== '') {
+    t.skip('this row reads the shipped source; archived revision ' + R23_ARCHIVED_REVISION
+      + ' is DECLARED (HARDENING_PIN_REVISION), so it stands down like the other shipped-source rows');
+    return;
+  }
+  assert.equal(state, R23_GATE_PRESENT, 'on an UNDECLARED tree the state must be PRESENT - the shipped'
+    + ' source carries the allowlist, so a probe that did not refuse by name means the HARNESS is wrong,'
+    + ' and the gated rows below would fail loudly anyway');
+  assert.equal(r23AllowlistGate(t, 'R23-STRUCTURAL-INVARIANT'), true, 'the gated rows must RUN on the'
+    + ' shipped tree');
+
+  // THE INVARIANT'S ENGINE READ IS CACHED, not re-spawned per row: one extra CLI
+  // invocation per f24 process. The count is asserted so the claim is measured
+  // rather than stated.
+  r23EngineDeclaration(shippedSrc);
+  r23EngineDeclaration(shippedSrc);
+  assert.equal(R23_ENGINE_RUNS, 2, 'the engine read must be cached by source text: one run for the shipped'
+    + ' source (leg (i) above) and one for the shadow tree, whatever the number of callers. Observed '
+    + R23_ENGINE_RUNS + ' runs.');
 });
 
 // The two tolerances round 27 disclosed and this round decided (see the docblock

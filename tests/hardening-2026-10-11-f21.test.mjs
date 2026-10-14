@@ -51,7 +51,7 @@ import {
   statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { SKILL_ROOT } from './helpers.mjs';
+import { SKILL_ROOT, withOrphanSweep } from './helpers.mjs';
 
 const RUN_DATE = '2026-10-12';
 const SCRATCH_ROOT = join(SKILL_ROOT, '.hardening', 'fix5-scratch');
@@ -301,7 +301,11 @@ test('R1: a character device at the state temp name is refused and the previous 
 // F-21-3 [High] - a readerless FIFO behind a DESCRIPTOR spelling must be REFUSED,
 // not left to a fallback open() that blocks for ever.
 // ===========================================================================
-test('F-21-3: a readerless FIFO at /dev/fd/3 and /proc/self/fd/3 is refused by all three collectors', { skip: !MKFIFO }, () => {
+test('F-21-3: a readerless FIFO at /dev/fd/3 and /proc/self/fd/3 is refused by all three collectors', { skip: !MKFIFO }, (t) => {
+  // ROUND 29 (S40-3): this row's fetch-page arm is killed by the fixture's cap on
+  // purpose, and a SIGKILLed child never runs fetch-page's own finally - so the
+  // scratch directory it made is swept here instead of being left in os.tmpdir().
+  return withOrphanSweep(t, 'F-21-3', () => {
   const dir = scratch('f213-fifo-descriptor');
   const fifo = join(dir, 'fifo3');
   execFileSync('mkfifo', [fifo]);
@@ -398,6 +402,7 @@ test('F-21-3: a readerless FIFO at /dev/fd/3 and /proc/self/fd/3 is refused by a
     }
   }
   assert.ok(statSync(fifo).isFIFO(), 'the refused FIFO must still be a FIFO');
+  });
 });
 
 // ===========================================================================

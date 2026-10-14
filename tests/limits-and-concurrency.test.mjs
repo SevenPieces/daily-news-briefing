@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readJson, runScript, tempDir, writeJson } from './helpers.mjs';
+import { readJson, runScript, tempDir, trackTempDir, writeJson } from './helpers.mjs';
 
 test('an update refuses to overwrite a state another process created mid-run (i19)', async (t) => {
   const dir = tempDir(t);
@@ -50,7 +50,10 @@ test('the two marks the run-start promise can break are refused (i20)', (t) => {
   const itemsPath = writeJson(join(dir, '.items.json'), []);
 
   // A directory is not a file: its mtime exists, so it used to be accepted.
-  const dirMark = mkdtempSync(join(tmpdir(), 'dnb-mark-'));
+  // A scratch directory is registered the same way tempDir() registers its own,
+  // so the removal runs when this process ends even though the row that makes it
+  // needs no t.after() hook (round 29, S40-3).
+  const dirMark = trackTempDir(mkdtempSync(join(tmpdir(), 'dnb-mark-')));
   const asDir = runScript('update-state.mjs', ['plan', '--state', statePath, '--run-start', dirMark]);
   assert.equal(asDir.status, 2, asDir.stdout + asDir.stderr);
   assert.match(asDir.stderr, /is not a file/);

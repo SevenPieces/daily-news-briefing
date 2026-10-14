@@ -2305,7 +2305,12 @@ const R23_BS = String.fromCharCode(92);
  * and never a stand-in pass. The assertion the round-23 docblock CLAIMED and did
  * not have now exists: r23AllowlistGate() calls assert.ok on the gate on the path
  * every row below takes, so an edit that removes the allowlist cannot silently
- * disarm the block.
+ * disarm the block. The DECLARED VALUE IS VALIDATED TOO (round 25, F24-V5): it must
+ * be a 7-to-40 digit lowercase hex commit id naming exactly one revision this
+ * harness declares archived, and anything else FAILS the gated rows rather than
+ * skipping them - a "non-empty means archived" test turned any junk export into a
+ * silent stand-down of the whole gated block (26 rows on this revision). See
+ * R23_PIN_ERROR below for what the validation does and does not prove.
  */
 // The probe construct is DELIBERATELY NOT the construct of the first tripwire
 // (\D). If it were, one edit removing that single refusal would make the probe
@@ -2317,7 +2322,46 @@ const R23_BS = String.fromCharCode(92);
 // the d76c04d walk the refused document is never read and the run RECORDS with
 // exit 0, so no named diagnostic reaches stderr and the gate is false - which is
 // why the archived revisions must be declared through the option.
-const R23_ARCHIVED_REVISION = process.env.HARDENING_PIN_REVISION || '';
+// F24-V5: THE DECLARATION IS VALIDATED, NOT MERELY "NON-EMPTY". The option stands
+// 26 rows down on this revision (re-derived from the pinned leg of pin-load.sh),
+// so ANY junk value used to convert 26 real failures into 26 TAP skips straight out
+// of a CI environment. A value is now accepted ONLY when it is a
+// hexadecimal commit id of 7 to 40 digits AND it names exactly one revision this
+// harness DECLARES archived: the two revisions that predate the round-23 allowlist
+// and are driven by .hardening/fix-round-23/pin-load.sh. Anything else FAILS the
+// gated rows instead of skipping them, and it is validated on EVERY run BEFORE the
+// gate is consulted, so a malformed value fails even on a tree whose gate is TRUE
+// and where no row would otherwise stand down.
+//
+// WHAT THIS DOES NOT DO, stated so the limit is not mistaken for a guarantee: it
+// does not prove the tree under test IS the declared revision. The archived trees
+// are git archives with no .git, so the harness has nothing to compare the
+// declaration against; a valid archived sha exported over a DIFFERENT tree still
+// stands the rows down - which is exactly what the F36-4 mutant leg needs (a mutant
+// tree plus a real archived sha must produce real TAP SKIPs, never stand-in passes).
+// What it removes is the silent-junk path.
+const R23_ARCHIVED_REVISIONS = Object.freeze([
+  '7e166cb7260e5284b0629898763f02affb672457',
+  'd76c04d4ad7d6ddc1f35d2fde2ea31b1e8cc0ead',
+]);
+const R23_PIN_DECLARED = process.env.HARDENING_PIN_REVISION || '';
+const R23_PIN_ERROR = (() => {
+  if (R23_PIN_DECLARED === '') return null;
+  if (!/^[0-9a-f]{7,40}$/.test(R23_PIN_DECLARED)) {
+    return 'HARDENING_PIN_REVISION=' + JSON.stringify(R23_PIN_DECLARED) + ' is not a commit id: a lowercase'
+      + ' hexadecimal sha of 7 to 40 digits was expected. A malformed declaration must not stand the'
+      + ' round-23 rows down, so it FAILS instead of skipping them.';
+  }
+  const matching = R23_ARCHIVED_REVISIONS.filter((sha) => sha.startsWith(R23_PIN_DECLARED));
+  if (matching.length !== 1) {
+    return 'HARDENING_PIN_REVISION=' + JSON.stringify(R23_PIN_DECLARED) + ' names ' + matching.length
+      + ' of the revisions this harness DECLARES archived (' + R23_ARCHIVED_REVISIONS.join(', ') + '), and it'
+      + ' must name exactly one. Declaring a revision this harness does not carry would stand these rows down'
+      + ' without tying them to any tree, so it FAILS instead of skipping them.';
+  }
+  return null;
+})();
+const R23_ARCHIVED_REVISION = R23_PIN_ERROR === null ? R23_PIN_DECLARED : '';
 // \S is chosen rather than \W deliberately: on a tree WITHOUT the allowlist the
 // walk reads it as the literal letter 'S', and 'S' is a non-whitespace character,
 // so the pattern's own self-check KEEPS the derived names and the run records with
@@ -2352,6 +2396,10 @@ assert.equal(typeof r23AllowlistPresent, 'function', 'fixture premise: the behav
  * that case is reported through the runner's skip mechanism.
  */
 function r23AllowlistGate(t, label) {
+  // F24-V5: the DECLARATION is validated on every gated row, before the gate is
+  // consulted, so a malformed value FAILS even where the gate is true and no row
+  // would have stood down.
+  assert.equal(R23_PIN_ERROR, null, label + ': ' + R23_PIN_ERROR);
   if (r23AllowlistPresent()) return true;
   if (R23_ARCHIVED_REVISION !== '') {
     t.skip('archived revision ' + R23_ARCHIVED_REVISION
@@ -2511,8 +2559,23 @@ const R23_UNMODELED = [
     literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM]\\q$/' },
   { tag: 'stray-backslash', why: 'a backslash before a character that is neither a modelled escape nor a syntax character',
     literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM]\\\\$/' },
-  { tag: 'property-escape', why: '(\\)p is a Unicode property escape with an unenumerable member set',
-    literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM]\\p{L}$/u' },
+  // F24-V1: this shape used to be ONE row carrying '/u'. After F36-2 put 'u' back in
+  // the refusal set, that row short-circuited at the FLAG guard and stayed green while
+  // reporting 'the unsupported flag "u"' - a TRUE refusal, but not the one its label
+  // named. It is now TWO rows, and each asserts the diagnostic its own label names
+  // through the 'diagnostic' field the loop below checks. The flagless spelling is the
+  // one that reaches the property-escape branch (the ENGINE reads a flagless '\p' as
+  // an Annex B identity escape for the letter 'p', but this walk does not model
+  // property escapes and refuses the shape BY NAME rather than reading it as a
+  // literal); the '/u' spelling asserts the flag guard that really stops it first.
+  { tag: 'property-escape', why: '(\\)p with NO flag: a Unicode property escape with an unenumerable member set,'
+      + ' refused by the property-escape branch ITSELF',
+    literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM]\\p{L}$/',
+    diagnostic: /the Unicode property escape "\\\\p"/ },
+  { tag: 'property-escape-under-u', why: 'the SAME (\\)p shape WITH /u: refused FIRST by the flag guard (F36-2 made'
+      + ' "u" an unsupported flag), so this row asserts the flag reason and NOT the property-escape one',
+    literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM]\\p{L}$/u',
+    diagnostic: /the unsupported flag "u"/ },
   { tag: 'malformed-x', why: 'a (\\)x whose digits do not follow it',
     literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM]\\xzz$/' },
   { tag: 'range-multi-member-end', why: 'a range endpoint standing for MANY characters',
@@ -2525,6 +2588,14 @@ for (const c of R23_UNSUPPORTED.concat(R23_UNMODELED)) {
     if (!r23AllowlistGate(t, 'F35-ALLOWLIST-' + c.tag)) return;
     const upd = runMutatedUpdate(t, 'dnb-r23-' + c.tag + '-', c.literal);
     assertRefusedWithNamedDiagnostic(upd, c.tag);
+    // F24-V1: when a row's label NAMES a diagnostic, the row asserts THAT diagnostic
+    // and not merely "some named refusal". A row that is green for a reason its label
+    // does not state is the F36-4 defect class, one label at a time. Only the rows
+    // that declare a 'diagnostic' are checked, so this changes no other row's meaning.
+    if (c.diagnostic) {
+      assert.match(upd.stderr, c.diagnostic, 'F35-ALLOWLIST-' + c.tag + ': the refusal must be the one the label'
+        + ' names (' + c.diagnostic + '), not a different named refusal. stderr: ' + upd.stderr);
+    }
   });
 }
 // F36-4 PART 2 - THE PROBE AND THE FIRST TRIPWIRE MUST BE DIFFERENT CONSTRUCTS

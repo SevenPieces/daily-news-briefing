@@ -704,7 +704,9 @@ function isRunDocumentName(name, runDate) {
  *              complement of a huge class, so no finite enumeration IS the
  *              accepted set - reading them as the letters D/W/S returned TWO
  *              names where the compiled pattern accepts 28); a bare '\c' not
- *              followed by a letter; EVERY flag except 'i' and 'd'; a literal
+ *              followed by a letter; EVERY flag except 'i' and 'd'; a flag that
+ *              appears TWICE ('ii'), which a real RegExp.prototype.flags cannot
+ *              spell but a shadowed one can; a literal
  *              line terminator in the source; backreferences; named groups;
  *              lookaround; '\p' and '\P'; and any escape this walk does not
  *              model. The default is THROW. 'Treat the unrecognised construct as
@@ -728,16 +730,24 @@ function isRunDocumentName(name, runDate) {
  * measured 75 ordered BMP pairs the engine folds and the three slots miss - the
  * micro sign U+00B5 and the mu family, the final sigma U+03C2, the title-case
  * digraph families, the Greek symbol variants and the Cyrillic U+1C80 range. Too
- * WIDE: the engine does NOT fold the dotless i U+0131 to 'I', the long s U+017F
- * to 'S' or the Kelvin sign U+212A to 'K', while toUpperCase does (round 24
- * re-measured 2 such ordered pairs for the three-slot model). Neither direction is
+ * WIDE: the engine does NOT fold the dotless i U+0131 to 'I' or the long s U+017F
+ * to 'S', while toUpperCase does (round 24 re-measured 2 such ordered pairs INSIDE
+ * THE CASE_KEY-BUCKET SCAN; over the whole BMP the same three-slot model
+ * over-reaches on 34 ordered pairs, the extra 32 being the U+1F88..U+1FAF and
+ * U+1FBC/U+1FCC/U+1FFC title-case families and (U+03F4,U+03B8), (U+1E9E,U+00DF),
+ * (U+2126,U+03C9), (U+212A,U+006B), (U+212B,U+00E5)). The Kelvin sign U+212A is
+ * NOT one of the toUpperCase cases: toUpperCase(U+212A) is U+212A, and the engine
+ * does not fold it to 'K' either - the OLD three-slot model over-reached on it
+ * through its toLowerCase slot, which is 'k' U+006B. Neither direction is
  * acceptable, so the walk no longer computes the closure at all. It takes a
  * candidate SUPERSET from the CANONICAL KEY - the upper case of the character
  * when that is ONE code unit, the character itself otherwise - and ATTESTs every
  * candidate at the ENGINE with the same class form the walk compiles,
- * '/^(?:[<ch>])$/i'. The key over-groups ('K' and the Kelvin sign share it) but
- * never under-groups, so attesting each member of a key's own group against the
- * engine trims the class EXACTLY: round 24 measured 1144 colliding BMP groups and
+ * '/^(?:[<ch>])$/i'. The key over-groups but never under-groups - the genuine
+ * same-key over-groups are U+0131 (key U+0049) and U+017F (key U+0053), while
+ * U+212A's key is U+212A itself and NOT 'K''s U+004B - so attesting each member of
+ * a key's own group against the engine trims the class EXACTLY: round 24 measured
+ * 1144 colliding BMP groups and
  * 2400 ordered pairs, with 0 divergences in either direction and a relation that
  * is symmetric and transitive on every group. The attestation is memoised ONCE
  * per process by caseClassTable().
@@ -887,12 +897,14 @@ function escapeClassChar(ch) {
  *
  * This is a SUPERSET key and NOT the engine's answer. The engine's non-unicode
  * 'i' Canonicalize does not fold a non-ASCII character whose upper case lands in
- * ASCII (the dotless i U+0131, the long s U+017F, the Kelvin sign U+212A), while
- * toUpperCase does; and it folds characters this key puts in a group the
- * three-slot model could not see. The key can therefore OVER-group - 'K' and the
- * Kelvin sign share it - but it never UNDER-groups, which is exactly the property
- * an attested membership test needs: the group is the candidate universe, and the
- * ENGINE decides which candidates are really in the class.
+ * ASCII (the dotless i U+0131, the long s U+017F), while toUpperCase does; and it
+ * folds characters this key puts in a group the three-slot model could not see.
+ * The key can therefore OVER-group - U+0131 (key U+0049) and U+017F (key U+0053)
+ * share a key with 'I' and 'S' - but it never UNDER-groups, which is exactly the
+ * property an attested membership test needs: the group is the candidate universe,
+ * and the ENGINE decides which candidates are really in the class. (The Kelvin
+ * sign U+212A is NOT an instance of that: its key is U+212A, because its upper
+ * case is itself, so it is a SINGLETON key.)
  */
 function caseKey(ch) {
   const upper = ch.toUpperCase();
@@ -923,8 +935,9 @@ let CASE_CLASS_TABLE = null;
  * asks the engine the only question that matters - "does the engine treat this
  * candidate as the same letter as ch" - in the same class form the walk itself
  * compiles. Reading a class's members off toUpperCase() instead is what round 23
- * did, and round 24 measured it wrong in both directions (75 under-model pairs,
- * 2 over-model pairs over the BMP).
+ * did, and round 24 measured it wrong in both directions: 75 under-model ordered
+ * pairs over the BMP, and 2 over-model ordered pairs inside the CASE_KEY-bucket
+ * scan (34 over the whole BMP - see the scoping in the flag-guard docblock above).
  */
 function caseClassTable() {
   if (CASE_CLASS_TABLE !== null) return CASE_CLASS_TABLE;
@@ -990,16 +1003,27 @@ function briefingNameSpellings(runDate, pattern = DATED_BRIEFING_NAME) {
   const tooMany = () => fail('more than ' + MAX_BRIEFING_NAME_CANDIDATES
     + ' spellings, so the derivation is not finite');
   // THE FLAGS ARE AN ALLOWLIST, NOT A DENYLIST (round 23, F35-2; round 24,
-  // F36-2). 'i' is modelled (the engine-attested case closure below) and 'd' is
-  // accepted because it changes only what exec() REPORTS, not the language. A
-  // flag is accepted ONLY by being named here. Round 23 wrote this as a denylist
+  // F36-2; round 25, OBS-37-1). 'i' is modelled (the engine-attested case closure
+  // below) and 'd' is accepted because it changes only what exec() REPORTS, not
+  // the language. A flag is accepted ONLY by being named here, and only ONCE.
+  // Round 23 wrote this as a denylist
   // and it had already dropped 'u', so 'u' was silently ACCEPTED while being on
   // neither this allowlist nor the refusal list: under '/iu' the walk returned a
   // SHORT list, because the long s U+017F is reachable only under 'u'. 'g' and
   // 'y' keep their own STATEFUL diagnostic, which is a different reason.
   if (flags.includes('g') || flags.includes('y')) fail('the stateful flag ' + JSON.stringify(flags));
+  const seenFlags = new Set();
   for (const flag of flags) {
     if (flag !== 'i' && flag !== 'd') fail('the unsupported flag ' + JSON.stringify(flags));
+    // A REPEATED flag is refused BY NAME as well (round 25, OBS-37-1). A real
+    // RegExp.prototype.flags can never spell one - it is canonical, each flag at
+    // most once - but a shadowed .flags getter can, and without this check 'ii'
+    // survived the PER-CHARACTER allowlist above and reached the self-check's
+    // new RegExp(text, flags) below, whose RAW SyntaxError is not the walk's named
+    // diagnostic. The walk's contract is that an unmodelled shape is refused BY
+    // NAME, so a duplicate is refused here too.
+    if (seenFlags.has(flag)) fail('the repeated flag ' + JSON.stringify(flag) + ', which a flag string may carry only once');
+    seenFlags.add(flag);
   }
   const ignoreCase = flags.includes('i');
   let i = 0;
@@ -1319,6 +1343,21 @@ function briefingNameSpellings(runDate, pattern = DATED_BRIEFING_NAME) {
   // names the real '/u' pattern rejects stayed in the list while a name it accepts
   // was dropped. The flags below are the pattern's OWN - after the allowlist guard
   // the only survivors are 'i' and 'd', and 'd' is language-neutral.
+  //
+  // DISCLOSED UNPINNED ITEM (round 25, OBS-37-2). This fix is REAL but NO ROW PINS
+  // IT. The sweep-37 experiment reverted this single line to the sweep-36 text
+  // new RegExp(text, ignoreCase ? 'i' : '') and the f24 and f36 blocks stayed fully
+  // GREEN (117/117 on the round-24 file). Round 25 repeated that experiment on THIS
+  // revision - the same one-line revert, the round-25 test files - and measured f24
+  // 118/118 and f36 12/12, 0 fail and 0 skip. No row can distinguish the two
+  // spellings while
+  // only 'i' and 'd' are admissible, because 'd' changes only what exec() reports
+  // and not the accepted language (sweep 37 measured 0 acceptance differences over
+  // the BMP). The item becomes PINNABLE the moment a SECOND case-bearing flag is
+  // added to the allowlist above: rebuilding with 'i' alone would then validate a
+  // different pattern, and a row that admitted that flag would have to go red. Until
+  // then the only indirect guard is that admitting another case-bearing flag is
+  // itself pinned by the f36 flag rows (F36-2-U-FLAG-REFUSED and friends).
   const accepts = new RegExp(text, flags);
   const unique = [];
   for (const name of expanded) {

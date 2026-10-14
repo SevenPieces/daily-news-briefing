@@ -635,7 +635,8 @@ test("F36-1-SINGLETON-CONTROLS [LOW, boundary]: the engine's own singletons unde
   assert.equal(failures.length, 0, "F36-1-SINGLETON-CONTROLS: the derivation must NOT return a name the compiled"
     + " pattern rejects for these characters, so the document is not read and the run records. These rows are"
     + " GREEN at 8e0d4a6 - they are PINS, not tripwires: they go red only if a later revision widens a class"
-    + " AND stops filtering the result through the compiled pattern (the self-check at update-state.mjs:1165"
+    + " AND stops filtering the result through the compiled pattern (the self-check that rebuilds the"
+    + " pattern with the pattern's OWN flags - new RegExp(text, flags), update-state.mjs:1165 at 8e0d4a6 -"
     + " would have to be removed or given the wrong flags), which is the exact combination F36-3 is about."
     + " They are stated as controls here so that a completeness fix cannot be mistaken for a licence to"
     + " over-model. " + failures.length + " of " + cases.length + " control(s) failed:\n\n" + failures.join("\n\n"));

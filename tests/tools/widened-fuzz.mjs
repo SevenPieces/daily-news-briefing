@@ -43,7 +43,18 @@
 // string. The mutation net is edit-distance one. Constructs absent from the
 // grammar below are untested.
 //
-// RUN: node tests/tools/widened-fuzz.mjs        (exit 1 if any short list exists)
+// GENERATED IS NOT EXERCISED (round 25, F24-V6, and sweep 37's evidence defect).
+// The run prints THREE separate numbers and never one: the pairs the grammar
+// GENERATED, the pairs actually EXERCISED (the walk's output compared against the
+// compiled pattern), and the pairs SKIPPED - with the reason each was skipped, on
+// stderr as well as in the report. A skipped row is a row this instrument could not
+// afford to search (a name set larger than the 512-name mutation ceiling), NOT a
+// pass, and it is excluded from the exercised total. Suffixing "-> 0 short lists"
+// onto the generated count reads as if every generated pair were a falsification
+// attempt; in fact the large majority are refusals by name or rows that do not
+// compile, so the zero is a statement about the EXERCISED rows only.
+//
+// RUN: node tests/tools/widened-fuzz.mjs [out.json]   (exit 1 if any short list exists)
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -157,8 +168,17 @@ function protectedIdx(name) {
   while ((m = ran.exec(name)) !== null) for (let k = m.index; k < m.index + m[0].length; k++) set.add(k);
   return set;
 }
+// A SKIP MUST SAY WHY (round 25, F24-V6 / the sweep-37 evidence defect). This used
+// to return { skipped: true } for two different conditions - a walk with no name at
+// all and a walk whose name set is larger than the mutation ceiling - and the caller
+// folded them into one counter. A silently skipped row is the evidence shape this
+// run has repeatedly been bitten by, so every skip now carries its reason, the
+// caller counts the reasons, and the skipped rows are excluded from the EXERCISED
+// total the tool prints.
 function neighbourOutside(rx, walk, cap) {
-  if (walk.length === 0 || walk.length > 512) return { skipped: true };
+  if (walk.length === 0) return { skipped: 'the walk returned NO name at all, so there is no name to mutate' };
+  if (walk.length > 512) return { skipped: 'the walk returned ' + walk.length
+    + ' names, more than the 512-name mutation ceiling, so the one-edit neighbourhood was not searched' };
   const chars = [...new Set(walk.join('').split('').concat(ALPHA))];
   const set = new Set(walk);
   let n = 0;
@@ -183,14 +203,15 @@ function neighbourOutside(rx, walk, cap) {
         const ins = arr.slice(0, k).concat([c], arr.slice(k)).join('');
         if (!set.has(ins) && rx.test(ins)) return { counterexample: ins };
       }
-      if (++n > cap) return { skipped: true };
+      if (++n > cap) return { skipped: 'the mutation search passed its ' + cap + '-candidate ceiling' };
     }
   }
   return {};
 }
 
 const stats = { patterns: 0, throwsNamed: 0, throwsUnnamed: 0, uncomputable: 0, exact: 0,
-  shortList: 0, overCover: 0, skippedWalkTooLarge: 0, skippedCap: 0 };
+  shortList: 0, overCover: 0, skippedWalkTooLarge: 0, skippedZeroName: 0, skippedCap: 0, skipped: 0 };
+const skipReasons = {};
 const shortExamples = [];
 const throwKinds = {};
 const seen = new Set();
@@ -221,7 +242,14 @@ for (const src of gen()) {
       continue;
     }
     const res = neighbourOutside(rx, walk, 400000);
-    if (res.skipped) { stats.skippedWalkTooLarge++; continue; }
+    if (res.skipped) {
+      stats.skipped++;
+      skipReasons[res.skipped] = (skipReasons[res.skipped] || 0) + 1;
+      if (walk.length === 0) stats.skippedZeroName++;
+      else if (walk.length > 512) stats.skippedWalkTooLarge++;
+      else stats.skippedCap++;
+      continue;
+    }
     if (res.counterexample) {
       stats.shortList++;
       if (shortExamples.length < 40) shortExamples.push([src, flags, 'SHORT ' + JSON.stringify(res.counterexample)]);
@@ -231,12 +259,34 @@ for (const src of gen()) {
   }
 }
 
+// GENERATED, EXERCISED and SKIPPED are THREE DIFFERENT NUMBERS (round 25, F24-V6).
+// EXERCISED is the only one the zero is a statement about: it counts the rows whose
+// walk output was actually compared against the compiled pattern. A skipped row is
+// neither a pass nor a failure - it is a row this instrument could not afford to
+// search - so it is printed with its reason and is NEVER folded into EXERCISED.
+const exercised = stats.exact + stats.shortList + stats.overCover;
+const totals = {
+  generated: stats.patterns,
+  exercised,
+  skipped: stats.skipped,
+  refusedNamed: stats.throwsNamed,
+  uncompilable: stats.uncomputable,
+  unnamedThrows: stats.throwsUnnamed,
+};
+const accounted = totals.exercised + totals.skipped + totals.refusedNamed + totals.uncompilable
+  + totals.unnamedThrows;
+if (accounted !== totals.generated) {
+  throw new Error('the generated/exercised/skipped split does not account for every generated pair: '
+    + accounted + ' != ' + totals.generated);
+}
 const report = {
   alphabetPoints: ALPHA.length,
   asciiPoints: 95,
   whitespacePoints: WHITESPACE_ALPHABET.length,
   nonAsciiCasePoints: CASE_ALPHABET.length,
+  totals,
   stats,
+  skipReasons,
   throwKinds,
   shortExamples,
 };
@@ -246,8 +296,22 @@ const report = {
 console.log(JSON.stringify(report, null, 1));
 if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify(report, null, 1) + '\n');
 console.log('SHORT-LIST EXAMPLES: ' + shortExamples.length);
+console.log('GENERATED ' + totals.generated + ' pattern/flag pairs; EXERCISED ' + totals.exercised
+  + ' (the walk\'s output compared against the compiled pattern); SKIPPED ' + totals.skipped
+  + ' (NOT exercised).');
+console.log('  THE REMAINDER: ' + totals.refusedNamed + ' refused by name (the designed outcome), '
+  + totals.uncompilable + ' uncompilable, ' + totals.unnamedThrows + ' unnamed throws.');
+if (totals.skipped !== 0) {
+  // LOUD, and on stderr as well as stdout: a silently skipped row is the evidence
+  // shape this run has been bitten by before.
+  console.error('WIDENED FUZZ: ' + totals.skipped + ' row(s) SKIPPED and NOT exercised. Reasons:');
+  for (const reason of Object.keys(skipReasons).sort()) {
+    console.error('  ' + skipReasons[reason] + ' x ' + reason);
+  }
+}
 if (stats.shortList !== 0) {
   console.error('WIDENED FUZZ FAILED: ' + stats.shortList + ' short lists');
   process.exit(1);
 }
-console.log('WIDENED FUZZ OK: 0 short lists over the stated alphabet');
+console.log('WIDENED FUZZ OK: 0 short lists over the stated alphabet (generated ' + totals.generated
+  + ', exercised ' + totals.exercised + ', skipped ' + totals.skipped + ')');

@@ -154,20 +154,38 @@ the two item counts differ for the same briefing.
 the skill root or any directory - it resolves the root itself). It runs the whole
 `tests/*.test.mjs` suite (needs Node 20.11+) through the TAP reporter, one file at
 a time, and then asserts the summary that reporter prints rather than the exit
-code: exactly one `# tests 681` and one `# pass 681` line, `# fail 0`,
+code: exactly one `# tests 690` and one `# pass 690` line, `# fail 0`,
 `# skipped 0`, `# cancelled 0` and `# todo 0`, zero `not ok` rows and zero
 skip-shaped rows (so the counters are cross-checked against the rows themselves),
-no `not re-run inside a child harness` stand-down diagnostic, exactly four
-`R31-NO-SKIP [<tree>]` evidence lines - one per witness tree the no-skip row runs,
-refused in either direction, so a run that dropped three of the four cannot read as
-a run - and a zero exit status, ENFORCED: a non-zero `node` exit fails the run even
-when the summary above is the one required. The expected total is a pinned literal
-in the runner, and a total that is higher OR lower fails the run - so neither a test
-that silently stopped registering nor a filter that ran nothing can pass. Extra
-arguments are forwarded to `node --test`, and the total is asserted either way; the
-built-in reporter's destination is pinned immediately after it, so a forwarded
-`--test-reporter`/`--test-reporter-destination` pair can no longer displace the TAP
-this runner reads.
+no `not re-run inside a child harness` stand-down diagnostic - and that detection is
+caller-side, so it is meaningful only while the caller's argv goes through this
+script, which is why a forwarded reporter is refused rather than trusted - exactly
+four `R31-NO-SKIP [<tree>]` evidence lines, one per witness tree the no-skip row
+runs, refused in either direction, so a run that dropped three of the four cannot
+read as a run, and a zero exit status, ENFORCED: a non-zero `node` exit fails the
+run even when the summary above is the one required. The expected total is a pinned
+literal in the runner, and a total that is higher OR lower fails the run - so
+neither a test that silently stopped registering nor a filter that ran nothing can
+pass.
+
+**The runner forwards exactly ONE argument and refuses everything else by name.**
+`--test-name-pattern=<value>` (and the two-token `--test-name-pattern <value>`
+spelling, normalized to the first) is the only argument it passes on to
+`node --test`: the value is a pattern string, it cannot load code, and it is what
+the filtered "ran nothing" demonstration uses. Every other forwarded argument is
+REFUSED BY NAME, fail closed, BEFORE `node` is invoked - including `--test-reporter`,
+`--test-reporter-destination`, `--import`, `--require`, `-r`, `--loader`,
+`--experimental-loader` and any unknown flag - and `NODE_OPTIONS` is dropped for the
+child. This is deliberate and measured, not defensive style: a caller-supplied
+reporter MODULE is imported into node's own process, writes the entire TAP the
+runner requires and calls `process.exit(0)` before a single test runs, so on the
+round-35 bytes a six-line module made the runner print OK/exit 0 for an invocation
+that executed zero test rows. The built-in reporter's destination is pinned as well
+(a second barrier, and what closes destination INDEXING - a forwarded
+`--test-reporter`/`--test-reporter-destination` pair could otherwise displace the TAP
+by index), but the pin alone could not close that module class, which is why the flag
+no longer reaches node. What stays caller-owned: a caller who replaces `node` on
+`PATH`, or who invokes node directly, is outside this runner.
 
 **An exit code is not evidence**, which is why the runner exists.
 `NODE_TEST_CONTEXT=1 node --test tests/*.test.mjs` - or any other value node's own
@@ -183,20 +201,19 @@ into a directory argument.
 prerequisite, not a code defect.** `briefings/` is this skill's own output
 directory and is gitignored, so a bare checkout - a fresh `git clone`, or
 `git archive HEAD | tar -x` - does not carry it. **Twenty cases fail without
-it** (measured round 34, and re-measured on the 687-row suite in round 35: `# fail
-20`, `# pass 667`); `tests/hardening-2026-10-11-site.test.mjs` binds the
+it** (re-measured in round 36 on the 690-row suite: `# fail 20`, with 670 of
+the 690 passing); `tests/hardening-2026-10-11-site.test.mjs` binds the
 production state by absolute path (`briefings/briefing-state.json`) and copies it
 into each scratch run, so without `briefings/` those cases fail with ENOENT - the
 first red case with `stat '.../briefings'`, and the `updateLeg` calls with
 `lstat '.../briefings/briefing-state.json'`.
-On a clean tracked tree the suite is **681 tests / 661 pass / 20 fail, exit 1**
-(measured round 34: `# tests 681`, `# fail 20`, exit 1 - and `tests/run-suite.sh`
-REFUSES it, so a missing prerequisite cannot be mistaken for a green suite); with
-`briefings/` present it is **681 tests / 681 pass / 0 fail / 0 skip**. Run it
-where the skill's output directory exists, or restore that directory first. No
-test skips, weakens or conditionally passes when `briefings/` is missing, and
-none should be made to:
-the failure is the honest signal that a data prerequisite is absent.
+So on a clean tracked tree the suite is **690 tests / 670 pass / 20 fail, exit 1**
+- and `tests/run-suite.sh` REFUSES it (five failed checks, re-measured in round 36),
+so a missing prerequisite cannot be mistaken for a green suite. With `briefings/`
+present it is **690 tests / 690 pass / 0 fail / 0 skip**, exit 0. Run it where the
+skill's output directory exists, or restore that directory first. No test skips,
+weakens or conditionally passes when `briefings/` is missing, and none should be
+made to: the failure is the honest signal that a data prerequisite is absent.
 
 ## Sourcing rules
 

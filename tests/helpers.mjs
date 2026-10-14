@@ -55,7 +55,7 @@ export const SCRIPTS = join(SKILL_ROOT, 'scripts');
 // module in this repository is reachable from that invocation. The complete
 // closure for that form is the CALLER's gate: require a `# tests` summary and a
 // non-zero pass count, never just exit 0 - and that gate now EXISTS in this
-// repository as `tests/run-suite.sh` (round 34; total 687 since round 35), which requires
+// repository as `tests/run-suite.sh` (round 34; total 690 since round 36), which requires
 // the pinned `# tests N`,
 // `# fail 0` and `# skipped 0`, so the documented suite command can no longer
 // read an ambient stand-down as green. This helper does not catch a caller who

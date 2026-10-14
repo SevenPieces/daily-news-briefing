@@ -3562,6 +3562,10 @@ function r31NodeSummaryCount(out, key, label) {
  * r31NodeCountedResult(...), built from the object this helper returns, so the numbers the
  * decision sites compare are node's own even though the pattern is still computed here as the
  * other half of the comparison. The pattern stays visible in every spawn's diagnostic.
+ *
+ * ROUND 36 (verify-02e8cc2 F3): r31NodeCountedResult is the ONLY caller of this helper. It
+ * derives both text patterns from the raw TAP and cross-checks them here itself, so a spawn can
+ * neither skip the cross-check nor supply node's numbers - the callers pass (status, out, label).
  */
 function r31CrossCheckNodeSummary(out, counts, label) {
   const nodeFail = r31NodeSummaryCount(out, 'fail', label);
@@ -3595,8 +3599,20 @@ function r31CrossCheckNodeSummary(out, counts, label) {
  * only counter input is node's parsed summary - and the R31-SKIP-WITNESS row probes it directly
  * with a fabricated summary, so the binding is measured, not just read.
  */
-function r31NodeCountedResult(status, out, nodeSummary) {
-  return { status, out, notOk: nodeSummary.nodeFail, skipped: nodeSummary.nodeSkipped };
+function r31NodeCountedResult(status, out, label) {
+  // ROUND 36 (verify-02e8cc2 F3): THE CROSS-CHECK IS HERE, AND NOBODY CAN HAND THIS FUNCTION A
+  // NUMBER. It used to take the parsed summary as its third argument, so the round-35 source pin -
+  // which asserts the CALL SPELLING `return r31NodeCountedResult(` - would have stayed green for a
+  // future edit that passed the TEXT COUNTS as that object
+  // (`r31NodeCountedResult(r.status, out, { nodeFail: notOk, nodeSkipped: skipped })`), restoring
+  // exactly the pattern binding Sub-1 removed. The third argument is now the LABEL: this function
+  // derives both text patterns from `out` itself, calls the cross-check itself, and returns node's
+  // numbers. A summary-shaped third argument is ignored - the R31-SKIP-WITNESS row measures that.
+  const patternNotOk = (String(out).match(/^not ok /gm) || []).length;
+  const patternSkipped = (String(out).match(/^# SKIP|^ok \d+ - .*# SKIP/gm) || []).length;
+  const nodeSummary = r31CrossCheckNodeSummary(out, { notOk: patternNotOk, skipped: patternSkipped }, label);
+  return { status, out, notOk: nodeSummary.nodeFail, skipped: nodeSummary.nodeSkipped,
+    nodeTests: nodeSummary.nodeTests, nodePass: nodeSummary.nodePass, patternNotOk, patternSkipped };
 }
 
 /** One f24 process on a tree that carries that tree's own scripts/update-state.mjs. */
@@ -3681,26 +3697,28 @@ function runF24OnTree(t, label, treeSourceText) {
   assert.ok(/# (tests|pass|fail|skipped) /.test(out), label + ': the child run produced NO summary'
     + ' line, so it measured NOTHING (the nested-node:test failure mode). out: '
     + JSON.stringify(out.slice(0, 300)));
-  const skipped = (out.match(/^# SKIP|^ok \d+ - .*# SKIP/gm) || []).length;
-  const notOk = (out.match(/^not ok /gm) || []).length;
   const summary = (out.match(/^# (tests|pass|fail|skipped) .*$/gm) || []).join(' | ');
   // ROUND 34 (SW45-F2): THE TEXT COUNTERS ARE CROSS-CHECKED AGAINST NODE'S OWN SUMMARY.
   // The skip count below is the ONLY evidence for "no GATED row skipped" on every attack
   // tree, and on its own it is a pattern that a reporter change can make read 0 while rows
   // skipped. node's own '# skipped N' / '# fail N' / '# tests N' lines are the witness, and a
   // disagreement FAILS THIS ROW rather than quietly returning 0.
-  const nodeSummary = r31CrossCheckNodeSummary(out, { notOk, skipped }, label);
+  //
+  // ROUND 36 (verify-02e8cc2 F3): the cross-check itself - and the derivation of both text
+  // patterns - now lives INSIDE r31NodeCountedResult, which takes (status, out, label). This
+  // spawn cannot supply a number at all, so the binding cannot be satisfied by call spelling.
+  const run = r31NodeCountedResult(r.status, out, label);
   t.diagnostic('R31 tree [' + label + '] exit=' + r.status + ' signal=' + r.signal
     + ' spawnError=' + (r.error ? String(r.error.message).slice(0, 120) : 'none')
-    + ' outLen=' + out.length + ' notOk=' + notOk + ' nodeFail=' + nodeSummary.nodeFail
-    + ' skipLines=' + skipped + ' nodeSkipped=' + nodeSummary.nodeSkipped
-    + ' nodeTests=' + nodeSummary.nodeTests + ' :: ' + summary
+    + ' outLen=' + out.length + ' notOk=' + run.patternNotOk + ' nodeFail=' + run.notOk
+    + ' skipLines=' + run.patternSkipped + ' nodeSkipped=' + run.skipped
+    + ' nodeTests=' + run.nodeTests + ' :: ' + summary
     + ' :: head=' + JSON.stringify(out.slice(0, 300)));
   // ROUND 35 (Sub-1): the RETURNED counters are node's own parsed numbers, not the text patterns
   // the diagnostic above prints beside them (skipLines=, notOk=). The cross-check has already
   // asserted the two agree, so nothing is hidden - and a decision site can no longer read the
   // pattern by accident.
-  return r31NodeCountedResult(r.status, out, nodeSummary);
+  return run;
 }
 
 test("F32-1-EXHAUSTIVE [MEDIUM, coverage]: the candidate list is exactly the four spellings DATED_BRIEFING_NAME accepts - the count is derived from the pattern's own source, and no three-character extension is accepted", () => {
@@ -4726,25 +4744,44 @@ test('R31-SKIP-WITNESS [HIGH, harness integrity]: the skip count every decision 
   assert.throws(() => r31CrossCheckNodeSummary(nested, { notOk: 0, skipped: pattern }, 'R31-SKIP-WITNESS'),
     /DISAGREE \(0 vs 1\)/, 'the cross-check must REFUSE this TAP instead of returning the weaker'
     + ' number: the pattern reads 0 and node reports 1');
-  // (3) THE BINDING THE DECISION SITES READ, probed directly. Both spawn paths return
-  // r31NodeCountedResult(...), whose only counter input is node's parsed summary; hand it a
-  // summary whose skip count differs from every text pattern in this file and it still answers
-  // NODE'S number.
-  const counted = r31NodeCountedResult(1, nested,
-    { nodeTests: 1, nodePass: 0, nodeFail: 0, nodeSkipped: 1 });
-  assert.equal(counted.skipped, 1, "the returned skip count is node's parsed '# skipped N'");
-  assert.equal(counted.notOk, 0, "and the returned failing-row count is node's '# fail N'");
-  assert.notEqual(counted.skipped, pattern, 'and it is NOT the text pattern, which reads 0 here');
-  // (4) AND BOTH SPAWN PATHS GO THROUGH IT. Pinned on this file's own bytes so a future edit that
-  // returns a raw text counter again reddens this row instead of quietly weakening the claim.
+  // (3) THE CROSS-CHECK IS INSIDE THE HELPER (round 36, verify-02e8cc2 F3). The decision sites no
+  // longer read a value a caller assembled: r31NodeCountedResult derives both text patterns from
+  // `out` itself, cross-checks them against node's summary itself, and refuses the divergent TAP
+  // this row is built on - so there is no call spelling that can return the pattern instead.
+  assert.throws(() => r31NodeCountedResult(1, nested, 'R31-SKIP-WITNESS'), /DISAGREE \(0 vs 1\)/,
+    'the helper must refuse the SAME TAP the raw cross-check refuses: the caller cannot by-pass'
+    + ' the cross-check, and cannot hand the helper a number to return');
+  // (3b) THE F3 ATTACK SPELLING, MEASURED. The round-35 pin asserted only the call spelling
+  // `r31NodeCountedResult(`, so a future edit could have passed the TEXT COUNTS as if they were
+  // node's parsed summary - `r31NodeCountedResult(r.status, out, { nodeFail: notOk, nodeSkipped:
+  // skipped })` - and restored exactly the pattern binding Sub-1 removed. The third argument is
+  // the LABEL now, and a summary-shaped object handed to it must be IGNORED: node's own numbers
+  // come back. Under the round-35 signature this call returned 7 and 7.
+  const clean = ['TAP version 13', 'ok 1 - a row', '# tests 1', '# pass 1', '# fail 0',
+    '# skipped 0', ''].join(String.fromCharCode(10));
+  const attacked = r31NodeCountedResult(1, clean, { nodeFail: 7, nodeSkipped: 7 });
+  assert.equal(attacked.skipped, 0, 'F3 control: a caller-supplied summary object cannot set the'
+    + " returned skip count - the helper answers node's own '# skipped 0'");
+  assert.equal(attacked.notOk, 0, 'and it cannot set the failing-row count either');
+  // (4) AND BOTH SPAWN PATHS GO THROUGH IT, WITH THE NUMBER-FREE SHAPE. Pinned on this file's own
+  // bytes so a future edit that returns a raw text counter, or that hands the helper its own
+  // numbers, reddens this row instead of quietly weakening the claim.
   const self = readFileSync(join(SKILL_ROOT, 'tests', 'hardening-2026-10-11-f24.test.mjs'), 'utf8');
   // The needles are SPLIT so this row's own text does not count itself (MEASURED: the joined
   // spelling matched 3 - the two spawn paths plus this assertion).
-  const throughHelper = 'return ' + 'r31NodeCountedResult(';
+  const throughHelper = 'const run = ' + 'r31NodeCountedResult(';
   const rawReturn = 'return { status: ' + 'r.status, out, notOk, skip';
+  const helperSignature = 'function ' + 'r31NodeCountedResult(status, out, label) {';
+  const helperCrossCheck = 'const nodeSummary = ' + 'r31CrossCheckNodeSummary(out, ';
+  const oldSignature = 'function ' + 'r31NodeCountedResult(status, out, nodeSummary) {';
   assert.equal(self.split(throughHelper).length - 1, 2, 'both spawn paths (runF24OnTree and'
-    + ' runChild) must return node counters through the ONE helper');
+    + ' runChild) must obtain their result from the ONE helper');
   assert.ok(!self.includes(rawReturn), 'no spawn path may return the raw text counters again');
+  assert.equal(self.split(helperSignature).length - 1, 1, 'the helper must take (status, out,'
+    + ' label): a caller-supplied summary argument is exactly what F3 removed');
+  assert.equal(self.split(helperCrossCheck).length - 1, 1, "and the helper must be the ONE place"
+    + " that obtains node's summary, so no call site can skip the cross-check");
+  assert.ok(!self.includes(oldSignature), 'the summary-taking signature must not come back');
 });
 // ===========================================================================
 // ROUND 32 - THE RECURSION GUARD IS ITSELF MEASURED.
@@ -4918,17 +4955,16 @@ test('R31-CHILD-SWITCH-UNBACKED [HIGH, harness integrity]: a switch the harness 
       const out = String(r.stdout || '') + String(r.stderr || '');
       assert.ok(/# (tests|pass|fail) /.test(out), 'the child run produced NO summary line, so it measured'
         + ' NOTHING (the nested-node:test failure mode). out: ' + JSON.stringify(out.slice(0, 300)));
-      const notOk = (out.match(/^not ok /gm) || []).length;
-      const skips = (out.match(/^# SKIP|^ok [0-9]+ - .*# SKIP/gm) || []).length;
       // ROUND 34 (SW45-F2): the same cross-check as runF24OnTree - this child run's row
       // verdict is the evidence the whole no-skip claim rests on, so its text counters must
       // agree with node's own summary or the measurement is refused.
-      const nodeSummary = r31CrossCheckNodeSummary(out, { notOk, skipped: skips },
+      //
+      // ROUND 36 (verify-02e8cc2 F3): that cross-check, and the derivation of both text
+      // patterns, now live INSIDE r31NodeCountedResult - this path cannot skip it and cannot
+      // supply the numbers, which is what makes the binding more than a call spelling.
+      const run = r31NodeCountedResult(r.status, out,
         'R31 child run (--test-name-pattern=R23-NO-SKIP-OUTSIDE-DECLARATION)');
-      // ROUND 35 (Sub-1): node's numbers, not the patterns the cross-check just compared them
-      // with - the result shape is the same one runF24OnTree returns, so both spawn paths bind
-      // the decision sites to the engine through ONE function (r31NodeCountedResult).
-      return r31NodeCountedResult(r.status, out, nodeSummary);
+      return run;
     };
 
     // (2) THE COUNTERFACTUAL THAT MATTERS: the identical file, carrying the switch

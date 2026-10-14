@@ -22,7 +22,11 @@
 #   6. ZERO occurrences of the harness's recursion stand-down diagnostic
 #      `not re-run inside a child harness` (F-1 detection (i): a top-level run
 #      that carries that diagnostic is a run whose R23-NO-SKIP-OUTSIDE-DECLARATION
-#      row stood itself down, which is the caller-owned residual);
+#      row stood itself down, which is the caller-owned residual). R1'S CAVEAT
+#      (round 36): this detection is CALLER-SIDE - it is meaningful only while the
+#      caller's argv reaches THIS script, because a caller who forwards a reporter
+#      module can make the same stood-down run read OK. That is why the argv
+#      allowlist below refuses the flag rather than trusting the caller;
 #   7. EXACTLY EXPECTED_EVIDENCE `R31-NO-SKIP [<tree>]` evidence lines (F-1
 #      detection (ii): the no-skip row's own evidence, so a stood-down row cannot
 #      look like a run). ROUND 35 (V2/Sub-2): this used to require AT LEAST ONE,
@@ -59,24 +63,50 @@
 # WriteStream and fsync'd, and on this runner's `| tee` pipe that fails with
 # `Error: EINVAL: invalid argument, fsync` - an unhandled 'error' event that makes
 # node exit 1 on an otherwise green suite. The token writes to the process stdout
-# node already has, so the pin works pipe or redirect. node pairs `--test-reporter` with
+# node already has, so the pin works pipe or redirect.
+#
+# WHAT THE PIN CLOSES, AND WHAT IT DOES NOT (corrected in round 36, SW47-F1 - the
+# previous version of this paragraph claimed the class was closed, and sweep 47
+# MEASURED that it was not). node pairs `--test-reporter` with
 # `--test-reporter-destination` BY INDEX, so on the round-34 bytes a forwarded
 # `--test-reporter=<module> --test-reporter-destination=/dev/null
 # --test-reporter-destination=/dev/stdout` attached the caller's FIRST destination to
 # the built-in TAP - the real summary went to /dev/null and a forged "# tests 681
 # # pass 681" arrived on stdout - and this runner printed OK on a run that registered
-# 31 file-level tests and executed none of the 681. (The caller's OWN second
-# destination can still be a path: only OURS is indexed first.) The pinned
-# destination occupies index 0, so a caller-supplied destination can only land on a
-# caller-supplied reporter, and node itself then refuses any invocation whose
-# reporter and destination counts differ. Chosen over whitelisting the forwarded
-# arguments because the forwarding is documented and used by the wrong-total and
-# no-summary demonstrations, and because one pinned flag closes the displacement
-# without narrowing what the runner accepts.
+# 31 file-level tests and executed none of the 681. The pin fixes exactly THAT: WHICH
+# DESTINATION INDEX the built-in tap reporter gets, so a caller-supplied destination
+# can only land on a caller-supplied reporter. It does NOT close the sibling of
+# destination indexing: a caller-supplied reporter MODULE is imported into node's OWN
+# process, so it can write the entire required TAP itself and call process.exit(0)
+# BEFORE any test runs. MEASURED on the round-35 bytes: a six-line module made this
+# runner print OK / exit 0 for an invocation with ZERO `ok`/`not ok` rows and ZERO
+# `# Subtest:` headers. The exit check cannot catch it (the exit is 0 by design),
+# and it forges just as well with a regular-FILE destination, so no destination-side
+# rule closes it.
 #
-# USAGE: `bash tests/run-suite.sh` (from any cwd - it cd's to the repository
-# root). Extra arguments are forwarded to `node --test`, which is how the
-# wrong-total and no-summary cases are demonstrated by hand.
+# SO THE ARGUMENTS ARE AN ALLOWLIST (round 36, SW47-F1), BELOW, BEFORE THE NODE CALL.
+# ONLY `--test-name-pattern=<value>` (and its separate-value spelling) is forwarded:
+# it is the one argument the documented demonstrations use, and it cannot load code.
+# EVERYTHING ELSE IS REFUSED BY NAME, fail closed, with node never invoked -
+# including `--test-reporter`, `--test-reporter-destination`, `--import`,
+# `--require`, `-r`, `--loader`, `--experimental-loader` and any unknown flag.
+# `NODE_OPTIONS` is unset for the child for the same reason: it is a second,
+# environment-shaped channel into the same process. The pin above is KEPT as a second
+# barrier: with the allowlist deleted, it is still what keeps a
+# one-reporter/one-destination forgery off stdout - MEASURED in round 36, the real TAP
+# reaches the runner and its counters refuse the run.
+#
+# WHAT REMAINS CALLER-OWNED, STATED SO IT IS NOT CLAIMED CLOSED: a caller who replaces
+# `node` on PATH or who invokes node directly is outside anything this script can
+# decide, and a caller who sets NODE_TEST_CONTEXT to a value node's own runner did not
+# set cannot be STOPPED from standing the child down - only refused, which is what
+# checks 1-7 below do. Detections (6) and (7) are caller-side detections and are
+# meaningful only while the caller's argv reaches THIS script - which is why a
+# forwarded reporter is now refused rather than trusted.
+#
+# USAGE: `bash tests/run-suite.sh` (from any cwd - it cd's to the repository root).
+# `--test-name-pattern=<value>` is the only argument it accepts, and that is how the
+# filtered ("ran nothing") case is demonstrated by hand.
 set -u
 
 if [ -z "${BASH_VERSION:-}" ]; then
@@ -84,7 +114,7 @@ if [ -z "${BASH_VERSION:-}" ]; then
   exit 1
 fi
 
-EXPECTED_TESTS=687
+EXPECTED_TESTS=690
 # The suite-level mirror of f24's `trees` witness list (see the docblock above).
 EXPECTED_EVIDENCE=4
 
@@ -94,6 +124,66 @@ cd "$ROOT" || exit 1
 TAP=$(mktemp "${TMPDIR:-/tmp}/dnb-suite-XXXXXX.tap") || exit 1
 trap 'rm -f "$TAP"' EXIT
 
+# ---------------------------------------------------------------------------
+# ARGV ALLOWLIST (round 36, SW47-F1): FORWARD ONLY WHAT THIS RUNNER NEEDS, AND
+# REFUSE EVERYTHING ELSE BY NAME - fail closed, BEFORE node is invoked.
+#
+# WHY AN ALLOWLIST AND NOT A DENYLIST: every forwarded token is a channel into
+# node's own process, and the set of channels is open-ended (`--import`, `-r`, a
+# reporter MODULE, a loader, a flag nobody has enumerated yet). A denylist is a bet
+# that its list is complete; an allowlist is the bet that fails closed. MEASURED by
+# sweep 47 on the round-35 bytes: a six-line reporter module, imported by node,
+# wrote the whole required TAP and called process.exit(0) before a single test ran,
+# and this runner printed OK for a run with zero test rows and zero subtest headers.
+#
+# `--test-name-pattern` is allowed in both spellings node accepts - `=value` and a
+# separate value token - and the separate form is NORMALIZED to the `=` form, so a
+# value can never be re-read as a flag. The value is a pattern string: it cannot load
+# code. `--test-concurrency` is deliberately NOT forwarded: this runner already pins
+# concurrency at 1, no documented invocation needs another value, and every extra
+# allowance is another channel for no evidence.
+# ---------------------------------------------------------------------------
+# The two marker lines below delimit the ONE block the round-36 mutation control
+# deletes (tests/run-suite.test.mjs: withoutArgvAllowlist) - a single-property edit
+# that restores round-35 forwarding, so the guard is shown to be load-bearing.
+# R36-ARGV-ALLOWLIST-BEGIN
+BAD_ARGS=()
+FORWARDED=()
+while [ "$#" -gt 0 ]; do
+  arg="$1"; shift
+  case "$arg" in
+    --test-name-pattern=*)
+      FORWARDED+=("$arg") ;;
+    --test-name-pattern)
+      if [ "$#" -eq 0 ]; then
+        BAD_ARGS+=("--test-name-pattern (no value follows it)")
+        break
+      fi
+      FORWARDED+=("--test-name-pattern=$1"); shift ;;
+    *)
+      BAD_ARGS+=("$arg") ;;
+  esac
+done
+if [ "${#BAD_ARGS[@]}" -ne 0 ]; then
+  echo "run-suite.sh REFUSED: this runner forwards ONLY --test-name-pattern=<value> (round 36," >&2
+  echo "  SW47-F1). Every other forwarded argument is a channel into node's own process - a" >&2
+  echo "  caller-supplied reporter MODULE writes the whole TAP and exits 0 before a test runs -" >&2
+  echo "  so it is refused BY NAME, fail closed, and node is NOT invoked:" >&2
+  for bad in "${BAD_ARGS[@]}"; do
+    echo "  - $bad" >&2
+  done
+  exit 1
+fi
+# NODE_OPTIONS is the same channel wearing the environment: sweep 47 measured it
+# reaching node. This runner is not an instrument of the caller's environment, so the
+# child does not inherit it - and the drop is ANNOUNCED, not silent.
+if [ -n "${NODE_OPTIONS:-}" ]; then
+  echo "run-suite.sh: ignoring NODE_OPTIONS (${NODE_OPTIONS}) - this runner accepts exactly one" >&2
+  echo "  forwarded argument, --test-name-pattern=<value>, and the environment is not exempt." >&2
+fi
+unset NODE_OPTIONS
+# R36-ARGV-ALLOWLIST-END
+
 FILES=(tests/*.test.mjs)
 if [ ! -e "${FILES[0]}" ]; then
   echo "run-suite.sh FAIL: no tests/*.test.mjs file is visible from $ROOT" >&2
@@ -101,10 +191,13 @@ if [ ! -e "${FILES[0]}" ]; then
 fi
 echo "run-suite.sh: ${#FILES[@]} test files under $ROOT; expected total $EXPECTED_TESTS" >&2
 
-# The built-in reporter KEEPS index 0 of both flag arrays (round 35, V1b): the pinned
-# destination below it is what a forwarded --test-reporter cannot displace.
+# The built-in reporter KEEPS index 0 of both flag arrays (round 35, V1b), and the
+# allowlist above means a --test-reporter no longer reaches this command at all: the
+# pinned destination is the SECOND barrier behind that refusal (round 36).
+# ${FORWARDED[@]+...} is the set -u-safe empty-array expansion: a bare run forwards
+# nothing, exactly as before.
 node --test --test-concurrency=1 --test-reporter=tap --test-reporter-destination=stdout \
-  "$@" "${FILES[@]}" 2>&1 | tee "$TAP"
+  ${FORWARDED[@]+"${FORWARDED[@]}"} "${FILES[@]}" 2>&1 | tee "$TAP"
 NODE_EXIT=${PIPESTATUS[0]}
 
 FAILURES=()

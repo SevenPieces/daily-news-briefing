@@ -70,7 +70,7 @@
 // since any write changes the bytes), which is what the helper actually checks;
 // and the refusal message naming the run's OWN document path ("refusing to
 // record the run: the briefing <path> does not match the output contract"). That
-// message is printed by main()'s record guard (update-state.mjs:2127) inside the
+// message is printed by main()'s record guard (update-state.mjs:2433, the refusal write) inside the
 // loop that runs ONLY over the candidate list isBriefingDocument() selected, so it cannot appear unless
 // the guard read this document. Each case ALSO asserts, before the run, the
 // fixture's shape through the same heading reader the guard uses (2 counted "## "
@@ -464,7 +464,7 @@ function assertVerdictCase(upd, what) {
 
 /**
  * THE GUARD'S READING: the refusal is the record guard's own, and it names the
- * document the guard read. main()'s record guard (update-state.mjs:2127) prints
+ * document the guard read. main()'s record guard (update-state.mjs:2433, the "refusing to record the run" write) prints
  * this message inside the loop over the candidate list isBriefingDocument() selected, so it cannot
  * appear for a document the guard did not read.
  */
@@ -2067,7 +2067,7 @@ for (const spelling of F32_1_SPELLINGS) {
     const entryParent = refusedCaseEntryFor({ name: name + " in the container" }, updParent, runParent,
       join(runParent.root, name));
     assert.equal(entryParent, null, "F32-1-" + spelling.tag + ": the F11-3 by-name arm"
-      + " (briefingCandidates()'s by-name arm, update-state.mjs:1362-1384, and briefingNameSpellings() at :773)"
+      + " (briefingCandidates()'s by-name arm, update-state.mjs:1656-1686, and briefingNameSpellings() at :996)"
       + " probes the names it derives from"
       + " DATED_BRIEFING_NAME - " + spelling.why + ". A refused document with that name sitting in the"
       + " own directory's container is read by name, refused by the gates and must stop the run; it was"
@@ -2095,12 +2095,12 @@ for (const spelling of F32_1_SPELLINGS) {
 // path, and it carries TWO independent mechanisms:
 //
 //   LAYOUT A - the by-name arm's exemption, "if (up === dir ||
-//   TEMP_ROOT.test(up)) continue" (update-state.mjs:1372, the F-21-7 comment
+//   TEMP_ROOT.test(up)) continue" (update-state.mjs:1678, the F-21-7 comment
 //   above it). 'up' is dirname(ownDir). Unanchored, '.../s/tmp' ENDS in '/tmp'
 //   and the arm is skipped, so a refused document sitting in the own
 //   directory's CONTAINER is never read BY NAME.
 //   LAYOUT B - the walk's depth, "const maxDepth = TEMP_ROOT.test(dir) ? 0 :
-//   ANY_DEPTH" (update-state.mjs:1279 and :1295). Unanchored, an own directory
+//   ANY_DEPTH" (update-state.mjs:1585 and :1601). Unanchored, an own directory
 //   whose path ENDS in '/tmp' is taken for a system temp root and its walk is
 //   cut to its top level, so a refused document one level BELOW it is never
 //   read.
@@ -2159,7 +2159,7 @@ const F33_1_LAYOUTS = [
     place(run, doc) {
       writeText(join(run.root, "s", "tmp", "briefing-" + RUN_DATE + ".md"), doc);
     },
-    mechanism: "the by-name arm's exemption at update-state.mjs:1372 -"
+    mechanism: "the by-name arm's exemption at update-state.mjs:1678 -"
       + " 'if (up === dir || TEMP_ROOT.test(up)) continue', where up = dirname(ownDir) is"
       + " <root>/s/tmp and an UNANCHORED TEMP_ROOT matches its trailing '/tmp', so the arm is"
       + " skipped and nothing reads the document by name",
@@ -2173,7 +2173,7 @@ const F33_1_LAYOUTS = [
       mkdirSync(join(run.root, "s", "tmp", "sub"), { recursive: true });
       writeText(join(run.root, "s", "tmp", "sub", "briefing-" + RUN_DATE + ".md"), doc);
     },
-    mechanism: "the walk's depth at update-state.mjs:1279 and :1295 -"
+    mechanism: "the walk's depth at update-state.mjs:1585 and :1601 -"
       + " 'const maxDepth = TEMP_ROOT.test(dir) ? 0 : ANY_DEPTH', where dir is the own"
       + " directory itself, whose path ENDS in '/tmp' and is taken for a system temp root by an"
       + " UNANCHORED TEMP_ROOT, so the walk never descends into 'sub'",
@@ -2259,8 +2259,35 @@ test("F33-1-CONTROL [LOW, boundary]: the same two layouts with a container NOT n
 // at 7e166cb, where nothing new is exported.
 // ===========================================================================
 
-/** The DATED_BRIEFING_NAME line at THIS revision, as a FIXTURE PREMISE. */
-const R23_PATTERN_LINE = 'const DATED_BRIEFING_NAME = /^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM][dD]$/;';
+/**
+ * THE LINE THIS HARNESS SUBSTITUTES, LOCATED BY SHAPE AND NEVER BY EXACT TEXT
+ * (round 26, SW38-3). The form before this round was the EXACT string
+ * 'const DATED_BRIEFING_NAME = /^briefing-...;'. A purely COSMETIC edit - one
+ * extra space after the '=' - made that fixture premise false, the gate's blanket
+ * catch then read the premise failure as "the allowlist is ABSENT", and on a
+ * declared archived revision that converted 26 real FAILURES into 26 TAP SKIPs at
+ * exit 0. Matching the LINE'S SHAPE removes the cosmetic coupling entirely; a line
+ * that genuinely does not exist is a HARNESS ERROR (see r23AllowlistState), which
+ * is never evidence about the revision under test and never a stand-down.
+ */
+const R23_PATTERN_LINE_SHAPE = /^const DATED_BRIEFING_NAME = .*;$/m;
+
+/** A HARNESS failure. Never a statement about the revision under test. */
+class R23HarnessError extends Error {
+  constructor(message) { super(message); this.name = 'R23HarnessError'; }
+}
+
+/** The DATED_BRIEFING_NAME line of THIS source, found BY SHAPE, or a HARNESS ERROR. */
+function r23PatternLine(src) {
+  const match = R23_PATTERN_LINE_SHAPE.exec(src);
+  if (match === null) {
+    throw new R23HarnessError('the shipped source carries NO line matching ' + R23_PATTERN_LINE_SHAPE
+      + ', so this harness cannot substitute DATED_BRIEFING_NAME. That is a failure of the HARNESS\'s own'
+      + ' fixture premise and says NOTHING about whether the round-23 allowlist is present, so it is never'
+      + ' a stand-down and never a skip.');
+  }
+  return match[0];
+}
 
 /** The two ECMAScript LineTerminator characters the literal-source row needs. */
 const R23_LT = { LF: String.fromCharCode(10), CR: String.fromCharCode(13) };
@@ -2375,38 +2402,72 @@ const R23_ALLOWLIST_PROBE = {
   why: 'the probe that decides whether this tree carries the round-23 allowlist; a'
     + ' DIFFERENT construct from the first tripwire (\\D) on purpose',
 };
-let R23_ALLOWLIST_PRESENT = null;
-function r23AllowlistPresent() {
-  if (R23_ALLOWLIST_PRESENT === null) {
+// THREE STATES, EXPLICITLY (round 26, SW38-3). The old function returned a BOOLEAN
+// through a BLANKET catch, so ANY throwable - including the harness's OWN fixture
+// premise failing on a cosmetic edit - was collapsed into "the allowlist is absent".
+// With a declared archived sha that converted 26 real failures into 26 TAP skips at
+// exit 0. The state below is a statement about the PROBE RUN only, and the third
+// state exists so that a probe which could not be RUN can never be read as a
+// statement about the revision.
+const R23_GATE_PRESENT = 'PRESENT';
+const R23_GATE_ABSENT = 'ABSENT';
+const R23_GATE_HARNESS_ERROR = 'HARNESS-ERROR';
+let R23_ALLOWLIST_STATE = null;
+let R23_HARNESS_ERROR = '';
+function r23AllowlistState() {
+  if (R23_ALLOWLIST_STATE === null) {
     try {
       const probe = runMutatedUpdate({ after: () => {} }, 'dnb-r23-probe-', R23_ALLOWLIST_PROBE.literal);
-      R23_ALLOWLIST_PRESENT = /cannot derive the briefing names from DATED_BRIEFING_NAME/.test(probe.stderr);
-    } catch {
-      R23_ALLOWLIST_PRESENT = false;
+      R23_ALLOWLIST_STATE = /cannot derive the briefing names from DATED_BRIEFING_NAME/.test(probe.stderr)
+        ? R23_GATE_PRESENT
+        : R23_GATE_ABSENT;
+    } catch (err) {
+      // ONLY a harness failure can reach this catch. runMutatedUpdate RETURNS for
+      // every outcome of the run under test - an ordinary refusal is exit 2 with a
+      // named diagnostic on stderr, NOT a throw - so it throws only on `r.error` (a
+      // spawn failure) or from makePatternCopy/makeRun (a fixture premise or a
+      // temp-dir failure). None of those is evidence about the allowlist, so this is
+      // HARNESS-ERROR: it FAILS the gated rows loudly and is NEVER a stand-down.
+      R23_ALLOWLIST_STATE = R23_GATE_HARNESS_ERROR;
+      R23_HARNESS_ERROR = (err && err.stack) || String(err);
     }
   }
-  return R23_ALLOWLIST_PRESENT;
+  return R23_ALLOWLIST_STATE;
 }
-assert.equal(typeof r23AllowlistPresent, 'function', 'fixture premise: the behavioural gate exists');
+assert.equal(typeof r23AllowlistState, 'function', 'fixture premise: the behavioural gate exists');
 
 /**
- * The gate for ONE row. Returns true when the revision under test carries the
- * allowlist, so the row should run. A FALSE gate FAILS the row, unless the caller
+ * The gate for ONE row, over the THREE states r23AllowlistState() reports.
+ * PRESENT returns true, so the row runs. ABSENT FAILS the row, unless the caller
  * declared an ARCHIVED revision - the only stand-down this harness permits - and
  * that case is reported through the runner's skip mechanism.
+ * HARNESS-ERROR ALWAYS FAILS the row, whatever the declaration says: a probe that
+ * could not be RUN is never evidence about the revision and is never a skip
+ * (round 26, SW38-3).
  */
 function r23AllowlistGate(t, label) {
   // F24-V5: the DECLARATION is validated on every gated row, before the gate is
   // consulted, so a malformed value FAILS even where the gate is true and no row
   // would have stood down.
   assert.equal(R23_PIN_ERROR, null, label + ': ' + R23_PIN_ERROR);
-  if (r23AllowlistPresent()) return true;
+  const allowlist = r23AllowlistState();
+  if (allowlist === R23_GATE_HARNESS_ERROR) {
+    // SW38-3: a probe that could not be RUN is not evidence that the allowlist is
+    // absent, so it is NEVER a stand-down - not even under a declared archived sha,
+    // which is exactly the path that silently turned 26 failures into 26 skips at
+    // exit 0. It fails LOUDLY here, under its own name.
+    assert.fail(label + ': HARNESS-ERROR - the behavioural gate could not be RUN, so this row is neither a'
+      + ' pass nor an archived stand-down. This is a defect in the HARNESS (its own fixture premise, or its'
+      + ' probe invocation), NOT a finding about the revision under test, and it must be repaired here rather'
+      + ' than skipped. ' + R23_HARNESS_ERROR);
+  }
+  if (allowlist === R23_GATE_PRESENT) return true;
   if (R23_ARCHIVED_REVISION !== '') {
     t.skip('archived revision ' + R23_ARCHIVED_REVISION
       + ' predates the round-23 allowlist (declared by HARDENING_PIN_REVISION), so this row stands down');
     return false;
   }
-  assert.ok(r23AllowlistPresent(), label + ': the round-23 allowlist is ABSENT from the revision under test,'
+  assert.fail(label + ': the round-23 allowlist is ABSENT from the revision under test,'
     + ' and that revision was NOT declared archived. The behavioural gate drives the shipped CLI with '
     + R23_ALLOWLIST_PROBE.literal + ' and it did NOT refuse by name, so this row cannot be reported as a'
     + ' pass. If this tree really is an archived revision, declare it with HARDENING_PIN_REVISION=<sha>.'
@@ -2425,9 +2486,12 @@ function makePatternCopy(t, prefix, literal) {
   mkdirSync(scripts, { recursive: true });
   cpSync(join(SKILL_ROOT, 'scripts', 'lib'), join(scripts, 'lib'), { recursive: true });
   const src = readFileSync(join(SKILL_ROOT, 'scripts', 'update-state.mjs'), 'utf8');
-  assert.ok(src.includes(R23_PATTERN_LINE),
-    'fixture premise: the shipped source must still carry the DATED_BRIEFING_NAME line this'
-    + ' harness substitutes, so a substitution cannot silently do nothing. Looked for: ' + R23_PATTERN_LINE);
+  // LOCATED BY SHAPE (round 26, SW38-3): the matched text IS what gets substituted
+  // below, so a cosmetic edit to the line - an extra space after the '=' - can no
+  // longer make a HARNESS premise false and be mis-read by the gate as "the
+  // allowlist is absent". A line that genuinely does not exist raises
+  // R23HarnessError, which fails loudly and is never a stand-down.
+  const patternLine = r23PatternLine(src);
   // The literal is written AS a regex literal ('/body/flags') and parsed by the
   // same engine the shipped script uses, then the body and the flags are split
   // the way the script itself splits them: /.../ has to be re-spelled as
@@ -2455,7 +2519,8 @@ function makePatternCopy(t, prefix, literal) {
   // can never be a SyntaxError in the harness's own mutation.
   assert.doesNotThrow(() => new Function(replacement.replace('const ', 'var ')),
     'fixture premise: the substituted line must be valid JavaScript');
-  const replaced = src.split(R23_PATTERN_LINE).join(replacement);
+  const at = src.indexOf(patternLine);
+  const replaced = src.slice(0, at) + replacement + src.slice(at + patternLine.length);
   assert.notEqual(replaced, src, 'fixture premise: the substitution must land');
   writeText(join(scripts, 'update-state.mjs'), replaced);
   return { root, scriptPath: join(scripts, 'update-state.mjs') };
@@ -2598,6 +2663,99 @@ for (const c of R23_UNSUPPORTED.concat(R23_UNMODELED)) {
     }
   });
 }
+
+// ===========================================================================
+// F-25-V2 (round 26) - THE REPEATED-FLAG REFUSAL IS PINNED.
+//
+// scripts/update-state.mjs refuses a flag string that carries the same flag twice
+// ('the repeated flag ...'). Round 25 added that guard (OBS-37-1) with NO row
+// anywhere in the suite - 'grep -rn "repeated flag|seenFlags" tests/' returned 0 hits
+// - so deleting the guard would have left every row green. Unlike the F36-3
+// self-check, which cannot be pinned while only 'i' and 'd' are admissible, THIS
+// behaviour IS reachable through the shipped CLI: the walk reads only
+// regexp.source and regexp.flags, and a real RegExp whose .flags getter is SHADOWED
+// can spell a duplicate that no canonical RegExp.prototype.flags can produce.
+//
+// THE INSTRUMENT (the same one the round-25 independent verification used): build a
+// REAL RegExp with the DISTINCT flags, so it compiles, and shadow only its .flags
+// getter to the string under test, then drive the SHIPPED CLI on a copy of scripts/.
+//
+// THIS ROW WAS WRITTEN BY THE IMPLEMENTER OF ROUND 26, so its own author cannot
+// independently confirm it; the round-26 INDEPENDENT VERIFICATION is what confirms
+// it. The negative controls are in the same row: the canonical single-flag spellings
+// i/d/id/di must remain ACCEPTED, and iu/m must remain refused for their OWN reason
+// (the unsupported-flag guard), not because of a repeat.
+// ===========================================================================
+function makeShadowedFlagsCopy(t, prefix, body, flagString) {
+  const root = tempDir(t, prefix);
+  const scripts = join(root, 'scripts');
+  mkdirSync(scripts, { recursive: true });
+  cpSync(join(SKILL_ROOT, 'scripts', 'lib'), join(scripts, 'lib'), { recursive: true });
+  const src = readFileSync(join(SKILL_ROOT, 'scripts', 'update-state.mjs'), 'utf8');
+  const patternLine = r23PatternLine(src);
+  const distinct = [...new Set(flagString.split(''))].join('');
+  const replacement = 'const DATED_BRIEFING_NAME = (() => { const r = new RegExp('
+    + JSON.stringify(body) + ', ' + JSON.stringify(distinct) + ');'
+    + ' Object.defineProperty(r, "flags", { get: () => ' + JSON.stringify(flagString)
+    + ' }); return r; })();';
+  assert.doesNotThrow(() => new Function(replacement.replace('const ', 'var ')),
+    'fixture premise: the shadowed-flags replacement must be valid JavaScript');
+  const at = src.indexOf(patternLine);
+  const replaced = src.slice(0, at) + replacement + src.slice(at + patternLine.length);
+  assert.notEqual(replaced, src, 'fixture premise: the shadowed-flags substitution must land');
+  const scriptPath = join(scripts, 'update-state.mjs');
+  writeText(scriptPath, replaced);
+  return { root, scriptPath };
+}
+
+function runShadowedFlags(t, flagString) {
+  const body = '^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM][dD]$';
+  const copy = makeShadowedFlagsCopy(t, 'dnb-r26-rf-', body, flagString);
+  const run = makeRun(t, 'dnb-r26-rfrun-');
+  const r = spawnSync(process.execPath, [copy.scriptPath, 'update', '--state', run.statePath,
+    '--items', run.itemsPath, '--out', run.statePath, '--run-start', run.runStart, '--date', RUN_DATE],
+    { encoding: 'utf8', cwd: copy.root, timeout: 30_000 });
+  if (r.error) throw r.error;
+  return { status: r.status, stderr: r.stderr, recorded: run.recorded() };
+}
+
+test('F-25-V2-REPEATED-FLAG [LOW, pin]: a flag string carrying a flag TWICE is refused BY NAME through the'
+  + ' shipped CLI, while the canonical spellings and the other refusals are unchanged', (t) => {
+  // The guarded behaviour is round-25's, but the ONLY stand-down this harness has is
+  // the declared-archived one, and both declared revisions predate it. Without this
+  // gate the row is RED on 7e166cb and d76c04d, which would break the archived legs'
+  // "real TAP SKIPs, 0 fails" property for a reason that is not a defect; with it, the
+  // row runs wherever the gate is PRESENT (every HEAD-derived tree) and stands down
+  // only where the tree is declared archived (or FAILS loudly, undeclared).
+  if (!r23AllowlistGate(t, 'F-25-V2-REPEATED-FLAG')) return;
+  for (const flagString of ['i', 'd', 'id', 'di']) {
+    const upd = runShadowedFlags(t, flagString);
+    assert.equal(upd.status, 0, 'F-25-V2[' + flagString + ']: a flag string with NO repeat must be ACCEPTED'
+      + ' exactly as before (negative control). Observed exit ' + upd.status + '. stderr: ' + upd.stderr);
+    assert.equal(upd.recorded, true, 'F-25-V2[' + flagString + ']: the run must record');
+    assert.doesNotMatch(upd.stderr, /repeated flag/, 'F-25-V2[' + flagString + ']: no refusal at all');
+  }
+  for (const flagString of ['ii', 'dd', 'iii', 'idi']) {
+    const repeated = flagString[flagString.length - 1];
+    const upd = runShadowedFlags(t, flagString);
+    assert.equal(upd.status, 2, 'F-25-V2[' + flagString + ']: a REPEATED flag must stop the run at exit 2.'
+      + ' Observed exit ' + upd.status + '. stderr: ' + upd.stderr);
+    assert.equal(upd.recorded, false, 'F-25-V2[' + flagString + ']: the state must be UNWRITTEN');
+    assert.ok(upd.stderr.includes('the repeated flag ' + JSON.stringify(repeated)),
+      'F-25-V2[' + flagString + ']: the refusal must be the NAMED repeat diagnostic, naming '
+      + JSON.stringify(repeated) + ' - not a raw SyntaxError. stderr: ' + upd.stderr);
+    assert.doesNotMatch(upd.stderr, /SyntaxError/, 'F-25-V2[' + flagString + ']: no raw SyntaxError may'
+      + ' escape the guard. stderr: ' + upd.stderr);
+  }
+  for (const flagString of ['iu', 'm']) {
+    const upd = runShadowedFlags(t, flagString);
+    assert.equal(upd.status, 2, 'F-25-V2[' + flagString + ']: this string is refused for the'
+      + ' UNSUPPORTED-flag reason, not for a repeat. Observed exit ' + upd.status + '. stderr: ' + upd.stderr);
+    assert.ok(upd.stderr.includes('the unsupported flag ' + JSON.stringify(flagString)),
+      'F-25-V2[' + flagString + ']: the refusal must name the unsupported flag. stderr: ' + upd.stderr);
+    assert.doesNotMatch(upd.stderr, /repeated flag/, 'F-25-V2[' + flagString + ']: this is NOT a repeat');
+  }
+});
 // F36-4 PART 2 - THE PROBE AND THE FIRST TRIPWIRE MUST BE DIFFERENT CONSTRUCTS
 // AND BOTH MUST BE REFUSED. Round 23 used \D for both, so a single edit that
 // removed exactly that refusal made the gate false and stood every row in the

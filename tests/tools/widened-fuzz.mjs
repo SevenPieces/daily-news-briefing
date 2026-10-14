@@ -3,9 +3,10 @@
 // WHAT IT MEASURES. For every pattern the declared grammar can express, the walk
 // is run through the SHIPPED code (sliced out of scripts/update-state.mjs, which
 // exports nothing) and its answer is compared against the COMPILED pattern as the
-// ORACLE. A SHORT LIST is the failure that matters: the walk returned names
-// without throwing, and a one-edit neighbour of one of those names is accepted by
-// the compiled pattern while being absent from the walk's set. Date-group
+// ORACLE. A SHORT LIST is the failure that matters: the walk returned without
+// throwing, and a name the compiled pattern accepts is absent from the walk's set -
+// which includes the walk returning NO name at all (round 26, OBS-25-V1, where that
+// case stopped being a skip and became a failure). Date-group
 // characters are protected from mutation, because the date group is ONE fixed
 // spelling for the run date and not a set to enumerate.
 //
@@ -176,7 +177,14 @@ function protectedIdx(name) {
 // caller counts the reasons, and the skipped rows are excluded from the EXERCISED
 // total the tool prints.
 function neighbourOutside(rx, walk, cap) {
-  if (walk.length === 0) return { skipped: 'the walk returned NO name at all, so there is no name to mutate' };
+  // AN EMPTY WALK IS THE MAXIMAL SHORT LIST (round 26, OBS-25-V1). It used to be
+  // returned as a SKIP, so the one outcome this tool exists to catch - a walk that
+  // finds NO name where the compiled pattern accepts one - could not make the run
+  // fail. It is now a COUNTEREXAMPLE: it counts as a short list, the run exits 1, and
+  // the empty list is its witness. A pattern that accepts nothing at all is refused
+  // BY NAME by the walk (that is the derivation's contract), so reaching this branch
+  // with an empty list is a defect in the walk, never a quiet zero.
+  if (walk.length === 0) return { counterexample: '<the walk returned NO name at all>' };
   if (walk.length > 512) return { skipped: 'the walk returned ' + walk.length
     + ' names, more than the 512-name mutation ceiling, so the one-edit neighbourhood was not searched' };
   const chars = [...new Set(walk.join('').split('').concat(ALPHA))];
@@ -210,7 +218,7 @@ function neighbourOutside(rx, walk, cap) {
 }
 
 const stats = { patterns: 0, throwsNamed: 0, throwsUnnamed: 0, uncomputable: 0, exact: 0,
-  shortList: 0, overCover: 0, skippedWalkTooLarge: 0, skippedZeroName: 0, skippedCap: 0, skipped: 0 };
+  shortList: 0, emptyWalk: 0, overCover: 0, skippedWalkTooLarge: 0, skippedCap: 0, skipped: 0 };
 const skipReasons = {};
 const shortExamples = [];
 const throwKinds = {};
@@ -245,13 +253,13 @@ for (const src of gen()) {
     if (res.skipped) {
       stats.skipped++;
       skipReasons[res.skipped] = (skipReasons[res.skipped] || 0) + 1;
-      if (walk.length === 0) stats.skippedZeroName++;
-      else if (walk.length > 512) stats.skippedWalkTooLarge++;
+      if (walk.length > 512) stats.skippedWalkTooLarge++;
       else stats.skippedCap++;
       continue;
     }
     if (res.counterexample) {
       stats.shortList++;
+      if (walk.length === 0) stats.emptyWalk++;
       if (shortExamples.length < 40) shortExamples.push([src, flags, 'SHORT ' + JSON.stringify(res.counterexample)]);
     } else {
       stats.exact++;
@@ -272,6 +280,10 @@ const totals = {
   refusedNamed: stats.throwsNamed,
   uncompilable: stats.uncomputable,
   unnamedThrows: stats.throwsUnnamed,
+  // SW38-4 (round 26): the skip reasons belong INSIDE the totals object, not beside
+  // it - they are part of the accounted split and the reporting code reads them from
+  // here. The numbers are unchanged.
+  skipReasons,
 };
 const accounted = totals.exercised + totals.skipped + totals.refusedNamed + totals.uncompilable
   + totals.unnamedThrows;
@@ -286,7 +298,6 @@ const report = {
   nonAsciiCasePoints: CASE_ALPHABET.length,
   totals,
   stats,
-  skipReasons,
   throwKinds,
   shortExamples,
 };

@@ -26,12 +26,26 @@ export const SCRIPTS = join(SKILL_ROOT, 'scripts');
 // sets is `child-v8` (isolation=process; the default) - with
 // `--experimental-test-isolation=none` the file runs in the runner's own process
 // and the value is undefined. So undefined (a direct `node file.mjs`, which
-// really does run the tests) and node's own `child-*` values are the two
+// really does run the tests) and node's own `child-v8` are the two
 // legitimate states, and EVERY OTHER value is an ambient recursion context that
 // node's runner refuses to run files under. This module refuses to be the
 // instrument for it, with the message below, and it is imported at the top of
 // every test file in this suite, so the refusal is reached before any test is
 // registered or reported.
+//
+// ROUND 34 (SW45-F1): THE ACCEPTED SET IS NARROWED TO THE VALUE NODE ACTUALLY SETS.
+// It used to be /^child-/, and sweep 45 MEASURED that to be wider than any
+// legitimate context: every other `child-*` value it tried (`child-1` included) is
+// ITSELF a silent exit-0 stand-down under `node --test`, so a hand-set
+// `NODE_TEST_CONTEXT=child-1` was accepted here while standing a run down there.
+// The accepted value is now the measured one.
+//
+// THIS IS ALSO THE PORTABILITY BOUNDARY (verify-49035e2 F-4): the measurement is
+// from ONE engine (Node v24.18.0). An engine that sets a DIFFERENT value is refused
+// LOUDLY - every file of the suite fails at import with the message below, naming
+// the observed value - and never silently passed; the remedy is to add that newly
+// measured value here. A wider pattern would instead accept values that are known
+// stand-downs, which is the defect class this run is closing.
 //
 // WHAT THIS DOES NOT DO, STATED SO IT IS NOT CLAIMED CLOSED. It cannot make
 // `NODE_TEST_CONTEXT=1 node --test <file>` itself fail, and no in-repository
@@ -40,18 +54,23 @@ export const SCRIPTS = join(SKILL_ROOT, 'scripts');
 // stdout was empty), so not this helper, not a per-file assertion, not any
 // module in this repository is reachable from that invocation. The complete
 // closure for that form is the CALLER's gate: require a `# tests` summary and a
-// non-zero pass count, never just exit 0. It also does not catch a caller who
+// non-zero pass count, never just exit 0 - and that gate now EXISTS in this
+// repository as `tests/run-suite.sh` (round 34), which requires `# tests 681`,
+// `# fail 0` and `# skipped 0`, so the documented suite command can no longer
+// read an ambient stand-down as green. This helper does not catch a caller who
 // sets NODE_TEST_CONTEXT=child-v8 by hand: that value is indistinguishable from
 // node's own. What it closes is the measured condition itself - any other value
 // in the environment is refused LOUDLY wherever a file IS loaded, instead of
 // being reported as nothing.
 // ---------------------------------------------------------------------------
-const RUNNER_SET_TEST_CONTEXT = /^child-/;
+const RUNNER_SET_TEST_CONTEXT = 'child-v8';
 if (process.env.NODE_TEST_CONTEXT !== undefined
-  && !RUNNER_SET_TEST_CONTEXT.test(process.env.NODE_TEST_CONTEXT)) {
+  && process.env.NODE_TEST_CONTEXT !== RUNNER_SET_TEST_CONTEXT) {
   throw new Error('NODE_TEST_CONTEXT=' + JSON.stringify(process.env.NODE_TEST_CONTEXT) + ' is set in this'
     + " process's environment, and node's own test runner did not set it: node sets exactly 'child-v8'"
-    + ' (isolation=process) or leaves it unset (isolation=none), so this is an AMBIENT recursion context.'
+    + ' (isolation=process) or leaves it unset (isolation=none), and ONLY those two states are accepted'
+    + ' - round 34 / SW45-F1: any other value, INCLUDING another child-* value such as child-1, is itself'
+    + ' a silent exit-0 stand-down under `node --test`, so it is an AMBIENT recursion context here too.'
     + ' Under `node --test` that variable makes the runner print "skipping running files" and exit 0'
     + ' WITHOUT RUNNING OR REPORTING A SINGLE TEST, which an exit-code-only gate reads as green. This'
     + ' helper refuses to report a verdict from such an environment; unset NODE_TEST_CONTEXT (it is not a'

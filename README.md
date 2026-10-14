@@ -150,26 +150,44 @@ the two item counts differ for the same briefing.
 
 ## Tests
 
-Run from the skill root: `node --test` discovers and runs the
-`tests/*.test.mjs` suite (needs Node 20.11+); `node --test tests/*.test.mjs`
-names those files explicitly. Passing the directory is not equivalent - on
-Node 24 `node --test tests/` treats `tests` as a literal test-file path and
-exits 1 with `MODULE_NOT_FOUND`, where Node 20 recursed into a directory
-argument.
+**Run the suite through the committed runner: `bash tests/run-suite.sh`** (from
+the skill root or any directory - it resolves the root itself). It runs the whole
+`tests/*.test.mjs` suite (needs Node 20.11+) through the TAP reporter, one file at
+a time, and then asserts the summary that reporter prints rather than the exit
+code: exactly one `# tests 681` and one `# pass 681` line, `# fail 0`,
+`# skipped 0`, `# cancelled 0` and `# todo 0`, zero `not ok` rows and zero
+skip-shaped rows (so the counters are cross-checked against the rows themselves),
+no `not re-run inside a child harness` stand-down diagnostic and at least one
+`R31-NO-SKIP [<tree>]` evidence line (so a run whose no-skip row stood itself down
+cannot read as a run), and a zero exit status. The expected total is a pinned
+literal in the runner, and a total that is higher OR lower fails the run - so
+neither a test that silently stopped registering nor a filter that ran nothing can
+pass. Extra arguments are forwarded to `node --test`, and the total is asserted
+either way.
+
+**An exit code is not evidence**, which is why the runner exists.
+`NODE_TEST_CONTEXT=1 node --test tests/*.test.mjs` - or any other value node's own
+runner did not set - prints no summary at all and exits 0, and a name-pattern
+filtered to nothing reports one test per file and exits 0. The runner rejects both;
+the raw invocation asserts nothing. `node --test` alone discovers and runs the same
+suite; `node --test tests/*.test.mjs` names those files explicitly. Passing the
+directory is not equivalent - on Node 24 `node --test tests/` treats `tests` as a
+literal test-file path and exits 1 with `MODULE_NOT_FOUND`, where Node 20 recursed
+into a directory argument.
 
 **The full suite needs the untracked `briefings/` directory - it is a data
 prerequisite, not a code defect.** `briefings/` is this skill's own output
 directory and is gitignored, so a bare checkout - a fresh `git clone`, or
-`git archive HEAD | tar -x` - does not carry it. Seventeen cases read the
-delivered state and corpus through it; `tests/hardening-2026-10-11-site.test.mjs`
-binds the production state by absolute path (`briefings/briefing-state.json`) and
-copies it into each scratch run, so without `briefings/` those cases fail with
-ENOENT - the first red case with `stat '.../briefings'`, and every `updateLeg`
-call with `lstat '.../briefings/briefing-state.json'`.
-On a clean tracked tree the suite is **546 tests / 529 pass / 17 fail, exit 1**;
-with `briefings/` present it is **546 tests / 546 pass / 0 fail**. (The figure
-this section carried in its first version - 525 pass / 542 tests / 17 fail - is
-the PARENT revision `8f155a4`'s, before the four cases round 13 added.) Run it
+`git archive HEAD | tar -x` - does not carry it. **Twenty cases fail without
+it** (measured round 34); `tests/hardening-2026-10-11-site.test.mjs` binds the
+production state by absolute path (`briefings/briefing-state.json`) and copies it
+into each scratch run, so without `briefings/` those cases fail with ENOENT - the
+first red case with `stat '.../briefings'`, and the `updateLeg` calls with
+`lstat '.../briefings/briefing-state.json'`.
+On a clean tracked tree the suite is **681 tests / 661 pass / 20 fail, exit 1**
+(measured round 34: `# tests 681`, `# fail 20`, exit 1 - and `tests/run-suite.sh`
+REFUSES it, so a missing prerequisite cannot be mistaken for a green suite); with
+`briefings/` present it is **681 tests / 681 pass / 0 fail / 0 skip**. Run it
 where the skill's output directory exists, or restore that directory first. No
 test skips, weakens or conditionally passes when `briefings/` is missing, and
 none should be made to:

@@ -2613,7 +2613,8 @@ const R23_ARCHIVED_REVISION = R23_PIN_ERROR === null ? R23_PIN_DECLARED : '';
 // report did NOT state, is that a caller who can set the environment AND write its
 // own cwd can still draw a nonce and corroborate itself; that position is
 // unavoidable here and is written down in the block below rather than claimed
-// closed. R31-CHILD-SWITCH-UNBACKED carries the ten-case table that measures it.
+// closed. R31-CHILD-SWITCH-UNBACKED carries the case table that measures it - thirteen
+// constructions on this host, twelve where mkfifo is absent.
 // ===========================================================================
 const R31_CHILD_RUN_SWITCH = process.env.R31_CHILD_RUN === '1';
 /**
@@ -2672,8 +2673,9 @@ function r31NewChildRunNonce() {
 }
 /**
  * THE WHOLE VERDICT, as one testable function: is THIS process a child this
- * harness spawned? Every branch is exercised by the ten-case table in
- * R31-CHILD-SWITCH-UNBACKED, so no branch is a claim about the harness that no
+ * harness spawned? Every branch is exercised by the case table in
+ * R31-CHILD-SWITCH-UNBACKED (thirteen constructions on this host, twelve where
+ * mkfifo is absent), so no branch is a claim about the harness that no
  * measurement can reach.
  *
  * The reasons are deliberately separated by KIND - "not a spawned child" (the
@@ -3524,6 +3526,56 @@ function r23AllowlistRemovedSource(src) {
   return built;
 }
 
+/**
+ * NODE'S OWN SUMMARY, CROSS-CHECKED AGAINST THE TEXT PATTERN WE WROTE (round 34, SW45-F2).
+ *
+ * The skip counter this file has always used - `(out.match(/^# SKIP|^ok \d+ - .*# SKIP/gm) || []).length` -
+ * is a TAP TEXT REGEX, and it is the ONLY evidence for "no GATED row skipped" on every attack
+ * tree (assert.equal(run.skipped, 0)). It is CORRECT today and it agrees with node, but it is
+ * CONTENT-BASED: a reporter spelling change, or any reporter that reports a skip without that
+ * line shape, makes it read 0 while rows actually skipped, and the assertion above it passes.
+ * That is the "guard that can be fooled" defect class this run exists to close, and the remedy
+ * was unused: parse node's OWN summary line for the same quantity and require the two to AGREE.
+ *
+ * The same treatment is applied to the failing-row counter (`^not ok ` vs node's `# fail N`),
+ * so every count this harness asserts on is node's own number as well as ours, and to node's
+ * internal total (tests == pass + fail + skipped), so the three counters are tied to the total
+ * node printed. This helper FAILS LOUDLY when a summary line is missing, duplicated or
+ * unparseable, because a stand-down that prints no summary must never read as a zero.
+ */
+function r31NodeSummaryCount(out, key, label) {
+  const re = new RegExp('^# ' + key + ' ([0-9]+)$', 'gm');
+  const seen = [...out.matchAll(re)].map((m) => Number(m[1]));
+  assert.equal(seen.length, 1, label + ": node's own TAP summary must carry EXACTLY ONE '# " + key
+    + " N' line at column 0; it carries " + seen.length + '. A missing or duplicated summary line is'
+    + ' the silent stand-down this cross-check exists to catch. Output head: '
+    + JSON.stringify(String(out).slice(0, 200)));
+  return seen[0];
+}
+/**
+ * The three cross-checks in one place, so every spawn path in this file measures the same way.
+ * `notOk` and `skipped` are the TEXT counts the callers computed; node's own summary is the
+ * witness. Throws (assert) on any disagreement, on a missing summary line, or on a total that
+ * does not equal pass + fail + skipped.
+ */
+function r31CrossCheckNodeSummary(out, counts, label) {
+  const nodeFail = r31NodeSummaryCount(out, 'fail', label);
+  const nodeSkipped = r31NodeSummaryCount(out, 'skipped', label);
+  const nodePass = r31NodeSummaryCount(out, 'pass', label);
+  const nodeTests = r31NodeSummaryCount(out, 'tests', label);
+  assert.equal(counts.notOk, nodeFail, label + ': the count of ^not ok ROWS and the summary line'
+    + ' "# fail N" DISAGREE (' + counts.notOk + ' vs ' + nodeFail + '). A text pattern is not evidence'
+    + ' on its own.');
+  assert.equal(counts.skipped, nodeSkipped, label + ': the TAP SKIP-LINE PATTERN and the summary line'
+    + ' "# skipped N" DISAGREE (' + counts.skipped + ' vs ' + nodeSkipped + '). If the pattern reads'
+    + ' fewer skips than node reports, a gated row can skip while assert.equal(run.skipped, 0) still'
+    + ' passes - which is the whole claim this file exists to measure.');
+  assert.equal(nodeTests, nodePass + nodeFail + nodeSkipped, label + ': the summary does not add up:'
+    + ' "# tests" ' + nodeTests + ' != "# pass" ' + nodePass + ' + "# fail" ' + nodeFail
+    + ' + "# skipped" ' + nodeSkipped + '.');
+  return { nodeTests, nodePass, nodeFail, nodeSkipped };
+}
+
 /** One f24 process on a tree that carries that tree's own scripts/update-state.mjs. */
 function runF24OnTree(t, label, treeSourceText) {
   const root = tempDir(t, 'dnb-r31-tree-');
@@ -3550,6 +3602,15 @@ function runF24OnTree(t, label, treeSourceText) {
   // real run; the row asserts a NON-EMPTY summary below, so an empty child can never pass.
   const childEnv = { ...process.env };
   delete childEnv.NODE_TEST_CONTEXT;
+  // ROUND 34 (SW45-F6): AND THE CHILD MUST NOT INHERIT A DECLARATION EITHER. MEASURED
+  // asymmetry: runChild() below deletes HARDENING_PIN_REVISION as well, this spawn did not.
+  // It is UNREACHABLE today - every caller of this function sits inside a row the allowlist
+  // gate stands down under a declaration, so a declared run never reaches the spawn - and it
+  // was already LOUD if it were reached (a child that inherited the declaration reports
+  // skipped=28 and the caller's assert.equal(run.skipped, 0) goes RED). The delete makes the
+  // two spawn paths agree, so no child root can be the one place where an ambient declaration
+  // decides a verdict.
+  delete childEnv.HARDENING_PIN_REVISION;
   // AND THE CHILD MUST NOT ITSELF SPAWN GRANDCHILDREN: this row is in the child too, and
   // without this the spawn recurses until the timeout (MEASURED when this row was built:
   // ETIMEDOUT at 300 s). The guard is on the SPAWN only - every in-process leg below
@@ -3573,7 +3634,12 @@ function runF24OnTree(t, label, treeSourceText) {
   // can follow by hand (sweep 44 reproduced exactly that against round 32's bytes);
   // a value drawn from the CSPRNG cannot be followed, so the only way to have this
   // marker is to have drawn the nonce this spawn handed to its own child. This is the
-  // ONE place in the file that writes the marker.
+  // ONE place in the SPAWN PATH that writes the marker - and the only place that writes it
+  // for a child that will RUN. CORRECTED, round 34 (SW45-F4): the sentence used to say "the
+  // ONE place in the file that writes the marker", which is false - leg (1b) of
+  // R31-CHILD-SWITCH-UNBACKED writes thirteen marker constructions by hand, and that row's
+  // leg (3) writes the same corroborating artefact through these two helpers. Those are
+  // measurements of the guard, not spawns.
   const nonce = r31NewChildRunNonce();
   childEnv.R31_CHILD_RUN = '1';
   childEnv.R31_CHILD_RUN_NONCE = nonce;
@@ -3595,10 +3661,17 @@ function runF24OnTree(t, label, treeSourceText) {
   const skipped = (out.match(/^# SKIP|^ok \d+ - .*# SKIP/gm) || []).length;
   const notOk = (out.match(/^not ok /gm) || []).length;
   const summary = (out.match(/^# (tests|pass|fail|skipped) .*$/gm) || []).join(' | ');
+  // ROUND 34 (SW45-F2): THE TEXT COUNTERS ARE CROSS-CHECKED AGAINST NODE'S OWN SUMMARY.
+  // The skip count below is the ONLY evidence for "no GATED row skipped" on every attack
+  // tree, and on its own it is a pattern that a reporter change can make read 0 while rows
+  // skipped. node's own '# skipped N' / '# fail N' / '# tests N' lines are the witness, and a
+  // disagreement FAILS THIS ROW rather than quietly returning 0.
+  const nodeSummary = r31CrossCheckNodeSummary(out, { notOk, skipped }, label);
   t.diagnostic('R31 tree [' + label + '] exit=' + r.status + ' signal=' + r.signal
     + ' spawnError=' + (r.error ? String(r.error.message).slice(0, 120) : 'none')
-    + ' outLen=' + out.length + ' notOk=' + notOk
-    + ' skipLines=' + skipped + ' :: ' + summary
+    + ' outLen=' + out.length + ' notOk=' + notOk + ' nodeFail=' + nodeSummary.nodeFail
+    + ' skipLines=' + skipped + ' nodeSkipped=' + nodeSummary.nodeSkipped
+    + ' nodeTests=' + nodeSummary.nodeTests + ' :: ' + summary
     + ' :: head=' + JSON.stringify(out.slice(0, 300)));
   return { status: r.status, out, notOk, skipped };
 }
@@ -4549,8 +4622,11 @@ test('R23-NO-SKIP-OUTSIDE-DECLARATION [HIGH, harness integrity]: the trees that 
   // the declaration stands it down like the tripwires above it. An UNDECLARED archived tree RUNS
   // this row and goes RED, which is the intended direction.
   if (!r23AllowlistGate(t, 'R23-NO-SKIP-OUTSIDE-DECLARATION')) return;
-  // A CHILD RUN DOES NOT RE-RUN THE CHILD LEGS (they would recurse); it still runs its own
-  // witness legs in process, and the parent's replay of THIS tree is what this guard skips.
+  // A CHILD RUN DOES NOT RE-RUN THE CHILD LEGS (they would recurse). CORRECTED, round 34
+  // (SW45-F5): in THIS row the guard below is the FIRST statement after the gate, so a child
+  // executes NOTHING BUT A DIAGNOSTIC - the four witness trees are never reached. The sentence
+  // this replaced ("it still runs its own witness legs in process") was true in
+  // R23-STRUCTURAL-INVARIANT, where leg (2a) precedes the guard, and was copied from there.
   //
   // ROUND 32: THE STAND-DOWN IS KEYED ON R31_IS_SPAWNED_CHILD - the switch AND the marker
   // file this harness wrote into this root - and NEVER on the bare variable. A hand-set
@@ -4759,8 +4835,13 @@ test('R31-CHILD-SWITCH-UNBACKED [HIGH, harness integrity]: a switch the harness 
       const out = String(r.stdout || '') + String(r.stderr || '');
       assert.ok(/# (tests|pass|fail) /.test(out), 'the child run produced NO summary line, so it measured'
         + ' NOTHING (the nested-node:test failure mode). out: ' + JSON.stringify(out.slice(0, 300)));
-      return { status: r.status, out, notOk: (out.match(/^not ok /gm) || []).length,
-        skips: (out.match(/^# SKIP|^ok [0-9]+ - .*# SKIP/gm) || []).length };
+      const notOk = (out.match(/^not ok /gm) || []).length;
+      const skips = (out.match(/^# SKIP|^ok [0-9]+ - .*# SKIP/gm) || []).length;
+      // ROUND 34 (SW45-F2): the same cross-check as runF24OnTree - this child run's row
+      // verdict is the evidence the whole no-skip claim rests on, so its text counters must
+      // agree with node's own summary or the measurement is refused.
+      r31CrossCheckNodeSummary(out, { notOk, skipped: skips }, 'R31 child run (--test-name-pattern=R23-NO-SKIP-OUTSIDE-DECLARATION)');
+      return { status: r.status, out, notOk, skips };
     };
 
     // (2) THE COUNTERFACTUAL THAT MATTERS: the identical file, carrying the switch

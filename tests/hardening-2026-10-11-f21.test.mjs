@@ -70,17 +70,24 @@ const MKFIFO = (() => {
  * round it was never removed - MEASURED, one full suite run left 22 new
  * directories under .hardening/fix5-scratch and the verifier counted the same
  * (44 for two runs). 'No leftovers' has to cover the repository and not only
- * /tmp, so every directory this helper makes is now registered with the same
- * registry tests/helpers.mjs sweeps at process exit. The wrap is FALLBACK-SAFE
- * because this file is also run against the ARCHIVED revisions (7e166cb), where
- * tests/helpers.mjs does not export trackTempDir at all: the archived legs must
- * not die of a ReferenceError, so an absent registrar is simply no registrar.
+ * /tmp, so every directory this helper makes is registered with the same
+ * registry tests/helpers.mjs sweeps at process exit.
+ *
+ * ROUND 31 (SW42-5): THE OLD `typeof trackTempDir === 'function'` GUARD IS
+ * DELETED, NOT REPAIRED - it could never run. `trackTempDir` is a NAMED ESM
+ * IMPORT (line 54), and a named import that the module does not export is a
+ * LINK-TIME SyntaxError, so the guard's false branch was unreachable; and the
+ * archived legs copy `tests/helpers.mjs` FROM HEAD (pin-load.sh:32), so the
+ * export is always there anyway. Sweep 42 measured both halves. An absent
+ * registrar is therefore not a case this file can be in, and the call is
+ * unconditional - if a future helper stops exporting it, the leg fails loudly
+ * at link time instead of silently skipping registration.
  */
 function scratch(name) {
   const dir = join(SCRATCH_ROOT, name + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8));
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
-  if (typeof trackTempDir === 'function') trackTempDir(dir);
+  trackTempDir(dir);
   return dir;
 }
 

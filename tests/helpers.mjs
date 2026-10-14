@@ -1,7 +1,7 @@
 // Shared helpers for the daily-news-briefing test suite.
 // Standard library only, to match the skill's own dependency constraint.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -75,20 +75,58 @@ export function trackedTempDirs() {
  *
  * A directory that is already gone is the ordinary case and is not a failure:
  * t.after() and this sweep both remove, and whichever runs second finds nothing.
- * `force: true` plus the existsSync guard means 'already removed' is silent
- * while a REAL failure (a permission, a mount, a live child) is not.
+ *
+ * ROUND 31 (SW42-4): THE 'IS IT GONE?' TEST IS lstatSync, NOT existsSync.
+ * `existsSync()` follows symbolic links and reports FALSE both for a path that
+ * is really absent AND for one it cannot stat (an EACCES parent) - so the old
+ * guard silently DEREGISTERED a live entry: MEASURED by sweep 42, a tracked
+ * directory under a 0o000 parent (the directory and its leftover file SURVIVED
+ * on disk) and a tracked DANGLING SYMLINK (`existsSync` false, `lstatSync` true) both
+ * produced `failures: []` and an empty registry. A path this sweep cannot
+ * VERIFY is REPORTED, not assumed clean:
+ *   - 'gone' means lstatSync() says ENOENT (the ordinary already-removed case);
+ *   - any other lstat failure (EACCES, ELOOP, ...) is a reported failure, and
+ *     the entry STAYS REGISTERED;
+ *   - after a successful rmSync the lstatSync re-read must say ENOENT, so a
+ *     surviving symlink (which `existsSync` cannot see) is reported too.
  */
 export function cleanupTrackedTempDirs() {
   const failed = [];
   for (const dir of trackedTempDirs()) {
+    // ROUND 31 (SW42-4): lstatSync does not follow a symbolic link, so a
+    // dangling symlink is NOT 'gone', and a stat that fails for any reason
+    // other than ENOENT is UNVERIFIABLE and is reported instead of being
+    // read as 'already removed'.
+    let gone = false;
     try {
-      if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+      lstatSync(dir);
     } catch (err) {
-      failed.push({ dir, error: String((err && err.message) || err) });
-      continue;
+      if ((err && err.code) === 'ENOENT') gone = true;
+      else {
+        failed.push({ dir, error: 'the sweep cannot VERIFY this path is gone: '
+          + String((err && err.code) || (err && err.message) || err) });
+        continue;
+      }
     }
-    if (existsSync(dir)) {
-      failed.push({ dir, error: 'rmSync returned but the directory still exists' });
+    if (!gone) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch (err) {
+        failed.push({ dir, error: String((err && err.message) || err) });
+        continue;
+      }
+      // The re-read uses lstatSync for the same reason: rmSync removes what
+      // lstat sees, so a surviving dangling symlink is a FAILURE here, where
+      // existsSync would have called it gone.
+      try {
+        lstatSync(dir);
+      } catch (err) {
+        if ((err && err.code) === 'ENOENT') { TRACKED_TEMP_DIRS.delete(dir); continue; }
+        failed.push({ dir, error: 'rmSync returned and the path cannot be re-read: '
+          + String((err && err.code) || (err && err.message) || err) });
+        continue;
+      }
+      failed.push({ dir, error: 'rmSync returned but the path STILL EXISTS (lstatSync)' });
       continue;
     }
     TRACKED_TEMP_DIRS.delete(dir);

@@ -113,12 +113,21 @@ function refusedBriefing() {
  * ROUND 30 (V29-3b): register with the suite's scratch registry so a directory INSIDE
  * the repository is removed at process exit too. One full suite run left new entries
  * under .hardening/ here (MEASURED); 'no leftovers' covers the repository, not only
- * /tmp. Fallback-safe for the archived legs, where the helper may not export it.
+ * /tmp.
+ *
+ * ROUND 31 (SW42-5): THE `typeof trackTempDir === 'function'` GUARD IS DELETED,
+ * NOT REPAIRED - it could never run. `trackTempDir` is a NAMED ESM IMPORT of this
+ * file, and a named import a module does not export is a LINK-TIME SyntaxError,
+ * so the guard's false branch was unreachable; and the archived legs copy
+ * `tests/helpers.mjs` FROM HEAD (pin-load.sh:32), so the export is always there
+ * anyway. Sweep 42 measured both halves. The call is unconditional: if the helper
+ * ever stops exporting it, the leg fails loudly at link time rather than silently
+ * skipping registration.
  */
 function scratchDir(prefix) {
   const dir = join(SCRATCH_ROOT, prefix + "-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8));
   mkdirSync(dir, { recursive: true });
-  if (typeof trackTempDir === "function") trackTempDir(dir);
+  trackTempDir(dir);
   return dir;
 }
 

@@ -2276,10 +2276,31 @@ test("F33-1-CONTROL [LOW, boundary]: the same two layouts with a container NOT n
  * optional trailing '// ...' comment. Concretely it accepts the canonical line, one
  * or more spaces after '=', NO space around '=', tabs around '=', two or more spaces
  * before '=', a trailing comment, and trailing spaces or tabs. It does NOT tolerate
- * an INDENTED declaration, and a declaration whose value is split across a LINE FEED -
- * the value class is '[^\n]', so a CR, a CRLF ending or a U+2028 INSIDE the value is
- * still matched, and only LF is not. Each rejected spelling is a LOUD harness error
- * (never a stand-down and never a skip, see r23AllowlistState).
+ * an INDENTED declaration, and it does not tolerate a value carrying ANY ECMAScript
+ * LineTerminator - LF, CR, U+2028 or U+2029 (round 28 tightened the value and comment
+ * classes from '[^\n]' to '[^\n\r\u2028\u2029]'; round 27 measured and disclosed
+ * that CR and U+2028 inside the value were still matched). Each rejected spelling is
+ * a LOUD harness error (never a stand-down and never a skip, see r23AllowlistState).
+ *
+ * TWO TOLERANCES ROUND 27 DISCLOSED, DECIDED HERE RATHER THAN LEFT AS REPORT PROSE
+ * (round 28). (1) A CR, a CRLF ending or a U+2028/U+2029 INSIDE the value: TIGHTENED
+ * AWAY, as above - a raw line terminator cannot appear in a regex literal or in an
+ * expression that continues across it, so a line the OLD shape matched there was not
+ * a declaration any engine would evaluate; the tightened shape rejects it and the
+ * rejection is a loud harness error. A CRLF line ENDING is still accepted, because
+ * the '$' anchor matches before the terminator.
+ * (2) 'Swallows everything up to the LAST ; on a column-0 line': ACCEPTED, and the
+ * reason it cannot mislead is not that it is unreachable but that it can no longer be
+ * SILENT. 'const DATED_BRIEFING_NAME = /x/; const y = 1;' matches as ONE line, so the
+ * substitution would replace 'const y = 1;' in the COPY as well. That is a change to
+ * the copy the CLI is driven over, and the ROUND-28 SUBSTITUTION CONTROL (see
+ * R23_SUBSTITUTION_CONTROL) reads the CLI's own DATED_BRIEFING_NAME at a use site: a
+ * copy damaged that way does not answer the control, the state becomes HARNESS-ERROR,
+ * and every gated row FAILS LOUDLY under both pin settings. It is also unreachable on
+ * the shipped source, whose one declaration line ends at its own ';'. Rejecting it
+ * outright would mean excluding ';' from the value class, which would also reject a
+ * legitimate regex body carrying an escaped or literal ';' (round 27's oracle case
+ * 'body carrying ;'); the tolerance is kept and the failure mode is made loud instead.
  *
  * THE MATCH MUST ALSO BE UNIQUE AND THE SPLICE MUST USE THE MATCH'S OWN INDEX
  * (round 27, SW39-1 / SW39-2). Round 26 took the FIRST shape match and then spliced
@@ -2291,7 +2312,7 @@ test("F33-1-CONTROL [LOW, boundary]: the same two layouts with a container NOT n
  * r23PatternMatch() below refuses any source with more than one match (SW39-4) and
  * returns the match object, so the splice is the regex's own index and length.
  */
-const R23_PATTERN_LINE_SHAPE = /^const DATED_BRIEFING_NAME[ \t]*=[ \t]*[^\n]*;[ \t]*(?:\/\/[^\n]*)?$/m;
+const R23_PATTERN_LINE_SHAPE = /^const DATED_BRIEFING_NAME[ \t]*=[ \t]*[^\n\r\u2028\u2029]*;[ \t]*(?:\/\/[^\n\r\u2028\u2029]*)?$/m;
 
 /** A HARNESS failure. Never a statement about the revision under test. */
 class R23HarnessError extends Error {
@@ -2461,8 +2482,19 @@ const R23_ALLOWLIST_PROBE = {
 //                 HARDENING_PIN_REVISION=<declared archived sha>; with no valid
 //                 declaration the row FAILS LOUDLY (see r23AllowlistGate).
 //   HARNESS-ERROR - the probe could not be RUN (its own fixture premise, the unique
-//                 shape locator, a spawn or temp-dir fault). ALWAYS fails the gated
-//                 rows, whatever the declaration says.
+//                 shape locator, a spawn or temp-dir fault), OR the ROUND-28
+//                 SUBSTITUTION CONTROL did not fire, i.e. the pattern the harness
+//                 wrote over the shape match is not the declaration the CLI
+//                 evaluates. ALWAYS fails the gated rows, whatever the declaration
+//                 says, and it is tested BEFORE the declaration branch.
+//
+// THE PROBE IS NOT CONSULTED UNTIL THE CONTROL HAS FIRED (round 28). A probe that
+// answers PRESENT is only evidence that SOME declaration was refused; a probe that
+// answers UNREFUSED is only evidence that the pattern the harness wrote was not the
+// one the walk read. R23_SUBSTITUTION_CONTROL above decides whether the harness may
+// read either answer at all, so the STEP 1 tree - where the substitution landed on a
+// decoy and the live declaration was never touched - cannot reach the declaration
+// branch and cannot skip.
 const R23_GATE_PRESENT = 'PRESENT';
 const R23_GATE_UNREFUSED = 'UNREFUSED';
 const R23_GATE_HARNESS_ERROR = 'HARNESS-ERROR';
@@ -2471,6 +2503,20 @@ let R23_HARNESS_ERROR = '';
 function r23AllowlistState() {
   if (R23_ALLOWLIST_STATE === null) {
     try {
+      // ROUND 28: THE CONTROL RUNS FIRST, AND ITS ANSWER IS NOT A PROBE VERDICT.
+      // A probe answer can only be trusted if the harness has shown that the
+      // pattern it wrote actually reached the declaration the CLI evaluates - the
+      // STEP 1 tree of this round answers the probe UNREFUSED while its live
+      // declaration is untouched. The control is a use-site reading of the CLI's
+      // own DATED_BRIEFING_NAME (see R23_SUBSTITUTION_CONTROL above); when it does
+      // not fire, the state is HARNESS-ERROR and no probe answer is consulted at
+      // all.
+      const control = r23RunSubstitutionControl({ after: () => {} });
+      if (!control.reached) {
+        R23_ALLOWLIST_STATE = R23_GATE_HARNESS_ERROR;
+        R23_HARNESS_ERROR = r23ControlDetail(control);
+        return R23_ALLOWLIST_STATE;
+      }
       const probe = runMutatedUpdate({ after: () => {} }, 'dnb-r23-probe-', R23_ALLOWLIST_PROBE.literal);
       R23_ALLOWLIST_STATE = /cannot derive the briefing names from DATED_BRIEFING_NAME/.test(probe.stderr)
         ? R23_GATE_PRESENT
@@ -2547,12 +2593,26 @@ function r23AllowlistGate(t, label) {
  * DATED_BRIEFING_NAME replaced, so a shape the walk must refuse can be driven
  * through the SHIPPED CLI. Returns the script path and the copy's own root.
  */
-function makePatternCopy(t, prefix, literal) {
+function makeSourceCopy(t, prefix, sourceText) {
   const root = tempDir(t, prefix);
   const scripts = join(root, 'scripts');
   mkdirSync(scripts, { recursive: true });
   cpSync(join(SKILL_ROOT, 'scripts', 'lib'), join(scripts, 'lib'), { recursive: true });
-  const src = readFileSync(join(SKILL_ROOT, 'scripts', 'update-state.mjs'), 'utf8');
+  const scriptPath = join(scripts, 'update-state.mjs');
+  writeText(scriptPath, sourceText);
+  return { root, scriptPath };
+}
+
+/**
+ * A copy of the shipped scripts/ whose DATED_BRIEFING_NAME declaration is
+ * replaced. sourceText overrides the source, so the negative-control row below
+ * can drive a SYNTHETIC tree through this same machinery and show that the
+ * substitution control FAILS on a tree where the substitution misses.
+ */
+function makePatternCopy(t, prefix, literal, { sourceText = null } = {}) {
+  const src = sourceText === null
+    ? readFileSync(join(SKILL_ROOT, 'scripts', 'update-state.mjs'), 'utf8')
+    : sourceText;
   // LOCATED BY SHAPE, UNIQUELY, AND SPLICED AT THE MATCH'S OWN INDEX (round 26,
   // SW38-3; round 27, SW39-2/SW39-4). The shape accepts the ordinary whitespace
   // spellings (see R23_PATTERN_LINE_SHAPE), so a cosmetic edit to the live line can
@@ -2591,8 +2651,7 @@ function makePatternCopy(t, prefix, literal) {
   const at = patternMatch.index;
   const replaced = src.slice(0, at) + replacement + src.slice(at + patternMatch[0].length);
   assert.notEqual(replaced, src, 'fixture premise: the substitution must land');
-  writeText(join(scripts, 'update-state.mjs'), replaced);
-  return { root, scriptPath: join(scripts, 'update-state.mjs') };
+  return makeSourceCopy(t, prefix, replaced);
 }
 
 /**
@@ -2605,10 +2664,23 @@ function makePatternCopy(t, prefix, literal) {
  * assertion below can require the derivation's own diagnostic and the ABSENCE of
  * the guard's document refusal in the same stderr.
  */
-function runMutatedUpdate(t, prefix, literal, { docName = 'briefing-' + RUN_DATE + '.md' } = {}) {
-  const copy = makePatternCopy(t, prefix, literal);
+function runMutatedUpdate(t, prefix, literal, { docName = 'briefing-' + RUN_DATE + '.md',
+  docInOwnDir = false, sourceText = null } = {}) {
+  const copy = makePatternCopy(t, prefix, literal, { sourceText });
+  return driveCopy(t, prefix, copy, { docName, docInOwnDir });
+}
+
+/**
+ * One update on a prepared copy, with the refused document placed either in the
+ * run ROOT - the directory that CONTAINS the own directory, reachable only by the
+ * by-name arm - or, when docInOwnDir is set, INSIDE the own directory, where the
+ * own-directory walk rules on it. The substitution control below uses the second
+ * placement: it needs an observation the walk makes from the pattern's own
+ * classification of a file NAME, not from the by-name arm the probe already uses.
+ */
+function driveCopy(t, prefix, copy, { docName, docInOwnDir }) {
   const run = makeRun(t, prefix + 'run-');
-  writeText(join(run.root, docName), refusedBriefing());
+  writeText(join(docInOwnDir ? run.out : run.root, docName), refusedBriefing());
   const r = spawnSync(process.execPath, [copy.scriptPath, 'update', '--state', run.statePath,
     '--items', run.itemsPath, '--out', run.statePath, '--run-start', run.runStart, '--date', RUN_DATE],
     { encoding: 'utf8', cwd: copy.root, timeout: 30_000 });
@@ -2618,6 +2690,135 @@ function runMutatedUpdate(t, prefix, literal, { docName = 'briefing-' + RUN_DATE
     recorded: run.recorded(), run,
     outPath: join(run.out, docName),
   };
+}
+
+// ===========================================================================
+// ROUND 28 - THE POSITIVE CONTROL: PROVE THE SUBSTITUTION REACHED THE LIVE
+// DECLARATION BEFORE ANY PROBE ANSWER IS TRUSTED.
+//
+// WHAT ROUND 27 LEFT OPEN, AND WHY A STRUCTURAL PREMISE CANNOT CLOSE IT. Round
+// 27 established that the shape match must be UNIQUE and that the splice must
+// use that match's own index, which kills every decoy whose LINE the shape can
+// match. It cannot kill a tree on which the LIVE declaration is spelled in a way
+// the shape cannot locate at all while some OTHER line is the unique match: the
+// value split across a LINE FEED is valid JavaScript (a regex literal may follow
+// '=' across a line terminator), so with 'const DATED_BRIEFING_NAME =' / LF /
+// '  /^briefing-.../;' as the live declaration and a lone column-0 copy of the
+// old one-line spelling inside a block comment above it, the shape finds exactly
+// one line - the decoy - and splices there. MEASURED before this control existed
+// on that tree (the round-28 STEP 1 tree): no pin 119 tests / 92 pass / 27 fail
+// / 0 skip at exit 1; declared HARDENING_PIN_REVISION=d76c04d 119 / 92 / 0 / 27
+// at EXIT 0 - the disclosed fail-open, confirmed. Any ENUMERATION of the
+// spellings the live declaration might carry ("not indented", "not LF-split", ...)
+// only moves the hole: there is always a further spelling.
+//
+// THE CONTROL IS BEHAVIOURAL AND USE-SITE. It does not inspect the copy's text;
+// it asks the shipped CLI a question whose answer is determined by the value of
+// the CLI's OWN DATED_BRIEFING_NAME. The control pattern below accepts a name the
+// SHIPPED pattern rejects, and the harness parks a refused briefing at that name
+// INSIDE the run's own directory, carrying a date BELOW the state's floor:
+//
+//   const DATED_BRIEFING_NAME = /^briefing-(\d{4}-\d{2}-\d{2})\.r28ctl$/  (the control)
+//   const DATED_BRIEFING_NAME = /^briefing-(\d{4}-\d{2}-\d{2})\.[mM][dD]$/ (shipped)
+//   the document: <run>/out/briefing-2020-01-01.md  (2020-01-01 < lastBriefingDate)
+//
+// The walk (scripts/update-state.mjs briefingsAt()) asks dateInName(), which is
+// DATED_BRIEFING_NAME.exec(), for the date on every .md entry. Under the shipped
+// pattern that name carries 2020-01-01, a date strictly before the floor, and
+// clause 3 of the walk SKIPS it: the run RECORDS at exit 0 and the document is
+// never read. Under the control pattern the name carries NO date at all, so it is
+// not history, and the refused document is READ: exit 2, state unwritten, and the
+// guard's own 'refusing to record the run: the briefing <path> does not match the
+// output contract' names THAT document. The observable is therefore a direct
+// reading of the CLI's DATED_BRIEFING_NAME at a use site, and it is available on
+// every revision this file is run against (7e166cb and d76c04d both carry
+// dateInName() and clause 3; MEASURED on all three, see the evidence in
+// .hardening/fix-round-28/).
+//
+// WHY THE OBSERVABLE IS PATTERN-DEPENDENT AND NOT MERELY LAYOUT-DEPENDENT, i.e.
+// why the control is not vacuous: the negative-control row below drives the SAME
+// machinery three times - (i) with the control pattern on the tree under test,
+// which must be REACHED; (ii) with the control pattern on a SYNTHETIC tree whose
+// LIVE declaration is LF-split behind a column-0 decoy (r23LfSplitDecoySource),
+// where the substitution lands on the decoy and the control must NOT be reached;
+// and (iii) with the SHIPPED pattern substituted, where the old-date document is
+// history again and the control must NOT be reached. (ii) is the defect this
+// round closes; (iii) is the proof that the control answers the PATTERN and not
+// the layout. A control that could not fail would be the very defect under repair.
+//
+// COST AND ORDERING. The control is CACHED with the gate: r23AllowlistState()
+// runs it ONCE per process and only then runs the probe, so it is one extra CLI
+// invocation for the whole gated block, not one per row. A control that does not
+// fire makes the state HARNESS-ERROR, which r23AllowlistGate() evaluates BEFORE
+// the declaration branch and which fails the row under EVERY pin setting - so the
+// STEP 1 tree fails loudly instead of skipping, with no declaration able to stand
+// it down.
+const R23_SUBSTITUTION_CONTROL = {
+  tag: 'R23-SUBSTITUTION-CONTROL',
+  // The value the harness writes over the shape match. It is a real shape (the
+  // shipped walk reads it without a syntax error) and it accepts NONE of the
+  // four .md spellings the shipped pattern accepts.
+  literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.r28ctl$/',
+  // A refused briefing at a name whose date is strictly BELOW the state's floor
+  // (FLOOR, '2026-10-11'), so clause 3 of the walk skips it under the shipped
+  // pattern and rules on it under the control pattern.
+  docName: 'briefing-2020-01-01.md',
+};
+
+/** Whether the copy RULED ON the control document - the control's whole answer. */
+function r23ControlRuledOn(observed) {
+  return observed.status === 2 && observed.recorded === false
+    && observed.stderr.includes('refusing to record the run')
+    && observed.stderr.includes('does not match the output contract')
+    && observed.stderr.includes(observed.outPath);
+}
+
+/** The control, run once. reached === true means the CLI evaluated the substituted declaration. */
+function r23RunSubstitutionControl(t, { sourceText = null, literal = R23_SUBSTITUTION_CONTROL.literal } = {}) {
+  const observed = runMutatedUpdate(t, 'dnb-r23-ctl-', literal,
+    { docName: R23_SUBSTITUTION_CONTROL.docName, docInOwnDir: true, sourceText });
+  return { reached: r23ControlRuledOn(observed), observed };
+}
+
+/** The HARNESS-ERROR text a failed control produces, with the raw observation in it. */
+function r23ControlDetail(result) {
+  const o = result.observed;
+  return R23_SUBSTITUTION_CONTROL.tag + ': the substituted declaration did NOT reach the LIVE'
+    + ' DATED_BRIEFING_NAME of the copy the harness drove. The harness wrote ' + R23_SUBSTITUTION_CONTROL.literal
+    + ' over the ONE line matching ' + R23_PATTERN_LINE_SHAPE + ', then ran the shipped CLI over a refused'
+    + ' briefing parked at ' + o.outPath + ' - a date below the state floor, so the shipped walk SKIPS it and'
+    + ' only a pattern that does not accept the .md name reads it. Observed: exit ' + o.status + ', state'
+    + ' recorded: ' + o.recorded + ', refusal naming that document: ' + r23ControlRuledOn(o) + '. So the line'
+    + ' the shape located is NOT the declaration the shipped CLI evaluates: the tree under test spells its'
+    + ' LIVE declaration in a way the shape cannot locate, and some other line was the unique match. This is'
+    + ' a failure of the HARNESS\'s own fixture premise (it proves nothing about the revision under test),'
+    + ' so it is never a pass, never a stand-down and never a skip. stderr: ' + JSON.stringify(o.stderr.slice(0, 400));
+}
+
+/**
+ * The STEP 1 tree this round exists for, built in memory from any source: the
+ * LIVE declaration SPLIT ACROSS A LINE FEED (valid JavaScript - a regex literal
+ * may follow '=' across a line terminator), with a lone column-0 copy of the
+ * one-line spelling inside a block comment immediately above it, which is then
+ * the UNIQUE shape match. Used by the negative-control row: the control must NOT
+ * be reached on this tree.
+ */
+function r23LfSplitDecoySource(src) {
+  const LF = String.fromCharCode(10);
+  const match = r23PatternMatch(src);
+  const line = match[0];
+  const eq = line.indexOf('=');
+  const split = line.slice(0, eq + 1) + LF + '  ' + line.slice(eq + 1).trim();
+  const decoy = '/*' + LF + line + LF + '*/' + LF;
+  const built = src.slice(0, match.index) + decoy + split + src.slice(match.index + line.length);
+  // FIXTURE PREMISE: the built tree has exactly ONE shape match - the decoy - and
+  // the LIVE declaration is there but not locatable by the shape. Without both,
+  // the negative leg would not test what it claims to test.
+  assert.equal([...built.matchAll(new RegExp(R23_PATTERN_LINE_SHAPE.source, 'gm'))].length, 1,
+    'fixture premise: the built decoy tree must carry exactly one shape match (the decoy)');
+  assert.ok(built.includes(split) && !new RegExp(R23_PATTERN_LINE_SHAPE.source, 'gm').test(split),
+    'fixture premise: the built decoy tree must carry the LF-split live declaration');
+  return built;
 }
 
 /**
@@ -3329,3 +3530,109 @@ test("F32-3-LINE-TERMINATORS [LOW, boundary]: the six class members that are als
 // claimed closed. No test row is added for the nine, because a row that cannot
 // redden under its mutation would be a hollow pin.
 // ===========================================================================
+
+// ===========================================================================
+// ROUND 28 - THE SUBSTITUTION CONTROL IS ITSELF CONTROLLED.
+//
+// The block above makes every gated row stand or fall on the substitution
+// control: if the control does not fire, the state is HARNESS-ERROR and 27 rows
+// fail loudly in BOTH pin states. A control that could not fail would be the very
+// defect this run keeps finding - a guard that can itself be fooled - so the
+// control is driven here THREE times, and the two legs it must FAIL are the point
+// of the row:
+//
+//   (i)   the control pattern over the tree under test  -> REACHED (exit 2, the
+//         refused old-date document is read and NAMED by the guard);
+//   (ii)  the control pattern over a SYNTHETIC tree whose LIVE declaration is
+//         split across a LINE FEED behind a lone column-0 decoy copy, which is
+//         then the UNIQUE shape match - the round-28 STEP 1 tree that shipped as
+//         the disclosed fail-open -> NOT reached, and NOT because anything
+//         crashed: the tree RECORDS at exit 0, which is exactly the fail-open the
+//         control exists to catch;
+//   (iii) the SHIPPED pattern substituted for the same one-line shape match, on
+//         the same tree and layout -> NOT reached, because the old-date document
+//         is history again. This leg is what makes the control answer the PATTERN
+//         rather than the layout: a tree that read the old-date document
+//         regardless of the pattern would answer 'reached' here and fail this row.
+// ===========================================================================
+test('R23-SUBSTITUTION-CONTROL-NEGATIVE-CONTROL [HIGH, harness integrity]: the substitution control is'
+  + ' REACHED on the tree under test, NOT reached on a tree whose LIVE declaration is LF-split behind a'
+  + ' decoy the shape locates, and NOT reached when the SHIPPED pattern is substituted - so it can fail', (t) => {
+  const live = r23RunSubstitutionControl(t);
+  assert.equal(live.reached, true, 'leg (i): the control must be REACHED on the tree under test, or the'
+    + ' gated block cannot trust any probe answer on this tree. ' + r23ControlDetail(live));
+  assert.equal(live.observed.recorded, false, 'leg (i): the control run must not record');
+
+  const decoySource = r23LfSplitDecoySource(
+    readFileSync(join(SKILL_ROOT, 'scripts', 'update-state.mjs'), 'utf8'));
+  const decoy = r23RunSubstitutionControl(t, { sourceText: decoySource });
+  assert.equal(decoy.reached, false, 'leg (ii): the control MUST NOT be reached on a tree whose LIVE'
+    + ' declaration the shape cannot locate and whose unique shape match is a decoy - the round-28 STEP 1'
+    + ' tree. If it were reached there, the control would be vacuous. ' + r23ControlDetail(decoy));
+  assert.equal(decoy.observed.status, 0, 'leg (ii): the reason the control is not reached must be that the'
+    + ' walk SKIPPED the old-date document and the run RECORDED - the fail-open itself - not a crash, a'
+    + ' usage error or a spawn fault. Observed exit ' + decoy.observed.status + '. stderr: '
+    + decoy.observed.stderr);
+  assert.equal(decoy.observed.recorded, true, 'leg (ii): the decoy tree must RECORD the run, which is the'
+    + ' fail-open the substitution control exists to catch');
+
+  const shipped = r23RunSubstitutionControl(t,
+    { literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM][dD]$/' });
+  assert.equal(shipped.reached, false, 'leg (iii): with the SHIPPED pattern substituted, the old-date'
+    + ' document is history again and the control must NOT be reached - otherwise the control would be'
+    + ' answering the LAYOUT and not the pattern. ' + r23ControlDetail(shipped));
+  assert.equal(shipped.observed.status, 0, 'leg (iii): the run must RECORD under the shipped pattern');
+  assert.equal(shipped.observed.recorded, true, 'leg (iii): the run must WRITE the state under the'
+    + ' shipped pattern');
+});
+
+// The two tolerances round 27 disclosed and this round decided (see the docblock
+// above R23_PATTERN_LINE_SHAPE): every ECMAScript LineTerminator inside the VALUE
+// is now rejected, and the 'swallows up to the last ;' spelling is still accepted.
+// The rows pin both, so the decision is executable rather than prose.
+test('R23-PATTERN-LINE-SHAPE [MEDIUM, tolerance]: the declaration shape accepts the ordinary spellings'
+  + ' and rejects every ECMAScript LineTerminator inside the value', (t) => {
+  const LF = String.fromCharCode(10);
+  const CR = String.fromCharCode(13);
+  const LS = String.fromCharCode(0x2028);
+  const PS = String.fromCharCode(0x2029);
+  const shape = () => new RegExp(R23_PATTERN_LINE_SHAPE.source, 'gm');
+  const accepts = [
+    ['canonical', 'const DATED_BRIEFING_NAME = /x/;'],
+    ['one space after =', 'const DATED_BRIEFING_NAME =  /x/;'],
+    ['two spaces before =', 'const DATED_BRIEFING_NAME  = /x/;'],
+    ['no space around =', 'const DATED_BRIEFING_NAME=/x/;'],
+    ['TAB around =', 'const DATED_BRIEFING_NAME' + String.fromCharCode(9) + '=' + String.fromCharCode(9) + '/x/;'],
+    ['trailing // comment', 'const DATED_BRIEFING_NAME = /x/; // note'],
+    ['trailing spaces', 'const DATED_BRIEFING_NAME = /x/;   '],
+    ['CRLF line ending', 'const DATED_BRIEFING_NAME = /x/;' + CR + LF],
+    ['body carrying ;', 'const DATED_BRIEFING_NAME = /^a;b$/;'],
+    // The accepted tolerance round 27 disclosed: matched as ONE line, so the
+    // substitution replaces the trailing statement in the COPY too. It is kept
+    // because excluding ';' from the value class would also reject the case above,
+    // and it can no longer be silent: the substitution control fails loudly.
+    ['code after the declaration', 'const DATED_BRIEFING_NAME = /x/; const y = 1;'],
+  ];
+  const rejects = [
+    ['INDENTED declaration', '  const DATED_BRIEFING_NAME = /x/;'],
+    ['let instead of const', 'let DATED_BRIEFING_NAME = /x/;'],
+    ['split across a LINE FEED', 'const DATED_BRIEFING_NAME =' + LF + '  /x/;'],
+    ['CR inside the value', 'const DATED_BRIEFING_NAME = /a' + CR + 'b/;'],
+    ['U+2028 inside the value', 'const DATED_BRIEFING_NAME = /a' + LS + 'b/;'],
+    ['U+2029 inside the value', 'const DATED_BRIEFING_NAME = /a' + PS + 'b/;'],
+  ];
+  for (const [tag, line] of accepts) {
+    assert.equal([...line.matchAll(shape())].length, 1, 'the shape must ACCEPT [' + tag + ']: '
+      + JSON.stringify(line));
+  }
+  for (const [tag, line] of rejects) {
+    assert.equal([...line.matchAll(shape())].length, 0, 'the shape must REJECT [' + tag + ']: '
+      + JSON.stringify(line));
+  }
+  assert.equal([...'const DATED_BRIEFING_NAME = /x/; const y = 1;'.matchAll(shape())][0][0],
+    'const DATED_BRIEFING_NAME = /x/; const y = 1;',
+    'the accepted tolerance must swallow the WHOLE line, which is what the docblock states');
+  assert.equal(accepts.length + rejects.length, 16, 'the case count is pinned so a case cannot be'
+    + ' dropped silently');
+});
+

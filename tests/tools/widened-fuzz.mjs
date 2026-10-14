@@ -56,7 +56,9 @@
 // compile, so the zero is a statement about the EXERCISED rows only.
 //
 // RUN: node tests/tools/widened-fuzz.mjs [out.json]   (exit 1 if any short list exists)
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, cpSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -65,9 +67,18 @@ const SKILL_ROOT = join(HERE, '..', '..');
 
 // ---- the walk, sliced from the SHIPPED source ---------------------------------
 const shipped = readFileSync(join(SKILL_ROOT, 'scripts', 'update-state.mjs'), 'utf8');
-const start = shipped.indexOf('/** Every alternative the d/w/s shorthands stand for');
-const end = shipped.indexOf('function isCalendarDate');
-if (start < 0 || end <= start) throw new Error('the walk slice boundaries moved; re-site them');
+const WALK_START_MARK = '/** Every alternative the d/w/s shorthands stand for';
+const WALK_END_MARK = 'function isCalendarDate';
+/** The walk source of ONE source text. Computed per source: the declaration the
+ *  control substitutes sits ABOVE these markers, so an index measured on one text
+ *  must never be reused on another. */
+function walkSliceOf(sourceText, label) {
+  const s = sourceText.indexOf(WALK_START_MARK);
+  const e = sourceText.indexOf(WALK_END_MARK);
+  if (s < 0 || e <= s) throw new Error(label + ': the walk slice boundaries moved; re-site them');
+  return sourceText.slice(s, e);
+}
+walkSliceOf(shipped, 'the tree under test');
 // LOCATED BY SHAPE, AND REQUIRED TO BE UNIQUE (round 27, F-26-V2b). This call site
 // carried the same first-shape-match locator as the f24 harness while that harness
 // was being repaired for exactly that ambiguity (SW39-1/SW39-4). It does not splice
@@ -75,19 +86,153 @@ if (start < 0 || end <= start) throw new Error('the walk slice boundaries moved;
 // the slice ambiguous, so it now REFUSES rather than taking the first. The shape
 // tolerates the ordinary whitespace spellings (the same shape as
 // tests/hardening-2026-10-11-f24.test.mjs R23_PATTERN_LINE_SHAPE) and does not
-// tolerate an indented or LF-split declaration (only LF is excluded by the value
-// class; a CR, a CRLF ending or a U+2028 inside the value is still matched).
-const DATED_LINE_SHAPE = /^const DATED_BRIEFING_NAME[ \t]*=[ \t]*[^\n]*;[ \t]*(?:\/\/[^\n]*)?$/m;
-const dated = [...shipped.matchAll(new RegExp(DATED_LINE_SHAPE.source, 'gm'))];
-if (dated.length !== 1) {
-  throw new Error('the shipped source must carry EXACTLY ONE line matching ' + DATED_LINE_SHAPE + '; '
-    + dated.length + ' matched. This tool slices the walk from that line, so with zero or two or more'
-    + ' candidates the slice is not well defined and it refuses rather than slicing an arbitrary one.');
+// tolerate an indented declaration or a value carrying any ECMAScript
+// LineTerminator - LF, CR, U+2028 or U+2029 (round 28 tightened the value and
+// comment classes to match the f24 shape exactly; round 27 tolerated CR/U+2028).
+const DATED_LINE_SHAPE = /^const DATED_BRIEFING_NAME[ \t]*=[ \t]*[^\n\r\u2028\u2029]*;[ \t]*(?:\/\/[^\n\r\u2028\u2029]*)?$/m;
+
+/** The ONE line of sourceText this tool slices as the DATED_BRIEFING_NAME declaration. */
+function uniqueDeclarationMatch(sourceText) {
+  const dated = [...sourceText.matchAll(new RegExp(DATED_LINE_SHAPE.source, 'gm'))];
+  if (dated.length !== 1) {
+    throw new Error('the source must carry EXACTLY ONE line matching ' + DATED_LINE_SHAPE + '; '
+      + dated.length + ' matched. This tool slices the walk from that line, so with zero or two or more'
+      + ' candidates the slice is not well defined and it refuses rather than slicing an arbitrary one.');
+  }
+  return dated[0];
 }
-const slice = dated[0][0] + '\n' + shipped.slice(start, end);
-const factory = new Function(slice
-  + '\nreturn { briefingNameSpellings, BriefingNameDerivationError };');
-const { briefingNameSpellings, BriefingNameDerivationError } = factory();
+
+// ===========================================================================
+// ROUND 28 - THE POSITIVE CONTROL AT THIS CALL SITE (the twin of the one added
+// to tests/hardening-2026-10-11-f24.test.mjs the same round).
+//
+// THE GAP THIS CLOSES. Round 27 made this locator REFUSE an ambiguous match, but
+// a UNIQUE match can still be a NON-LIVE line: if the module's real declaration is
+// spelled so the shape cannot locate it (its value split across a LINE FEED, which
+// is valid JavaScript - a regex literal may follow '=' across a line terminator)
+// while some other column-0 line matches the shape, this tool sliced that other
+// line and fuzzed the walk against a pattern the shipped module does not use -
+// silently, at exit 0, under a banner that says the walk is sliced out of the
+// SHIPPED source. MEASURED on the 'lfsplit-otherpattern' tree (a decoy carrying
+// \.qq inside a block comment above an LF-split live declaration): before this
+// control, this tool ran to EXIT 0 and reported the decoy's numbers.
+//
+// THE CONTROL READS THE VALUE THE ENGINE EVALUATES. The tool does not inspect the
+// matched text and hope: it copies the shipped scripts/ to a scratch tree, inserts
+// one statement immediately before the module's own 'main();' that writes
+// [DATED_BRIEFING_NAME.source, DATED_BRIEFING_NAME.flags] to stderr, runs it, and
+// requires the pair to EQUAL the pair its own factory built from the sliced line.
+// That pair is the module-scope binding the walk's use site resolves to, whatever
+// spelling the declaration carries and whether or not any other line looks like
+// it; a mismatch is a HARNESS error and the tool EXITS 1 rather than publishing
+// numbers about a pattern that is not shipped.
+//
+// THE NEGATIVE CONTROL IS IN THE TOOL, not only in a log: the same assertion is
+// driven below over a SYNTHETIC LF-split decoy source built from the shipped text,
+// and the run FAILS if the control does not refuse it. A control that could not
+// fail would be the defect class this round exists for.
+const CONTROL_MARK = 'R28-WIDENED-FUZZ-LIVE-DECLARATION=';
+
+/** What the ENGINE evaluates for DATED_BRIEFING_NAME in sourceText, via a scratch copy. */
+function liveDeclarationPair(sourceText, label) {
+  const root = mkdtempSync(join(tmpdir(), 'dnb-wf-ctl-'));
+  mkdirSync(join(root, 'scripts'), { recursive: true });
+  cpSync(join(SKILL_ROOT, 'scripts', 'lib'), join(root, 'scripts', 'lib'), { recursive: true });
+  const at = sourceText.lastIndexOf(String.fromCharCode(10) + 'main();');
+  if (at < 0) {
+    throw new Error(label + ': the control cannot site the module\'s own main() invocation in the source'
+      + ' under test, so it cannot read the LIVE DATED_BRIEFING_NAME. That is a failure of this tool\'s own'
+      + ' control, never a finding about the source.');
+  }
+  const code = 'process.stderr.write(' + JSON.stringify(CONTROL_MARK)
+    + ' + JSON.stringify([DATED_BRIEFING_NAME.source, DATED_BRIEFING_NAME.flags]) + '
+    + JSON.stringify(String.fromCharCode(10)) + ');';
+  const scriptPath = join(root, 'scripts', 'update-state.mjs');
+  writeFileSync(scriptPath, sourceText.slice(0, at) + String.fromCharCode(10) + code + sourceText.slice(at));
+  const r = spawnSync(process.execPath, [scriptPath], { encoding: 'utf8', cwd: root, timeout: 30_000 });
+  if (r.error) throw r.error;
+  const line = (r.stderr || '').split(String.fromCharCode(10)).find((l) => l.startsWith(CONTROL_MARK));
+  if (!line) {
+    throw new Error(label + ': the control run did not report the LIVE DATED_BRIEFING_NAME (exit '
+      + r.status + ', stderr: ' + JSON.stringify(String(r.stderr || '').slice(0, 300)) + '). The scratch copy'
+      + ' did not reach the statement this tool inserts before main(), so the control could not run. That is'
+      + ' a failure of this tool\'s own control, never a finding about the source.');
+  }
+  return JSON.parse(line.slice(CONTROL_MARK.length));
+}
+
+/** The pair this tool builds from the line it sliced - what it is about to fuzz against. */
+function slicedDeclaration(sourceText) {
+  const match = uniqueDeclarationMatch(sourceText);
+  const sliceText = match[0] + String.fromCharCode(10)
+    + walkSliceOf(sourceText, 'the source under test');
+  const built = new Function(sliceText
+    + '\nreturn { briefingNameSpellings, BriefingNameDerivationError, DATED_BRIEFING_NAME };')();
+  return { built, match };
+}
+
+/** THE CONTROL: refuse unless the sliced declaration IS the one the engine evaluates. */
+function assertSliceIsLive(sourceText, label) {
+  const { built } = slicedDeclaration(sourceText);
+  const live = liveDeclarationPair(sourceText, label);
+  const sliced = [built.DATED_BRIEFING_NAME.source, built.DATED_BRIEFING_NAME.flags];
+  if (sliced[0] !== live[0] || sliced[1] !== live[1]) {
+    throw new Error(label + ': POSITIVE CONTROL FAILED - the declaration this tool slices is NOT the one'
+      + ' the shipped module evaluates, so any number it reports would describe a pattern that is not'
+      + ' shipped. Sliced: ' + JSON.stringify(sliced) + '; evaluated: ' + JSON.stringify(live) + '. The'
+      + ' unique line matching ' + DATED_LINE_SHAPE + ' is therefore not the LIVE declaration: the source'
+      + ' spells it in a way the shape cannot locate while another line matches the shape.');
+  }
+  return built;
+}
+
+const { briefingNameSpellings, BriefingNameDerivationError }
+  = assertSliceIsLive(shipped, 'the tree under test');
+
+// ---- THE NEGATIVE CONTROL: THE CONTROL CAN FAIL ---------------------------------
+/**
+ * The tree the control exists for, built from the shipped text: the LIVE declaration
+ * split across a LINE FEED, with a lone column-0 decoy carrying DIFFERENT pattern
+ * inside a block comment above it, which is then the unique shape match.
+ */
+function lfSplitDecoySource(sourceText, decoyLine) {
+  const LF = String.fromCharCode(10);
+  const match = uniqueDeclarationMatch(sourceText);
+  const line = match[0];
+  const eq = line.indexOf('=');
+  const split = line.slice(0, eq + 1) + LF + '  ' + line.slice(eq + 1).trim();
+  return sourceText.slice(0, match.index) + '/*' + LF + decoyLine + LF + '*/' + LF + split
+    + sourceText.slice(match.index + line.length);
+}
+
+const BS_FWD = String.fromCharCode(92);
+const decoySource = lfSplitDecoySource(shipped,
+  'const DATED_BRIEFING_NAME = /^briefing-(' + BS_FWD + 'd{4}-' + BS_FWD + 'd{2}-' + BS_FWD + 'd{2})'
+  + BS_FWD + '.qq$/;');
+let controlRefusedTheDecoy = false;
+let decoyRefusal = '';
+try {
+  assertSliceIsLive(decoySource, 'the synthetic LF-split decoy tree');
+} catch (err) {
+  // ONLY the control's own refusal counts. Any other throw (a moved slice boundary,
+  // a spawn fault, a SyntaxError in the synthetic tree) is a failure of this tool,
+  // and treating it as "the control refused the decoy" would make the negative
+  // control vacuous - which is exactly what this run keeps finding.
+  const msg = String((err && err.message) || err);
+  if (!msg.includes('POSITIVE CONTROL FAILED')) {
+    throw new Error('the negative-control leg threw for a reason that is NOT the control\'s own refusal,'
+      + ' so it proves nothing: ' + msg);
+  }
+  controlRefusedTheDecoy = true;
+  decoyRefusal = msg;
+}
+if (!controlRefusedTheDecoy) {
+  throw new Error('THE POSITIVE CONTROL IS VACUOUS: it accepted a tree whose LIVE declaration is split'
+    + ' across a LINE FEED and whose unique shape match is a decoy carrying a DIFFERENT pattern. A control'
+    + ' that cannot fail is the defect this tool exists to avoid, so this run refuses to continue.');
+}
+console.log('POSITIVE CONTROL OK: the sliced declaration is the one the shipped module evaluates, and the'
+  + ' control REFUSED the unique-but-non-live LF-split decoy match with: ' + decoyRefusal.slice(0, 160));
 
 const BS = String.fromCharCode(92);
 const DATE = [40, 92, 100, 123, 52, 125, 45, 92, 100, 123, 50, 125, 45, 92, 100, 123, 50, 125, 41]

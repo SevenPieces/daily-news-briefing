@@ -2280,29 +2280,56 @@ const R23_LT = { LF: String.fromCharCode(10), CR: String.fromCharCode(13) };
 const R23_BS = String.fromCharCode(92);
 
 /**
- * WHETHER THE REVISION UNDER TEST CARRIES THE ROUND-23 ALLOWLIST. The rows this
- * block adds are TRIPWIRES for the structural property round 23 introduces, so
- * they can only be measured on a tree that HAS the allowlist: on 7e166cb, which
- * exported nothing at all from update-state.mjs and where the walk reads an
- * unrecognised escape as a literal, the same rows would be red for the absence
- * of the mechanism rather than for a narrow candidate list. This pin file must
- * still LOAD and still carry its SEVEN historic reds on that tree, so the gate
- * is READ FROM THE SOURCE and the new rows stand down while it is false. They
- * remain ordinary collected rows - no test is skipped or removed - and the
- * gate's own assertion below FAILS if the marker is missing without the file
- * being that archived revision, so an edit that removes the allowlist cannot
- * silently disarm them.
+ * WHETHER THE REVISION UNDER TEST CARRIES THE ROUND-23 ALLOWLIST, AND WHAT
+ * HAPPENS WHEN IT DOES NOT (round 24, F36-4). The rows this block adds are
+ * TRIPWIRES for the structural property round 23 introduces, so they can only be
+ * measured on a tree that HAS the allowlist: on 7e166cb, which exported nothing
+ * at all from update-state.mjs and where the walk reads an unrecognised escape as
+ * a literal, they would be red for the absence of the mechanism rather than for a
+ * narrow candidate list.
+ *
+ * THE GATE IS BEHAVIOURAL, as before: it drives the shipped CLI once on a copy
+ * whose DATED_BRIEFING_NAME carries a refused construct and asks whether the
+ * by-name arm emitted its named derivation refusal. What CHANGED is what happens
+ * when that answer is NO. Round 23's rows stood down on assert.ok(true), which
+ * PASSES unconditionally, so any edit that removed the refusal the probe used
+ * turned the whole block GREEN while the CLI was a live fail-open (sweep 36
+ * measured a mutant of HEAD that restored the d76c04d literal reading of the
+ * negated shorthands: 116/116 pass, and a refused document the compiled pattern
+ * accepts was RECORDED with exit 0 and empty stderr).
+ *
+ * THE RULE NOW. A false gate on the revision under test is a FAILURE, named on
+ * every row that reads it; the ONLY way to stand a row down is to DECLARE the
+ * revision ARCHIVED through the explicit option HARDENING_PIN_REVISION=<sha>, and
+ * that case uses the runner's own skip mechanism, so the TAP output shows a SKIP
+ * and never a stand-in pass. The assertion the round-23 docblock CLAIMED and did
+ * not have now exists: r23AllowlistGate() calls assert.ok on the gate on the path
+ * every row below takes, so an edit that removes the allowlist cannot silently
+ * disarm the block.
  */
-// The gate is decided by BEHAVIOUR, not by a string in the source, exactly as the
-// premise assertion below demands: it drives the shipped CLI once on a copy whose
-// DATED_BRIEFING_NAME carries \D, and the revision HAS the allowlist when the
-// by-name arm emits its named derivation refusal. On the d76c04d walk that same
-// shape derives {.mD,.MD}, the refused document is never read, and the run
-// RECORDS with exit 0 - so the gate is false there and the rows stand down.
+// The probe construct is DELIBERATELY NOT the construct of the first tripwire
+// (\D). If it were, one edit removing that single refusal would make the probe
+// false and disarm the block - the exact self-disarming round 24 removes. With
+// two different constructs, the F35-ALLOWLIST-GATE row below can assert that BOTH
+// are refused on the revision under test. The two must also be DIFFERENT IN KIND
+// where it matters: see the \S choice note above.
+// On a tree WITHOUT the allowlist the probe derives names instead of refusing: on
+// the d76c04d walk the refused document is never read and the run RECORDS with
+// exit 0, so no named diagnostic reaches stderr and the gate is false - which is
+// why the archived revisions must be declared through the option.
+const R23_ARCHIVED_REVISION = process.env.HARDENING_PIN_REVISION || '';
+// \S is chosen rather than \W deliberately: on a tree WITHOUT the allowlist the
+// walk reads it as the literal letter 'S', and 'S' is a non-whitespace character,
+// so the pattern's own self-check KEEPS the derived names and the run records with
+// no diagnostic. \W would NOT do: its literal reading is 'W', a WORD character, so
+// the pattern's self-check drops both derived names and the walk throws
+// 'no spelling was derived' - a named refusal that would make the gate TRUE even
+// on a tree that has no allowlist.
 const R23_ALLOWLIST_PROBE = {
   tag: 'R23-ALLOWLIST-PROBE',
-  literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM]\\D$/',
-  why: 'the probe that decides whether this tree carries the round-23 allowlist',
+  literal: '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM]\\S$/',
+  why: 'the probe that decides whether this tree carries the round-23 allowlist; a'
+    + ' DIFFERENT construct from the first tripwire (\\D) on purpose',
 };
 let R23_ALLOWLIST_PRESENT = null;
 function r23AllowlistPresent() {
@@ -2317,6 +2344,27 @@ function r23AllowlistPresent() {
   return R23_ALLOWLIST_PRESENT;
 }
 assert.equal(typeof r23AllowlistPresent, 'function', 'fixture premise: the behavioural gate exists');
+
+/**
+ * The gate for ONE row. Returns true when the revision under test carries the
+ * allowlist, so the row should run. A FALSE gate FAILS the row, unless the caller
+ * declared an ARCHIVED revision - the only stand-down this harness permits - and
+ * that case is reported through the runner's skip mechanism.
+ */
+function r23AllowlistGate(t, label) {
+  if (r23AllowlistPresent()) return true;
+  if (R23_ARCHIVED_REVISION !== '') {
+    t.skip('archived revision ' + R23_ARCHIVED_REVISION
+      + ' predates the round-23 allowlist (declared by HARDENING_PIN_REVISION), so this row stands down');
+    return false;
+  }
+  assert.ok(r23AllowlistPresent(), label + ': the round-23 allowlist is ABSENT from the revision under test,'
+    + ' and that revision was NOT declared archived. The behavioural gate drives the shipped CLI with '
+    + R23_ALLOWLIST_PROBE.literal + ' and it did NOT refuse by name, so this row cannot be reported as a'
+    + ' pass. If this tree really is an archived revision, declare it with HARDENING_PIN_REVISION=<sha>.'
+    + ' Otherwise the allowlist has been removed or disarmed on the revision under test.');
+  return false;
+}
 
 /**
  * A scratch tree whose scripts/ is a COPY of the shipped one with
@@ -2474,11 +2522,30 @@ const R23_UNMODELED = [
 for (const c of R23_UNSUPPORTED.concat(R23_UNMODELED)) {
   test('F35-ALLOWLIST-' + c.tag + ' [MEDIUM, fail-open]: ' + c.why + ' must stop the run with a NAMED'
     + ' diagnostic, not a short candidate list', (t) => {
-    if (!r23AllowlistPresent()) { assert.ok(true, 'this revision predates the round-23 allowlist, so this row stands down'); return; }
+    if (!r23AllowlistGate(t, 'F35-ALLOWLIST-' + c.tag)) return;
     const upd = runMutatedUpdate(t, 'dnb-r23-' + c.tag + '-', c.literal);
     assertRefusedWithNamedDiagnostic(upd, c.tag);
   });
 }
+// F36-4 PART 2 - THE PROBE AND THE FIRST TRIPWIRE MUST BE DIFFERENT CONSTRUCTS
+// AND BOTH MUST BE REFUSED. Round 23 used \D for both, so a single edit that
+// removed exactly that refusal made the gate false and stood every row in the
+// block down. This row fails if the two spellings ever collapse back onto one
+// another, and asserts BOTH are refused by name on the revision under test.
+test('F35-ALLOWLIST-GATE [HIGH, harness integrity]: the gate probe and the first tripwire are'
+  + ' DIFFERENT constructs, and BOTH are refused by name on the revision under test', (t) => {
+    const firstTripwire = R23_UNSUPPORTED[0].literal;
+    assert.notEqual(R23_ALLOWLIST_PROBE.literal, firstTripwire,
+      'fixture premise: the gate probe and the first tripwire must be DIFFERENT constructs, because one'
+      + ' edit that removes a single refusal must not be able to disarm the gate and the tripwire'
+      + ' together. probe=' + R23_ALLOWLIST_PROBE.literal + ' first=' + firstTripwire);
+    if (!r23AllowlistGate(t, 'F35-ALLOWLIST-GATE')) return;
+    for (const c of [{ tag: 'probe', literal: R23_ALLOWLIST_PROBE.literal },
+      { tag: 'first-tripwire', literal: firstTripwire }]) {
+      const upd = runMutatedUpdate(t, 'dnb-r23gate-' + c.tag + '-', c.literal);
+      assertRefusedWithNamedDiagnostic(upd, 'F35-ALLOWLIST-GATE-' + c.tag);
+    }
+  });
 // THE POSITIVE HALF OF THE ALLOWLIST: a shape the walk DOES understand must
 // still be trusted, so the shipped CLI must still read the document the pattern
 // accepts and refuse it. The negative control below is the same mutated copy with
@@ -2505,7 +2572,7 @@ const R23_SUPPORTED = [
 for (const c of R23_SUPPORTED) {
   test('F35-ALLOWLIST-OK-' + c.tag + ' [MEDIUM, coverage]: a shape INSIDE the allowlist still derives the'
     + ' accepted name, so the shipped CLI still reads and refuses it', (t) => {
-    if (!r23AllowlistPresent()) { assert.ok(true, 'this revision predates the round-23 allowlist, so this row stands down'); return; }
+    if (!r23AllowlistGate(t, 'F35-ALLOWLIST-OK-' + c.tag)) return;
     const upd = runMutatedUpdate(t, 'dnb-r23ok-' + c.tag + '-', c.literal, { docName: c.accepts });
     assert.equal(upd.status, 2, c.tag + ': the allowlisted pattern accepts ' + c.accepts + ', so the'
       + ' refused document at that name must be read by the by-name arm and refuse the run at exit 2.'
@@ -2520,7 +2587,7 @@ for (const c of R23_SUPPORTED) {
 
 test('F35-ALLOWLIST-NEGATIVE-CONTROL [LOW, boundary]: the same mutated copy with a name its pattern'
   + ' REJECTS records the run, so the refusals above measure the derivation and not the copy', (t) => {
-    if (!r23AllowlistPresent()) { assert.ok(true, 'this revision predates the round-23 allowlist, so this row stands down'); return; }
+    if (!r23AllowlistGate(t, 'F35-ALLOWLIST-NEGATIVE-CONTROL')) return;
   const upd = runMutatedUpdate(t, 'dnb-r23ctl-', '/^briefing-(\\d{4}-\\d{2}-\\d{2})[.][a-c][dD]$/',
     { docName: 'briefing-2026-10-12.zz' });
   assert.equal(upd.status, 0, 'the control name is not one the pattern accepts, so nothing reads it and'
@@ -2547,7 +2614,7 @@ test('F35-ALLOWLIST-NEGATIVE-CONTROL [LOW, boundary]: the same mutated copy with
 // ENUM 2, EXACT), where a compiled-pattern oracle IS available.
 test('F35-ALLOWLIST-OK-control-escape-name [LOW, coverage]: the control escape is derived EXACTLY and'
   + ' the derivation does not refuse it', (t) => {
-  if (!r23AllowlistPresent()) { assert.ok(true, 'this revision predates the round-23 allowlist, so this row stands down'); return; }
+  if (!r23AllowlistGate(t, 'F35-ALLOWLIST-OK-control-escape-name')) return;
   const literal = '/^briefing-(\\d{4}-\\d{2}-\\d{2})\\.[mM]\\cJ$/';
   const copy = makePatternCopy({ after: () => {} }, 'dnb-r23ok-cJ-', literal);
   assert.ok(copy.scriptPath.endsWith('update-state.mjs'), 'fixture premise: the mutated copy exists');

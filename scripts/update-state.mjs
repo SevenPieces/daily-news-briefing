@@ -668,9 +668,10 @@ function isRunDocumentName(name, runDate) {
  * '(\\d{4}-\\d{2}-\\d{2})', and stands for the run date itself; every other
  * construct is expanded and the alternatives are composed in order. Case
  * variation is carried where the pattern EXPRESSES it: a class alternative in
- * the stem carries its upper case ('[bB]riefing-' -> 'briefing-' and
- * 'Briefing-'), and the 'i' flag resolves the derivation to the CASE CLOSURE of
- * every spelling it produced (F33-D).
+ * the stem enumerates the spellings the class itself names ('[bB]riefing-' ->
+ * 'briefing-' and 'Briefing-'), and the 'i' flag resolves the derivation to the
+ * ENGINE'S OWN CASE CLOSURE of every character in the names it produced (F33-D,
+ * F36-1 - see caseClassTable()).
  *
  * A QUANTIFIER IS A UNION OF COUNTS, NEVER A CONCATENATION OF THEM (F33-D).
  * '?', '{0,1}', '{1,2}' and every other bounded quantifier stand for ONE
@@ -695,20 +696,65 @@ function isRunDocumentName(name, runDate) {
  *              single characters ('[mM]', '[a-c]') and the 'd' 'w' 's'
  *              shorthands as members or as a single-character endpoint;
  *              '(?:...)' and capturing groups with '|' alternation; the
- *              quantifiers '?' '*' '+' '{n}' '{n,}' '{n,m}'; the 'i' flag (and
- *              'd', which changes only what exec() reports); '\xHH' and
- *              '\uHHHH'; and a control escape FOLLOWED BY A LETTER ('\cJ').
+ *              quantifiers '?' '*' '+' '{n}' '{n,}' '{n,m}'; the FLAGS 'i' and
+ *              'd' AND NO OTHER FLAG (round 24, F36-2); '\xHH' and '\uHHHH';
+ *              and a control escape FOLLOWED BY A LETTER ('\cJ').
  *   EVERYTHING ELSE THROWS, in particular: the NEGATED shorthands '\D' '\W'
  *              '\S' and their class forms '\[\D]' (their member sets are the
  *              complement of a huge class, so no finite enumeration IS the
  *              accepted set - reading them as the letters D/W/S returned TWO
  *              names where the compiled pattern accepts 28); a bare '\c' not
- *              followed by a letter; the 'm' and 'v' flags; a literal line
- *              terminator in the source; backreferences; named groups;
+ *              followed by a letter; EVERY flag except 'i' and 'd'; a literal
+ *              line terminator in the source; backreferences; named groups;
  *              lookaround; '\p' and '\P'; and any escape this walk does not
  *              model. The default is THROW. 'Treat the unrecognised construct as
  *              a literal' is exactly the reading that produced the short lists
  *              this round removes, so it is not the fallback any more.
+ *
+ * THE FLAG GUARD IS AN ALLOWLIST, AND THAT IS A FIX (round 24, F36-2). Round 23
+ * wrote it as a DENYLIST '/[mxsv]/' and it had already dropped 'u', so 'u' was
+ * silently ACCEPTED while appearing on neither the allowlist above nor the
+ * refusal list - the exact failure a denylist permits, and a live fail-open:
+ * under '/iu' the walk returned a short list because the long s U+017F is
+ * reachable only under 'u'. The guard now iterates the flag string and refuses
+ * every flag that is not exactly 'i' or 'd', so a flag can only be accepted by
+ * being named; 'g' and 'y' keep their own STATEFUL diagnostic, which is a
+ * different reason (the derivation does not know what lastIndex would be).
+ *
+ * THE 'i' FLAG'S CASE CLOSURE IS ENGINE-EXACT, NOT MODELLED (round 24, F36-1).
+ * Round 23 closed a character's case class over the fixed three slots
+ * {ch, ch.toUpperCase(), ch.toLowerCase()}. That is NOT V8's non-unicode
+ * Canonicalize, and it was wrong in BOTH directions. Too NARROW: round 24
+ * measured 75 ordered BMP pairs the engine folds and the three slots miss - the
+ * micro sign U+00B5 and the mu family, the final sigma U+03C2, the title-case
+ * digraph families, the Greek symbol variants and the Cyrillic U+1C80 range. Too
+ * WIDE: the engine does NOT fold the dotless i U+0131 to 'I', the long s U+017F
+ * to 'S' or the Kelvin sign U+212A to 'K', while toUpperCase does (round 24
+ * re-measured 2 such ordered pairs for the three-slot model). Neither direction is
+ * acceptable, so the walk no longer computes the closure at all. It takes a
+ * candidate SUPERSET from the CANONICAL KEY - the upper case of the character
+ * when that is ONE code unit, the character itself otherwise - and ATTESTs every
+ * candidate at the ENGINE with the same class form the walk compiles,
+ * '/^(?:[<ch>])$/i'. The key over-groups ('K' and the Kelvin sign share it) but
+ * never under-groups, so attesting each member of a key's own group against the
+ * engine trims the class EXACTLY: round 24 measured 1144 colliding BMP groups and
+ * 2400 ordered pairs, with 0 divergences in either direction and a relation that
+ * is symmetric and transitive on every group. The attestation is memoised ONCE
+ * per process by caseClassTable().
+ *
+ * WHAT THE WALK STILL MODELS, AND EACH MEASURED BOUNDARY (round 24): the member
+ * sets of '\d' '\w' '\s' are enumerated constants, measured EXACT against the
+ * compiled pattern over the whole BMP by sweep 36 (10/63/25, no engine-only and
+ * no walk-only member); '\xHH' and '\uHHHH' are read as the code point they
+ * spell (measured exact for every spelling); '\c<letter>' is read by its own
+ * 'letter % 32' formula (measured exact for all 52 letters); and the 'd' flag is
+ * accepted because it changes only what exec() REPORTS, not the language (0
+ * acceptance differences over 176 measured triples). The one remaining DOMAIN
+ * boundary is the case table's: it is built over the BMP, because the unit this
+ * walk composes names out of is the UTF-16 code unit and no astral code point can
+ * join a BMP class. Astral case folding is NOT modelled and is not newly modelled
+ * here: under the non-unicode 'i' flag - the only case flag the guard admits - the
+ * engine does not fold astral letters either.
  *
  * The allowlist is what .hardening/verify-d76c04d/REPORT.md and
  * .hardening/adversarial/sweep35/REPORT.md together CONFIRM the walk understood
@@ -718,9 +764,11 @@ function isRunDocumentName(name, runDate) {
  * refuses by name rather than answering.
  *
  * DECISION ON THE 'm' FLAG - REJECT IT, and the reason is that no finite answer
- * exists. The flag guard at the top of this function already refused 'u', 'x',
- * 's', 'g' and 'y', but ACCEPTED 'm' (and 'v') while the self-check below
- * rebuilds the pattern with 'i' alone - so the walk, the self-check and the
+ * exists. The guard above is an ALLOWLIST: 'i' and 'd' are the only flags it
+ * carries, and 'm' is refused by name along with 'u', 'v', 's', 'x', 'g' and 'y'
+ * (round 24, F36-2 - the round-23 denylist had already let 'u' through, so the
+ * reading is inverted now). Round 23 ACCEPTED 'm' (and 'v') while the self-check
+ * below rebuilt the pattern with 'i' alone - so the walk, the self-check and the
  * compiled pattern could DISAGREE about a trailing line terminator (F35-2).
  * Modelling multi-line would not have closed that: with 'm' the '$' anchor
  * matches before ANY line terminator, so the accepted language has an INFINITE
@@ -742,16 +790,17 @@ function isRunDocumentName(name, runDate) {
  * terminators by definition and are part of the allowlist.
  *
  * THE BOUNDARY OF THE EXACTNESS CLAIM, stated so that nobody has to infer it:
- * the walk is exact over the DOMAIN OF NAMES THE ARM MAY PROBE - strings with no
- * trailing line terminator. In ECMAScript a '$' without 'm' also matches before
- * a FINAL line terminator, so the shipped pattern's own compiled language
- * contains 'briefing-<date>.md' + a final '\n'/'\r'/'\u2028'/'\u2029' as well.
- * Those spellings are NOT candidates: the arm probes names, and a name that ends
- * in a line terminator is not one. The walk neither returns them nor throws for
- * them, and that is the ONE place where the derived set is a proper subset of the
- * compiled pattern's accepted set. It is a property of the '$' anchor and not of
- * any construct above; every construct in the allowlist is enumerated exactly,
- * and every construct outside it throws.
+ * over the DOMAIN OF NAMES THE ARM MAY PROBE - strings with no line terminator -
+ * the derived set EQUALS the language the compiled pattern accepts, and there is
+ * NO proper-subset residual inside that domain. Round 23 declared one here: that
+ * a '$' without 'm' also matches before a FINAL line terminator, making the
+ * derived set a proper subset. Round 24 measured that claim FALSE for LF, CR,
+ * U+2028 and U+2029 - it is Python/Perl behaviour, and in ECMAScript a '$' without
+ * 'm' matches ONLY at end of input. A name that ends in a line terminator is not a
+ * name this arm may probe, so the walk neither returns one nor throws for one;
+ * that is a property of the DOMAIN, not a short derived set within it. A line
+ * terminator in the PATTERN SOURCE is a different statement: it is refused
+ * outright, as the paragraph above says.
  *
  * MEASURED (round 22; .hardening/fix-round-22/deriv-probe.mjs, with the
  * COMPILED pattern as the oracle): the shipped pattern -> exactly the 4
@@ -824,11 +873,107 @@ function isDateGroupSource(text, at) {
   return true;
 }
 
-/** Every case spelling of a set of one-character alternatives, deduplicated. */
-function caseExpanded(chars) {
+/**
+ * The class metacharacters escaped, so ONE character can be the single member of
+ * a class the attestation compiles. Only these four can change a class's meaning.
+ */
+function escapeClassChar(ch) {
+  return /[\\\]\^\-]/.test(ch) ? '\\' + ch : ch;
+}
+
+/**
+ * THE CANONICAL KEY a character's case family is grouped by: its upper case when
+ * that is ONE code unit, the character itself otherwise.
+ *
+ * This is a SUPERSET key and NOT the engine's answer. The engine's non-unicode
+ * 'i' Canonicalize does not fold a non-ASCII character whose upper case lands in
+ * ASCII (the dotless i U+0131, the long s U+017F, the Kelvin sign U+212A), while
+ * toUpperCase does; and it folds characters this key puts in a group the
+ * three-slot model could not see. The key can therefore OVER-group - 'K' and the
+ * Kelvin sign share it - but it never UNDER-groups, which is exactly the property
+ * an attested membership test needs: the group is the candidate universe, and the
+ * ENGINE decides which candidates are really in the class.
+ */
+function caseKey(ch) {
+  const upper = ch.toUpperCase();
+  return upper.length === 1 ? upper : ch;
+}
+
+/** The memoised canonical-key -> attested-class table. null until first needed. */
+let CASE_CLASS_TABLE = null;
+
+/**
+ * THE ENGINE'S OWN CASE CLASSES, ATTESTED RATHER THAN MODELLED, built ONCE per
+ * process, lazily, and only when the walk actually asks for a character's class
+ * (the 'i' flag's closure, or a class alternative in the stem).
+ *
+ * COST: one pass over the BMP keying every code unit by caseKey(), then one
+ * engine attestation per member of a key that carries a COLLISION. A key with a
+ * single member needs no entry at all - engineCaseClass() returns [ch] for it,
+ * which IS its class - so the 63,221 singleton keys are dropped without a test.
+ * Round 24 measured the pass at 18.3 ms and the attestation of the 1,144
+ * colliding groups (2,315 members, 2,400 ordered pairs) at 14.4 ms on this host.
+ * The FULL 0..0x10FFFF pass was measured too: 777 ms. It is NOT used, because the
+ * walk's unit is the UTF-16 code unit and no astral code point can join a BMP
+ * class (its upper case is itself or another astral pair), so the extra plane
+ * could only add singleton keys. This is a stated DOMAIN boundary, not a model of
+ * the engine: astral case folding is not modelled and is not newly modelled.
+ *
+ * HOW A CLASS IS ATTESTED: the class carries exactly one member, so the atom
+ * asks the engine the only question that matters - "does the engine treat this
+ * candidate as the same letter as ch" - in the same class form the walk itself
+ * compiles. Reading a class's members off toUpperCase() instead is what round 23
+ * did, and round 24 measured it wrong in both directions (75 under-model pairs,
+ * 2 over-model pairs over the BMP).
+ */
+function caseClassTable() {
+  if (CASE_CLASS_TABLE !== null) return CASE_CLASS_TABLE;
+  const groups = new Map();
+  for (let code = 0; code <= 0xFFFF; code++) {
+    const ch = String.fromCharCode(code);
+    const key = caseKey(ch);
+    const bucket = groups.get(key);
+    if (bucket === undefined) groups.set(key, [ch]);
+    else bucket.push(ch);
+  }
+  const table = new Map();
+  for (const bucket of groups.values()) {
+    if (bucket.length < 2) continue;
+    for (const ch of bucket) {
+      const probe = new RegExp('^(?:[' + escapeClassChar(ch) + '])$', 'i');
+      const member = [];
+      for (const candidate of bucket) if (probe.test(candidate)) member.push(candidate);
+      table.set(ch, member);
+    }
+  }
+  CASE_CLASS_TABLE = table;
+  return CASE_CLASS_TABLE;
+}
+
+/**
+ * The engine's own case class of ONE character under the non-unicode 'i' flag, as
+ * one-character strings. A character the table does not carry is its own class.
+ */
+function engineCaseClass(ch) {
+  const known = caseClassTable().get(ch);
+  return known === undefined ? [ch] : known;
+}
+
+/**
+ * Every spelling a set of one-character alternatives stands for, deduplicated.
+ *
+ * THE CLASS IS CONSUMED ONLY WHEN THE PATTERN CARRIES 'i' (round 24, F36-1).
+ * Without 'i' the engine matches a character only as itself, so "a character's
+ * class is the character": the walk returns the alternatives UNCHANGED and never
+ * touches the attested table (a class in the stem that expresses its own case -
+ * '[bB]riefing-' - still yields both spellings, because the CLASS enumerates
+ * them). With 'i' each alternative expands to its engine-attested class.
+ */
+function caseExpanded(chars, ignoreCase) {
   const out = [];
   for (const ch of chars) {
-    for (const variant of [ch, ch.toUpperCase(), ch.toLowerCase()]) {
+    const variants = ignoreCase ? engineCaseClass(ch) : [ch];
+    for (const variant of variants) {
       if (!out.includes(variant)) out.push(variant);
     }
   }
@@ -844,18 +989,18 @@ function briefingNameSpellings(runDate, pattern = DATED_BRIEFING_NAME) {
   };
   const tooMany = () => fail('more than ' + MAX_BRIEFING_NAME_CANDIDATES
     + ' spellings, so the derivation is not finite');
-  // THE FLAGS ARE AN ALLOWLIST TOO (round 23, F35-2). 'i' is modelled (the
-  // case closure below), and 'd' is accepted because it changes only what
-  // exec() REPORTS, not the language; every other flag is diagnosed. 'm' was
-  // ACCEPTED here while the self-check below rebuilds the pattern with 'i'
-  // alone, so a trailing line terminator the compiled /m pattern accepted was
-  // invisible to the derivation: the walk, the self-check and the compiled
-  // pattern could DISAGREE. Modelling multi-line would not have closed that:
-  // with 'm' the '$' anchor matches before ANY line terminator, so the
-  // accepted language has an infinite closure and no finite candidate list
-  // can equal it. Refusing is the only non-truncating reading.
-  if (/[mxsv]/.test(flags)) fail('the unsupported flag ' + JSON.stringify(flags));
+  // THE FLAGS ARE AN ALLOWLIST, NOT A DENYLIST (round 23, F35-2; round 24,
+  // F36-2). 'i' is modelled (the engine-attested case closure below) and 'd' is
+  // accepted because it changes only what exec() REPORTS, not the language. A
+  // flag is accepted ONLY by being named here. Round 23 wrote this as a denylist
+  // and it had already dropped 'u', so 'u' was silently ACCEPTED while being on
+  // neither this allowlist nor the refusal list: under '/iu' the walk returned a
+  // SHORT list, because the long s U+017F is reachable only under 'u'. 'g' and
+  // 'y' keep their own STATEFUL diagnostic, which is a different reason.
   if (flags.includes('g') || flags.includes('y')) fail('the stateful flag ' + JSON.stringify(flags));
+  for (const flag of flags) {
+    if (flag !== 'i' && flag !== 'd') fail('the unsupported flag ' + JSON.stringify(flags));
+  }
   const ignoreCase = flags.includes('i');
   let i = 0;
   let groupIndex = 0;
@@ -1006,9 +1151,10 @@ function briefingNameSpellings(runDate, pattern = DATED_BRIEFING_NAME) {
       i++;
       if (negated) fail('a negated character class');
       if (alternatives.length === 0) fail('an empty character class');
-      // Before the date group the class is part of the STEM, so its case
-      // alternatives are part of the name ('[bB]riefing-').
-      return dateGroup === -1 ? caseExpanded(alternatives) : alternatives;
+      // Before the date group the class is part of the STEM, so its alternatives
+      // are part of the name ('[bB]riefing-'), and under 'i' so is the ENGINE'S
+      // case class of each of them ('[mM]' -> {m,M}, '[\u039C]' -> {MU,mu,micro}).
+      return dateGroup === -1 ? caseExpanded(alternatives, ignoreCase) : alternatives;
     }
     if (c === '\\') return escapeAlternatives();
     if (c === '^') { i++; sawStart = true; return null; }
@@ -1131,6 +1277,12 @@ function briefingNameSpellings(runDate, pattern = DATED_BRIEFING_NAME) {
    * list. Round 21 returned 12 names - three stem cases x four extensions - and
    * presented them as "what the pattern accepts"; the pattern accepts 1024
    * (2^8 stem spellings x 4 extension spellings), so 1012 were missing (F33-D).
+   *
+   * THE MEMBERS COME FROM THE ENGINE, NOT FROM toUpperCase() (round 24, F36-1):
+   * engineCaseClass() is the attested class of each character, so the closure is
+   * the engine's own. The three-slot model this replaces missed 75 ordered BMP
+   * pairs the engine folds and invented 2 it does not, which is a short list in
+   * the first direction and an over-coverage in the second.
    */
   const caseClosure = (names) => {
     const out = [];
@@ -1139,7 +1291,7 @@ function briefingNameSpellings(runDate, pattern = DATED_BRIEFING_NAME) {
       for (const ch of name) {
         const next = [];
         for (const prefix of variants) {
-          for (const variant of [ch, ch.toUpperCase(), ch.toLowerCase()]) {
+          for (const variant of engineCaseClass(ch)) {
             if (!next.includes(prefix + variant)) next.push(prefix + variant);
           }
         }
@@ -1161,8 +1313,13 @@ function briefingNameSpellings(runDate, pattern = DATED_BRIEFING_NAME) {
   // A FRESH pattern for the self-check: a per-run regexp advances lastIndex
   // across test() calls, so reusing it would pass for the first name and fail
   // for the second. The question is whether the pattern ACCEPTS each derived
-  // name, which is a pure property of the source.
-  const accepts = new RegExp(text, ignoreCase ? 'i' : '');
+  // name - and ACCEPTANCE IS A PROPERTY OF THE SOURCE AND THE FLAGS TOGETHER, not
+  // of the source alone (round 24, F36-3). Rebuilding with 'i' alone validated a
+  // DIFFERENT pattern whenever the pattern carried another case-bearing flag: the
+  // names the real '/u' pattern rejects stayed in the list while a name it accepts
+  // was dropped. The flags below are the pattern's OWN - after the allowlist guard
+  // the only survivors are 'i' and 'd', and 'd' is language-neutral.
+  const accepts = new RegExp(text, flags);
   const unique = [];
   for (const name of expanded) {
     if (accepts.test(name) && !unique.includes(name)) unique.push(name);

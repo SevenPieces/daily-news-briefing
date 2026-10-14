@@ -1,0 +1,253 @@
+// ROUND 24, F36-6 - THE WIDENED FUZZ, committed so the claim is re-runnable.
+//
+// WHAT IT MEASURES. For every pattern the declared grammar can express, the walk
+// is run through the SHIPPED code (sliced out of scripts/update-state.mjs, which
+// exports nothing) and its answer is compared against the COMPILED pattern as the
+// ORACLE. A SHORT LIST is the failure that matters: the walk returned names
+// without throwing, and a one-edit neighbour of one of those names is accepted by
+// the compiled pattern while being absent from the walk's set. Date-group
+// characters are protected from mutation, because the date group is ONE fixed
+// spelling for the run date and not a set to enumerate.
+//
+// WHY IT EXISTS. Round 23's fuzz reported "23424 patterns -> 0 short lists" while
+// its own flag list included 'u' and 'iu', because its candidate alphabet was
+// ASCII PLUS TWELVE WHITESPACE CODE POINTS:
+//
+//     for (let c = 32; c < 127; c++) ALPHA.push(String.fromCharCode(c));
+//
+// No non-ASCII case-mapping character exists in that alphabet, so the 0 was
+// VACUOUS exactly where the defect was - and there WAS a defect: the walk's
+// three-slot case model missed 75 ordered BMP pairs the engine folds (the micro
+// sign, the final sigma, the title-case digraphs, the Greek symbol variants, the
+// Cyrillic U+1C80 range). An oracle can only falsify what its alphabet can
+// express.
+//
+// THE ALPHABET THIS RUN USES, stated so the count is a statement about it:
+//   * the 95 printable ASCII code points U+0020..U+007E,
+//   * twelve whitespace code points: TAB, LF, CR, VT, FF, NBSP, EN QUAD,
+//     LINE SEPARATOR, PARAGRAPH SEPARATOR, BOM/ZWNBSP, IDEOGRAPHIC SPACE, THIN
+//     SPACE,
+//   * and the NON-ASCII CASE-MAPPING code points the corpus exercises: the micro
+//     sign U+00B5, the small and capital mu U+03BC/U+039C, the capital, small and
+//     FINAL sigma U+03A3/U+03C3/U+03C2, the title-case digraph families
+//     U+01C4..U+01CC and U+01F1..U+01F3, the Greek symbol variants
+//     U+03D0/U+03D1/U+03D5/U+03D6/U+03F0/U+03F1, the Cyrillic U+1C80..U+1C83, the
+//     sharp s U+00DF, the dotless i U+0131, the dotted I U+0130, the long s
+//     U+017F, the Kelvin sign U+212A and the Ohm sign U+2126.
+// The pattern GRAMMAR is widened in the same direction: classes and literals that
+// carry those characters are generated too.
+//
+// WHAT THIS ALPHABET STILL CANNOT EXPRESS. It is finite, so it can only report a
+// divergence whose witness lies inside it. It carries no astral code point, no
+// code point outside the list above, and no class whose missing member is a longer
+// string. The mutation net is edit-distance one. Constructs absent from the
+// grammar below are untested.
+//
+// RUN: node tests/tools/widened-fuzz.mjs        (exit 1 if any short list exists)
+import { readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SKILL_ROOT = join(HERE, '..', '..');
+
+// ---- the walk, sliced from the SHIPPED source ---------------------------------
+const shipped = readFileSync(join(SKILL_ROOT, 'scripts', 'update-state.mjs'), 'utf8');
+const start = shipped.indexOf('/** Every alternative the d/w/s shorthands stand for');
+const end = shipped.indexOf('function isCalendarDate');
+if (start < 0 || end <= start) throw new Error('the walk slice boundaries moved; re-site them');
+const dated = /^const DATED_BRIEFING_NAME = .*;$/m.exec(shipped);
+if (!dated) throw new Error('DATED_BRIEFING_NAME not found in the shipped source');
+const slice = dated[0] + '\n' + shipped.slice(start, end);
+const factory = new Function(slice
+  + '\nreturn { briefingNameSpellings, BriefingNameDerivationError };');
+const { briefingNameSpellings, BriefingNameDerivationError } = factory();
+
+const BS = String.fromCharCode(92);
+const DATE = [40, 92, 100, 123, 52, 125, 45, 92, 100, 123, 50, 125, 45, 92, 100, 123, 50, 125, 41]
+  .map((c) => String.fromCharCode(c)).join('');
+
+// ---- the ALPHABET, stated -----------------------------------------------------
+const CASE_ALPHABET = [
+  '\u00B5', '\u00DF', '\u0130', '\u0131', '\u017F',
+  '\u01C4', '\u01C5', '\u01C6', '\u01C7', '\u01C8', '\u01C9',
+  '\u01CA', '\u01CB', '\u01CC', '\u01F1', '\u01F2', '\u01F3',
+  '\u039C', '\u03BC', '\u03A3', '\u03C2', '\u03C3',
+  '\u03D0', '\u03D1', '\u03D5', '\u03D6', '\u03F0', '\u03F1',
+  '\u1C80', '\u1C81', '\u1C82', '\u1C83',
+  '\u212A', '\u2126',
+];
+const WHITESPACE_ALPHABET = ['\t', '\n', '\r', '\u000B', '\u000C', '\u00A0', '\u2000',
+  '\u2028', '\u2029', '\uFEFF', '\u3000', '\u2009'];
+const ALPHA = [];
+for (let c = 32; c < 127; c++) ALPHA.push(String.fromCharCode(c));
+ALPHA.push(...WHITESPACE_ALPHABET, ...CASE_ALPHABET);
+
+// ---- the GRAMMAR, declared ----------------------------------------------------
+const LITERALS = ['m', 'd', 'x', 'i', 'n', 'g', '1', '0', '-', 'a', 'Z',
+  '\u039C', '\u00B5', '\u03C2', '\u01C5', '\u017F', '\u00DF', '\u0131'];
+const CLASSES = [
+  '[mM]', '[dD]', '[xX]', '[md]', '[a-c]', '[0-9]', '[a-z]', '[A-Za-z0-9]',
+  '[' + BS + 'd]', '[' + BS + 'w]', '[' + BS + 's]', '[' + BS + 'D]', '[' + BS + 'W]', '[' + BS + 'S]',
+  '[a-' + BS + 'x7A]', '[a-' + BS + 'd]', '[a-' + BS + 'w]', '[^m]', '[^d]',
+  '[]', '[' + BS + 'n]', '[' + BS + 'cJ]', '[' + BS + 'b]',
+  '[\u039C]', '[\u00B5]', '[\u03A3]', '[\u01C4]', '[\u017F]', '[\u00DF]',
+  '[\u0131]', '[\u0130]', '[\u212A]', '[\u2126]', '[\u03A3\u03C2\u03C3]', '[\u039CmM]',
+];
+const ESCAPES = [
+  BS + 'x41', BS + 'x64', BS + 'u0041', BS + 'u0064', BS + 'u2028', BS + 'u2029',
+  BS + 'u00B5', BS + 'u039C', BS + 'u03A3', BS + 'u017F',
+  BS + 'n', BS + 'r', BS + 't', BS + 'v', BS + 'f', BS + 'cJ', BS + 'cM',
+  BS + 'D', BS + 'W', BS + 'S', BS + 'd', BS + 'w', BS + 's', BS + 'b', BS + 'B',
+  BS + 'p{L}', BS + 'P{L}', BS + 'q', BS + 'c', BS + 'c1', BS + '1', BS + '0', BS + '047',
+  BS + '.', BS + '-', BS + ' ', BS + BS,
+];
+const QUANT = ['', '?', '*', '+', '{0}', '{1}', '{2}', '{0,1}', '{1,2}', '{0,2}', '{2,3}', '{2,}', '{0,}'];
+const STEMS = ['briefing-', '[bB]riefing-', '(?:briefing-|Briefing-)', 'briefing-' + DATE, 'briefing-[2]' + DATE];
+const EXT = ['[mM][dD]', '[mM][dD]{1,2}', '(?:md|MD)', '(?:md|MD){0,2}', '[md]{1,2}', '[a-c][dD]', 'mdx?',
+  '[mM]' + BS + 'd', '[mM]' + BS + 'D', '[mM]' + BS + 'D{1,2}', '[mM]' + BS + 'S', '[mM]' + BS + 'W',
+  '(?:' + BS + '.md|' + BS + 'c1)', '[mM].', '[mM][^d]', '.*',
+  '[mM][dD]' + BS + 'n', '[mM][dD]' + BS + 'u2028', '[' + BS + 'd]', '[' + BS + 'D]', '[' + BS + 'S]',
+  '[mM]{1,2}' + BS + 'w', '[mM]' + BS + 'cJ',
+  '[\u039C]d', '[\u00B5]d', '[\u03A3]d', '[\u01C4]d', '[\u017F]d', '[\u00DF]d',
+  '[\u0131]d', '[\u0130]d', '[\u212A]d', '[\u2126]d', '[\u03A3\u03C2\u03C3]d',
+];
+const FLAGS = ['', 'i', 'm', 'v', 's', 'u', 'g', 'y', 'd', 'im', 'iu', 'mv', 'iv'];
+
+// Deterministic enumeration (no randomness, so the run is reproducible).
+function* gen() {
+  for (const stem of STEMS) {
+    for (const cls of CLASSES) yield '^' + stem + BS + '.' + cls + '$';
+    for (const esc of ESCAPES) {
+      yield '^' + stem + BS + '.' + esc + '$';
+      yield '^' + stem + BS + '.' + esc + '?$';
+    }
+    for (const ext of EXT) for (const q of QUANT) yield '^' + stem + BS + '.' + ext + q + '$';
+  }
+  for (const lit of LITERALS) {
+    yield '^briefing-' + DATE + BS + '.' + lit + '$';
+    yield '^briefing-' + DATE + BS + '.' + lit + '-$';
+  }
+  for (const e of ['n', 'r', 'u2028', 'u2029']) {
+    yield '^briefing-' + DATE + BS + '.[mM][dD]' + BS + e + '$';
+  }
+  yield '^briefing-' + DATE + BS + '.[mM][dD]' + String.fromCharCode(10) + '$';
+  yield '^briefing-' + DATE + BS + '.[mM][dD]' + String.fromCharCode(13) + '$';
+  yield '^briefing-' + DATE + BS + '.[mM][dD]' + String.fromCharCode(0x2028) + '$';
+  yield '^briefing-' + DATE + BS + '.[mM][dD]' + String.fromCharCode(0x2029) + '$';
+  yield '^briefing-' + DATE + BS + '.[mM][dD]' + BS + 'n' + BS + 'n$';
+  yield '^briefing-' + DATE + '(?:' + BS + '.md|' + BS + '.MD)$';
+  yield '^briefing-' + DATE + '(?:' + BS + '.md|' + BS + 'c1)$';
+  yield '^briefing-' + DATE + BS + '1$';
+  yield '^briefing-' + DATE + '(?=' + BS + '.md)' + BS + '.md$';
+  yield '^briefing-' + DATE + '(?<' + 'e>' + BS + '.md)$';
+  yield '^briefing-' + DATE + BS + '.md|^x$';
+  yield 'briefing-' + DATE + BS + '.md$';
+  yield '^briefing-' + DATE + BS + '.md';
+  yield '^briefing-' + DATE + '$';
+  yield '^briefing-' + DATE + BS + '.md' + BS + 'b$';
+  yield '^briefing-' + DATE + '(' + BS + '.md)$';
+}
+
+const ran = /\d{4}-\d{2}-\d{2}/g;
+function protectedIdx(name) {
+  const set = new Set();
+  ran.lastIndex = 0;
+  let m;
+  while ((m = ran.exec(name)) !== null) for (let k = m.index; k < m.index + m[0].length; k++) set.add(k);
+  return set;
+}
+function neighbourOutside(rx, walk, cap) {
+  if (walk.length === 0 || walk.length > 512) return { skipped: true };
+  const chars = [...new Set(walk.join('').split('').concat(ALPHA))];
+  const set = new Set(walk);
+  let n = 0;
+  for (const name of walk) {
+    const arr = name.split('');
+    const skip = protectedIdx(name);
+    for (let k = 0; k < arr.length; k++) {
+      if (skip.has(k)) continue;
+      const orig = arr[k];
+      for (const c of chars) {
+        if (c === orig) continue;
+        arr[k] = c;
+        const cand = arr.join('');
+        if (!set.has(cand) && rx.test(cand)) return { counterexample: cand };
+      }
+      arr[k] = orig;
+      if (arr.length > 1) {
+        const del = arr.slice(0, k).concat(arr.slice(k + 1)).join('');
+        if (!set.has(del) && rx.test(del)) return { counterexample: del };
+      }
+      for (const c of chars) {
+        const ins = arr.slice(0, k).concat([c], arr.slice(k)).join('');
+        if (!set.has(ins) && rx.test(ins)) return { counterexample: ins };
+      }
+      if (++n > cap) return { skipped: true };
+    }
+  }
+  return {};
+}
+
+const stats = { patterns: 0, throwsNamed: 0, throwsUnnamed: 0, uncomputable: 0, exact: 0,
+  shortList: 0, overCover: 0, skippedWalkTooLarge: 0, skippedCap: 0 };
+const shortExamples = [];
+const throwKinds = {};
+const seen = new Set();
+for (const src of gen()) {
+  if (seen.has(src)) continue;
+  seen.add(src);
+  for (const flags of FLAGS) {
+    stats.patterns++;
+    let rx;
+    try { rx = new RegExp(src, flags); } catch { stats.uncomputable++; continue; }
+    let walk = null;
+    let err = null;
+    try { walk = briefingNameSpellings('2026-10-12', rx); } catch (e) { err = e; }
+    if (err) {
+      if (err instanceof BriefingNameDerivationError) {
+        stats.throwsNamed++;
+        const key = String(err.message).replace(/in ".*$/, '').trim();
+        throwKinds[key] = (throwKinds[key] || 0) + 1;
+      } else {
+        stats.throwsUnnamed++;
+      }
+      continue;
+    }
+    const rejected = walk.filter((nm) => !rx.test(nm));
+    if (rejected.length) {
+      stats.overCover++;
+      if (shortExamples.length < 40) shortExamples.push([src, flags, 'OVER-COVER ' + JSON.stringify(rejected.slice(0, 2))]);
+      continue;
+    }
+    const res = neighbourOutside(rx, walk, 400000);
+    if (res.skipped) { stats.skippedWalkTooLarge++; continue; }
+    if (res.counterexample) {
+      stats.shortList++;
+      if (shortExamples.length < 40) shortExamples.push([src, flags, 'SHORT ' + JSON.stringify(res.counterexample)]);
+    } else {
+      stats.exact++;
+    }
+  }
+}
+
+const report = {
+  alphabetPoints: ALPHA.length,
+  asciiPoints: 95,
+  whitespacePoints: WHITESPACE_ALPHABET.length,
+  nonAsciiCasePoints: CASE_ALPHABET.length,
+  stats,
+  throwKinds,
+  shortExamples,
+};
+// Nothing is written into the repository: a committed summary would be a stale
+// literal the moment the walk changes. Pass an output path as argv[2] to keep
+// this run's counts beside other evidence instead.
+console.log(JSON.stringify(report, null, 1));
+if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify(report, null, 1) + '\n');
+console.log('SHORT-LIST EXAMPLES: ' + shortExamples.length);
+if (stats.shortList !== 0) {
+  console.error('WIDENED FUZZ FAILED: ' + stats.shortList + ' short lists');
+  process.exit(1);
+}
+console.log('WIDENED FUZZ OK: 0 short lists over the stated alphabet');

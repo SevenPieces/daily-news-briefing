@@ -17,8 +17,9 @@
 //     pinned literals (EXPECTED_TESTS / EXPECTED_EVIDENCE), so this file cannot silently assert
 //     a different contract than the runner enforces, and it needs no epsilon for a future edit;
 //   * a mini suite of EXPECTED_TESTS trivial rows plus EXPECTED_EVIDENCE evidence diagnostics
-//     runs in ~0.2 s (MEASURED), so the whole file costs about two seconds and does not need the
-//     real three-minute suite to test the instrument that measures it;
+//     runs in ~0.2 s (MEASURED), so the whole file costs a few seconds (2.4 s MEASURED in round 36,
+//     at eight rows) and does not need the real three-minute suite (200 s MEASURED) to test the
+//     instrument that measures it;
 //   * every negative row comes with a MUTATION CONTROL: a single-property mutant of the same
 //     runner bytes (the pin deleted, the exit check deleted, or the argv allowlist deleted) must
 //     ACCEPT the construction the shipped runner refuses - so each check is shown to be

@@ -67,7 +67,7 @@ import {
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { join, relative, sep } from "node:path";
-import { SKILL_ROOT, runScript, tempDir, writeJson, writeText } from "./helpers.mjs";
+import { SKILL_ROOT, runScript, tempDir, trackTempDir, writeJson, writeText } from "./helpers.mjs";
 import { state } from "./fixtures.mjs";
 import { gateVerdict } from "../scripts/lib/sections.mjs";
 
@@ -121,10 +121,16 @@ function acceptedByVerdict(md, what) {
     + " below would not be about the document under test. Causes: " + causes.map((c) => c.kind || c).join(", "));
 }
 
-/** A fresh workspace scratch directory for a layout that must avoid TEMP_ROOT. */
+/**
+ * ROUND 30 (V29-3b): register with the suite's scratch registry so a directory INSIDE
+ * the repository is removed at process exit too. One full suite run left new entries
+ * under .hardening/ here (MEASURED); 'no leftovers' covers the repository, not only
+ * /tmp. Fallback-safe for the archived legs, where the helper may not export it.
+ */
 function scratchDir(prefix) {
   const dir = join(SCRATCH_ROOT, prefix + "-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8));
   mkdirSync(dir, { recursive: true });
+  if (typeof trackTempDir === "function") trackTempDir(dir);
   return dir;
 }
 

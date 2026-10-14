@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { SKILL_ROOT, runScript } from './helpers.mjs';
+import { SKILL_ROOT, runScript, trackTempDir } from './helpers.mjs';
 import { readText, tempDir, writeText } from './helpers.mjs';
 import { state } from './fixtures.mjs';
 import { gateVerdict } from '../scripts/lib/sections.mjs';
@@ -720,7 +720,12 @@ test('the contract states the directory-link containment rule, not its opposite,
   // A workspace-relative scratch root, NOT the OS temp root: the F11-3 "moved
   // one directory over" arm is skipped under a shared scratch parent, and this
   // shape must exercise the documented layout.
+  // ROUND 30 (V29-3b): the two roots this row makes live INSIDE the repository, so
+  // they are registered for removal at process exit like every other scratch
+  // directory: 'no leftovers' covers the repository and not only /tmp. MEASURED, one
+  // full suite run used to add 19 entries under .hardening/d4-pin-scratch.
   const scratchRoot = join(SKILL_ROOT, '.hardening', 'd4-pin-scratch', 'tests');
+  trackTempDir(scratchRoot);
   const freshRun = (prefix) => {
     const root = join(scratchRoot, prefix + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8));
     const out = join(root, 'out');
@@ -751,7 +756,7 @@ test('the contract states the directory-link containment rule, not its opposite,
     };
   };
 
-  const external = join(scratchRoot, 'd4-d3-ext-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8));
+  const external = trackTempDir(join(scratchRoot, 'd4-d3-ext-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)));
   mkdirSync(external, { recursive: true });
   writeText(join(external, 'briefing-' + RUN_DATE + '.md'), refused);
   const run = freshRun('d4-d3');

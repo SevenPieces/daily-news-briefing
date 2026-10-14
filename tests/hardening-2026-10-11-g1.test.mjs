@@ -48,17 +48,24 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SKILL_ROOT } from './helpers.mjs';
+import { SKILL_ROOT, trackTempDir } from './helpers.mjs';
 
 const RUN_DATE = '2026-10-12';
 const SCRATCH_ROOT = join(SKILL_ROOT, '.hardening', 'fix7-impl', 'scratch');
 const SCRIPTS = join(SKILL_ROOT, 'scripts');
 const PROD_STATE = join(SKILL_ROOT, 'briefings', 'briefing-state.json');
 
+/**
+ * ROUND 30 (V29-3b): register with the suite's scratch registry so a directory INSIDE
+ * the repository is removed at process exit too. One full suite run left new entries
+ * under .hardening/ here (MEASURED); 'no leftovers' covers the repository, not only
+ * /tmp. Fallback-safe for the archived legs, where the helper may not export it.
+ */
 function scratch(name) {
   const dir = join(SCRATCH_ROOT, name + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8));
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
+  if (typeof trackTempDir === 'function') trackTempDir(dir);
   return dir;
 }
 

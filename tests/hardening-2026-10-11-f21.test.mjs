@@ -51,7 +51,7 @@ import {
   statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { SKILL_ROOT, withOrphanSweep } from './helpers.mjs';
+import { SKILL_ROOT, trackTempDir, withOrphanSweep } from './helpers.mjs';
 
 const RUN_DATE = '2026-10-12';
 const SCRATCH_ROOT = join(SKILL_ROOT, '.hardening', 'fix5-scratch');
@@ -65,10 +65,22 @@ const MKFIFO = (() => {
   }
 })();
 
+/**
+ * ROUND 30 (V29-3b): a scratch directory INSIDE THE REPOSITORY, and until this
+ * round it was never removed - MEASURED, one full suite run left 22 new
+ * directories under .hardening/fix5-scratch and the verifier counted the same
+ * (44 for two runs). 'No leftovers' has to cover the repository and not only
+ * /tmp, so every directory this helper makes is now registered with the same
+ * registry tests/helpers.mjs sweeps at process exit. The wrap is FALLBACK-SAFE
+ * because this file is also run against the ARCHIVED revisions (7e166cb), where
+ * tests/helpers.mjs does not export trackTempDir at all: the archived legs must
+ * not die of a ReferenceError, so an absent registrar is simply no registrar.
+ */
 function scratch(name) {
   const dir = join(SCRATCH_ROOT, name + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8));
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
+  if (typeof trackTempDir === 'function') trackTempDir(dir);
   return dir;
 }
 

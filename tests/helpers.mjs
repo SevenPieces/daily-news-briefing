@@ -1,7 +1,7 @@
 // Shared helpers for the daily-news-briefing test suite.
 // Standard library only, to match the skill's own dependency constraint.
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -60,17 +60,40 @@ export function trackedTempDirs() {
   return [...TRACKED_TEMP_DIRS];
 }
 
-/** Remove every registered scratch directory that still exists. Never throws. */
+/**
+ * Remove every registered scratch directory that still exists.
+ *
+ * ROUND 30 (SW41-3 / V29-3a): THIS USED TO SWALLOW A FAILED REMOVAL AND
+ * DEREGISTER ANYWAY, so R23-SCRATCH-CLEANUP could pass while a directory
+ * survived - MEASURED by the verifier as existsAfterSweep=true with
+ * registryAfterSweep=[]. A cleanup that cannot fail is the same defect class as
+ * every other finding in this run, so the contract is now: a directory that
+ * comes back is KEPT in the registry (so the exit sweep retries it and the
+ * leftovers remain VISIBLE) and its failure is RETURNED to the caller. The
+ * caller decides the consequence - the row asserts on it, and the exit path
+ * reports it loudly.
+ *
+ * A directory that is already gone is the ordinary case and is not a failure:
+ * t.after() and this sweep both remove, and whichever runs second finds nothing.
+ * `force: true` plus the existsSync guard means 'already removed' is silent
+ * while a REAL failure (a permission, a mount, a live child) is not.
+ */
 export function cleanupTrackedTempDirs() {
+  const failed = [];
   for (const dir of trackedTempDirs()) {
     try {
-      rmSync(dir, { recursive: true, force: true });
-    } catch {
-      // Scratch only: a directory another process already removed (or a
-      // permission quirk on a stale entry) must not turn a passing suite red.
+      if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+    } catch (err) {
+      failed.push({ dir, error: String((err && err.message) || err) });
+      continue;
+    }
+    if (existsSync(dir)) {
+      failed.push({ dir, error: 'rmSync returned but the directory still exists' });
+      continue;
     }
     TRACKED_TEMP_DIRS.delete(dir);
   }
+  return failed;
 }
 
 // Registered ONCE, at module load. Node runs the 'exit' listeners synchronously
@@ -78,7 +101,12 @@ export function cleanupTrackedTempDirs() {
 // paths cannot race. The interrupt signals are registered once too: a second
 // signal falls through to Node's default handler rather than being swallowed.
 process.once('exit', () => {
-  cleanupTrackedTempDirs();
+  const unswept = cleanupTrackedTempDirs();
+  if (unswept.length > 0) {
+    process.stderr.write('round-30 SW41-3: ' + unswept.length + ' tracked scratch director'
+      + (unswept.length === 1 ? 'y' : 'ies') + ' could NOT be removed and REMAIN REGISTERED: '
+      + unswept.map((f) => f.dir + ' (' + f.error + ')').join(', ') + String.fromCharCode(10));
+  }
   // A throw here would be swallowed by Node's exit path and leave the suite green
   // with leftovers, so the sweep is attempted and any failure is reported loudly on
   // stderr - a leftover that cannot be removed must never be silent.

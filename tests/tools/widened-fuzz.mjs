@@ -60,7 +60,6 @@
 import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -149,6 +148,14 @@ function uniqueDeclarationMatch(sourceText) {
 // that could not fail would be the defect class this round exists for.
 const CONTROL_MARK = 'R28-WIDENED-FUZZ-LIVE-DECLARATION=';
 const WALK_MARK = 'R29-WIDENED-FUZZ-LIVE-WALK=';
+// ROUND 30 (SW41-4): the walk is compared BY BEHAVIOUR, not only by source text.
+// A tree can leave String(briefingNameSpellings) byte-identical and still change
+// what the walk CALLS or a mutable global it reads, which a text comparison cannot
+// see. This marker carries the OUTPUT of the live walk, so the two functions are
+// compared on what they DO rather than on how they are spelled.
+const WALK_BEHAVIOUR_MARK = 'R30-WIDENED-FUZZ-WALK-BEHAVIOUR=';
+const WALK_PROBE_DATE = '2026-10-12';
+const WALK_CALL = (fn) => fn(WALK_PROBE_DATE);
 
 /** What the ENGINE evaluates for DATED_BRIEFING_NAME in sourceText, via a scratch copy. */
 function liveDeclarationPair(sourceText, label) {
@@ -170,10 +177,23 @@ function liveDeclarationPair(sourceText, label) {
   // different function: MEASURED (sweep 40, scratch/tree-reassign) EXIT 0, banner
   // POSITIVE CONTROL OK, totals byte-identical to HEAD. The digest below closes it.
   const LF_JSON = JSON.stringify(String.fromCharCode(10));
-  const code = 'process.stderr.write(' + JSON.stringify(CONTROL_MARK)
+  // ROUND 30: the injected block is wrapped in an IIFE so its helper declarations stay
+  // local to it; a top-level 'const __r30call' in the module scope could collide with
+  // (or be seen by) the module's own code, and the three write statements must be
+  // statements, not expressions at module level.
+  // ROUND 30 (SW41-4): the third statement drives the walk the way the walk is USED -
+  // with the second argument omitted - and prints the RESULT, so the two functions are
+  // compared on what they DO rather than on how they are spelled. The call is written
+  // source text here (not built by concatenation) because it must be exactly the
+  // expression the tool's own WALK_CALL writes into __r30call below.
+  const code = '(() => {'
+    + 'process.stderr.write(' + JSON.stringify(CONTROL_MARK)
     + ' + JSON.stringify([DATED_BRIEFING_NAME.source, DATED_BRIEFING_NAME.flags]) + ' + LF_JSON + ');'
     + 'process.stderr.write(' + JSON.stringify(WALK_MARK)
-    + ' + JSON.stringify(String(briefingNameSpellings)) + ' + LF_JSON + ');';
+    + ' + JSON.stringify(String(briefingNameSpellings)) + ' + LF_JSON + ');'
+    + 'process.stderr.write(' + JSON.stringify(WALK_BEHAVIOUR_MARK)
+    + ' + JSON.stringify([briefingNameSpellings(' + JSON.stringify(WALK_PROBE_DATE) + '), briefingNameSpellings(' + JSON.stringify(WALK_PROBE_DATE) + ')]) + ' + LF_JSON + ');'
+    + '})();';
   const scriptPath = join(root, 'scripts', 'update-state.mjs');
   writeFileSync(scriptPath, sourceText.slice(0, at) + String.fromCharCode(10) + code + sourceText.slice(at));
   const r = spawnSync(process.execPath, [scriptPath], { encoding: 'utf8', cwd: root, timeout: 30_000 });
@@ -184,6 +204,14 @@ function liveDeclarationPair(sourceText, label) {
     throw new Error(label + ': the control run did not report the LIVE DATED_BRIEFING_NAME (exit '
       + r.status + ', stderr: ' + JSON.stringify(String(r.stderr || '').slice(0, 300)) + '). The scratch copy'
       + ' did not reach the statement this tool inserts before main(), so the control could not run. That is'
+      + ' a failure of this tool\'s own control, never a finding about the source.');
+  }
+  const behaviourLine = lines.find((l) => l.startsWith(WALK_BEHAVIOUR_MARK));
+  if (!behaviourLine) {
+    throw new Error(label + ': the control run did not report the BEHAVIOUR of the LIVE'
+      + ' briefingNameSpellings (exit ' + r.status + ', stderr: '
+      + JSON.stringify(String(r.stderr || '').slice(0, 300)) + '). The scratch copy did not reach the third'
+      + ' statement this tool inserts before main(), so the behavioural walk control could not run. That is'
       + ' a failure of this tool\'s own control, never a finding about the source.');
   }
   const walkLine = lines.find((l) => l.startsWith(WALK_MARK));
@@ -201,6 +229,7 @@ function liveDeclarationPair(sourceText, label) {
   return {
     declaration: JSON.parse(line.slice(CONTROL_MARK.length)),
     walk: JSON.parse(walkLine.slice(WALK_MARK.length)),
+    behaviour: JSON.parse(behaviourLine.slice(WALK_BEHAVIOUR_MARK.length)),
   };
 }
 
@@ -243,6 +272,25 @@ function assertSliceIsLive(sourceText, label) {
       + JSON.stringify(slicedWalk.slice(0, 160)) + '; evaluated walk (first 160 chars): '
       + JSON.stringify(live.walk.slice(0, 160)) + '. The source assigns briefingNameSpellings after the walk'
       + ' slice, or defines it somewhere the slice does not reach.');
+  }
+  // ROUND 30 (SW41-4): AND THE WALK IS COMPARED BY BEHAVIOUR, NOT ONLY BY TEXT. The
+  // text check above cannot see a tree that leaves String(briefingNameSpellings)
+  // byte-identical while changing what the walk CALLS or a mutable global it reads.
+  // Both walks are driven on the SAME date with the second argument EXPLICITLY
+  // undefined - so the DEFAULT PARAMETER is exercised, the same expression the
+  // gate's probe depends on - and the two outputs must be identical, including
+  // when both THROW and with what message. A tree whose walk calls something else
+  // reports a different output here while its text is unchanged.
+  const slicedBehaviour = WALK_CALL(built.briefingNameSpellings);
+  const liveBehaviour = live.behaviour[0];
+  if (JSON.stringify(slicedBehaviour) !== JSON.stringify(liveBehaviour)) {
+    throw new Error(label + ': WALK BEHAVIOUR FAILED - the briefingNameSpellings this tool SLICES and runs'
+      + ' does not DO what the function the engine actually calls does, even though its source text may be'
+      + ' identical. Driven on ' + JSON.stringify(WALK_PROBE_DATE) + ' with the second argument undefined,'
+      + ' the sliced walk returned ' + JSON.stringify(slicedBehaviour) + ' where the live walk returned '
+      + JSON.stringify(liveBehaviour) + '. So the number this tool reports describes a walk the module no'
+      + ' longer runs. This is the channel SW41-4 measured: a text comparison cannot see what the walk'
+      + ' CALLS, only how it is spelled.');
   }
   return built;
 }

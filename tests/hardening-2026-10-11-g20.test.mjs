@@ -76,7 +76,7 @@ import {
   chmodSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { SKILL_ROOT, withOrphanSweep } from "./helpers.mjs";
+import { SKILL_ROOT, trackTempDir, withOrphanSweep } from "./helpers.mjs";
 import { state } from "./fixtures.mjs";
 import { gateVerdict } from "../scripts/lib/sections.mjs";
 
@@ -109,10 +109,16 @@ function refusedBriefing() {
   return text.split(from).join("- 光明网 - https://totally.example/other");
 }
 
-/** A fresh workspace scratch directory. */
+/**
+ * ROUND 30 (V29-3b): register with the suite's scratch registry so a directory INSIDE
+ * the repository is removed at process exit too. One full suite run left new entries
+ * under .hardening/ here (MEASURED); 'no leftovers' covers the repository, not only
+ * /tmp. Fallback-safe for the archived legs, where the helper may not export it.
+ */
 function scratchDir(prefix) {
   const dir = join(SCRATCH_ROOT, prefix + "-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8));
   mkdirSync(dir, { recursive: true });
+  if (typeof trackTempDir === "function") trackTempDir(dir);
   return dir;
 }
 

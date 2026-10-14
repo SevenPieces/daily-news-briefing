@@ -68,9 +68,23 @@ const shipped = readFileSync(join(SKILL_ROOT, 'scripts', 'update-state.mjs'), 'u
 const start = shipped.indexOf('/** Every alternative the d/w/s shorthands stand for');
 const end = shipped.indexOf('function isCalendarDate');
 if (start < 0 || end <= start) throw new Error('the walk slice boundaries moved; re-site them');
-const dated = /^const DATED_BRIEFING_NAME = .*;$/m.exec(shipped);
-if (!dated) throw new Error('DATED_BRIEFING_NAME not found in the shipped source');
-const slice = dated[0] + '\n' + shipped.slice(start, end);
+// LOCATED BY SHAPE, AND REQUIRED TO BE UNIQUE (round 27, F-26-V2b). This call site
+// carried the same first-shape-match locator as the f24 harness while that harness
+// was being repaired for exactly that ambiguity (SW39-1/SW39-4). It does not splice
+// with indexOf, so it never had SW39-2; but a second matching line would still make
+// the slice ambiguous, so it now REFUSES rather than taking the first. The shape
+// tolerates the ordinary whitespace spellings (the same shape as
+// tests/hardening-2026-10-11-f24.test.mjs R23_PATTERN_LINE_SHAPE) and does not
+// tolerate an indented or LF-split declaration (only LF is excluded by the value
+// class; a CR, a CRLF ending or a U+2028 inside the value is still matched).
+const DATED_LINE_SHAPE = /^const DATED_BRIEFING_NAME[ \t]*=[ \t]*[^\n]*;[ \t]*(?:\/\/[^\n]*)?$/m;
+const dated = [...shipped.matchAll(new RegExp(DATED_LINE_SHAPE.source, 'gm'))];
+if (dated.length !== 1) {
+  throw new Error('the shipped source must carry EXACTLY ONE line matching ' + DATED_LINE_SHAPE + '; '
+    + dated.length + ' matched. This tool slices the walk from that line, so with zero or two or more'
+    + ' candidates the slice is not well defined and it refuses rather than slicing an arbitrary one.');
+}
+const slice = dated[0][0] + '\n' + shipped.slice(start, end);
 const factory = new Function(slice
   + '\nreturn { briefingNameSpellings, BriefingNameDerivationError };');
 const { briefingNameSpellings, BriefingNameDerivationError } = factory();

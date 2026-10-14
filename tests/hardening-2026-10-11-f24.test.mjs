@@ -295,6 +295,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+// ROUND 33 (SW44-1): the per-spawn nonce is drawn from the CSPRNG, never from a
+// counter or the clock, so two spawns cannot share one and a caller cannot guess
+// the value its own child will be asked to corroborate.
+import { randomBytes } from "node:crypto";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
   rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -2428,12 +2432,14 @@ function r23PatternMatch(src) {
 //     comparison against the tree.
 //
 // THE SKIP PATH: a VALID HARDENING_PIN_REVISION declaration, and nothing else
-// FOR THE 27 GATED ROWS IN THIS FILE. With no declaration the tripwire rows RUN
+// FOR THE 28 GATED ROWS IN THIS FILE (round 33 / F3: 11 + 6 + 6 array members plus the five
+// single-site call sites; round 32 wrote 27 here and the file already said 28 elsewhere).
+// With no declaration the tripwire rows RUN
 // and pass or fail on what the substituted copy actually does. A failed
 // substitution is a failed ROW.
 //
 // THE SCOPE OF THAT CLAIM, STATED BECAUSE IT WAS OVERSTATED (sweep 43, S43-3).
-// The sentences below that read "no row may skip" mean: no row of THIS FILE's 27
+// The sentences below that read "no row may skip" mean: no row of THIS FILE's 28
 // gated rows, on any tree, without the declaration. They are NOT a claim about the
 // whole suite. Other files in this suite DO carry plain TAP skips with no
 // declaration, and they always have:
@@ -2594,24 +2600,146 @@ const R23_ARCHIVED_REVISION = R23_PIN_ERROR === null ? R23_PIN_DECLARED : '';
 // in. The gate below therefore FAILS every row it gates, LOUDLY, in a process that
 // has the variable and not the marker, instead of standing any of them down, and
 // R31-CHILD-SWITCH-UNBACKED measures both directions of that rule.
+//
+// ROUND 33 CORRECTS THE SENTENCE ABOVE RATHER THAN LETTING IT STAND (F1/SW44-1).
+// "The variable AND a marker file in cwd" was measured to be a NAME, not a
+// capability: with existsSync() alone, an empty file, wrong bytes, a directory, a
+// symlink to /dev/null and a chmod-000 file all promoted a hand-set switch and
+// turned R23-NO-SKIP-OUTSIDE-DECLARATION from 'not ok 1' EXIT 1 into 'ok 1'
+// EXIT 0. The marker is now the artefact runF24OnTree() writes: a REGULAR file
+// (lstat), READ and compared against the marker text FOR THE PER-SPAWN NONCE
+// carried in R31_CHILD_RUN_NONCE, with the nonce in the file NAME as well as its
+// content. Every other form fails CLOSED. The honest residual, which the round-32
+// report did NOT state, is that a caller who can set the environment AND write its
+// own cwd can still draw a nonce and corroborate itself; that position is
+// unavoidable here and is written down in the block below rather than claimed
+// closed. R31-CHILD-SWITCH-UNBACKED carries the ten-case table that measures it.
 // ===========================================================================
 const R31_CHILD_RUN_SWITCH = process.env.R31_CHILD_RUN === '1';
-const R31_CHILD_RUN_MARKER_NAME = '.r31-child-run-marker';
+/**
+ * ROUND 33 (F1/SW44-1) - THE MARKER IS A CAPABILITY, NOT A NAME.
+ *
+ * Round 32 replaced "the variable alone" with "the variable AND a file called
+ * <name> in cwd", and left the check CONTENT-BLIND: existsSync() only. MEASURED
+ * by verify-8ef3d01 and sweep 44: an EMPTY file, a file with WRONG content, a
+ * DIRECTORY of that name, a SYMLINK to /dev/null and a chmod-000 file ALL
+ * promoted a hand-set switch to "child", turning the RED HIGH row
+ * R23-NO-SKIP-OUTSIDE-DECLARATION GREEN at exit 0 (and R31_CHILD_RUN_MARKER_TEXT
+ * was written but never read). The harness's own row leg (3) was a working
+ * recipe for it.
+ *
+ * WHAT CLOSES IT HERE, in the direction the mandate requires:
+ *   1. lstat (never stat) and require a REGULAR FILE - a symlink, a directory, a
+ *      FIFO or a device is MALFORMED, not a marker;
+ *   2. READ it and require its content to be the marker text FOR THIS SPAWN;
+ *   3. a RANDOM PER-SPAWN NONCE, drawn from the CSPRNG in the SPAWNING process
+ *      (runF24OnTree) and carried to the child in R31_CHILD_RUN_NONCE, appears in
+ *      BOTH the marker's NAME and its CONTENT, so the file a caller can create
+ *      without knowing the nonce cannot corroborate a hand-set switch;
+ *   4. FAIL CLOSED: any lstat error, any read error, the wrong type, the wrong
+ *      content, a nonce that is absent or misspelled, or a marker that is simply
+ *      not there, all mean "NOT a spawned child" - the gated rows FAIL LOUDLY
+ *      exactly as they do under the bare switch.
+ *
+ * THE RESIDUAL, STATED RATHER THAN CLAIMED CLOSED (mandate item 1). A process
+ * that can (a) export the environment of the run it is about to make and (b)
+ * write into that run's cwd can still promote itself: it can draw ANY nonce,
+ * export it and write the matching file. That is not closable inside this
+ * harness, because both channels the child can read are channels the caller owns
+ * - there is no private channel between two processes a caller starts. What IS
+ * closed, and MEASURED below, is every nonce-BLIND form: the stale switch, the
+ * empty file, the wrong bytes, the directory, the symlink, the FIFO and the
+ * unreadable file. The closure sentence says exactly that and no more.
+ */
+const R31_CHILD_RUN_MARKER_PREFIX = '.r31-child-run-marker-';
 const R31_CHILD_RUN_MARKER_TEXT = 'R31 child harness root, written by runF24OnTree()';
-/** TRUE only in a process this harness ITSELF spawned: the switch AND its marker. */
-const R31_IS_SPAWNED_CHILD = R31_CHILD_RUN_SWITCH
-  && existsSync(join(process.cwd(), R31_CHILD_RUN_MARKER_NAME));
+/** The nonce shape this harness draws: 16 CSPRNG bytes as 32 lowercase hex digits. */
+const R31_CHILD_RUN_NONCE_SHAPE = /^[0-9a-f]{32}$/;
+const R31_CHILD_RUN_LF = String.fromCharCode(10);
+/** The nonce THIS process was handed; '' when there is none. */
+const R31_CHILD_RUN_NONCE = process.env.R31_CHILD_RUN_NONCE || '';
+/** The marker name for one nonce: the nonce is IN the name, so a fixed name cannot be it. */
+function r31ChildRunMarkerName(nonce) {
+  return R31_CHILD_RUN_MARKER_PREFIX + nonce;
+}
+/** The ONLY content this harness ever writes, and therefore the only content it accepts. */
+function r31ChildRunMarkerContent(nonce) {
+  return R31_CHILD_RUN_MARKER_TEXT + R31_CHILD_RUN_LF + nonce + R31_CHILD_RUN_LF;
+}
+/** A fresh per-spawn nonce. CSPRNG, so two spawns cannot collide and a caller cannot guess it. */
+function r31NewChildRunNonce() {
+  return randomBytes(16).toString('hex');
+}
+/**
+ * THE WHOLE VERDICT, as one testable function: is THIS process a child this
+ * harness spawned? Every branch is exercised by the ten-case table in
+ * R31-CHILD-SWITCH-UNBACKED, so no branch is a claim about the harness that no
+ * measurement can reach.
+ *
+ * The reasons are deliberately separated by KIND - "not a spawned child" (the
+ * switch, the nonce and the file do not agree that this process was spawned) vs
+ * "marker malformed" (something IS at the path the nonce names, and it is not
+ * the artefact this harness writes). A reader of a red row must be able to tell
+ * a hand-set switch from a damaged run root.
+ */
+function r31SpawnedChildVerdict({ switchOn, nonce, cwd }) {
+  const prefix = 'R31_CHILD_RUN=1 is set, but ';
+  if (!switchOn) return { spawned: false, reason: null };
+  if (!R31_CHILD_RUN_NONCE_SHAPE.test(nonce)) {
+    return { spawned: false, reason: prefix + 'no R31_CHILD_RUN_NONCE this harness drew was exported'
+      + ' (observed ' + JSON.stringify(nonce) + '; expected 32 lowercase hex digits). NOT A SPAWNED CHILD:'
+      + ' the switch is not corroborated by the per-spawn nonce that must be in both the marker name and'
+      + ' the marker content, so it stands no row down and FAILS the gated rows loudly instead.' };
+  }
+  const markerPath = join(cwd, r31ChildRunMarkerName(nonce));
+  let stat;
+  try {
+    // lstat, NOT stat: a symlink must be seen as a symlink and refused.
+    stat = lstatSync(markerPath);
+  } catch (err) {
+    return { spawned: false, reason: prefix + 'no marker named for this spawn is in ' + JSON.stringify(cwd)
+      + ' (' + r31ChildRunMarkerName(nonce) + ': ' + (err && err.code ? err.code : String(err))
+      + '). NOT A SPAWNED CHILD: this process was not spawned by this harness. That variable exists only'
+      + ' so a child run does not spawn grandchildren; setting it by hand stands down the two HIGH rows'
+      + ' that measure the no-skip claim, so it FAILS the gated rows loudly instead of suppressing them.' };
+  }
+  if (!stat.isFile()) {
+    return { spawned: false, reason: prefix + 'MARKER MALFORMED: ' + JSON.stringify(markerPath)
+      + ' is not a regular file (lstat says ' + (stat.isSymbolicLink() ? 'a symbolic link'
+        : stat.isDirectory() ? 'a directory' : stat.isFIFO() ? 'a FIFO'
+        : stat.isBlockDevice() ? 'a block device' : stat.isCharacterDevice() ? 'a character device'
+        : stat.isSocket() ? 'a socket' : 'none of the file types this harness writes') + '). Only the'
+      + ' regular file runF24OnTree() writes, named for this spawn and carrying this spawn\'s nonce, is a'
+      + ' child this harness spawned. The row FAILS loudly.' };
+  }
+  let content;
+  try {
+    content = readFileSync(markerPath, 'utf8');
+  } catch (err) {
+    return { spawned: false, reason: prefix + 'MARKER MALFORMED: ' + JSON.stringify(markerPath)
+      + ' is a regular file but could not be read (' + (err && err.code ? err.code : String(err))
+      + '). An unreadable marker is NOT corroboration - fail CLOSED, so the row FAILS loudly.' };
+  }
+  if (content !== r31ChildRunMarkerContent(nonce)) {
+    return { spawned: false, reason: prefix + 'MARKER MALFORMED: ' + JSON.stringify(markerPath)
+      + ' is a regular file whose content is not the marker text for this spawn (observed '
+      + JSON.stringify(content.slice(0, 120)) + ', expected ' + JSON.stringify(R31_CHILD_RUN_MARKER_TEXT)
+      + ' then this spawn\'s nonce). A hand-written file cannot corroborate the switch, so the row FAILS'
+      + ' loudly.' };
+  }
+  return { spawned: true, reason: null };
+}
+const R31_CHILD_RUN_VERDICT = r31SpawnedChildVerdict({
+  switchOn: R31_CHILD_RUN_SWITCH, nonce: R31_CHILD_RUN_NONCE, cwd: process.cwd(),
+});
+/** TRUE only in a process this harness ITSELF spawned: the switch, the nonce, and the file it wrote. */
+const R31_IS_SPAWNED_CHILD = R31_CHILD_RUN_VERDICT.spawned;
 /**
  * The error a hand-set switch produces; null in every legitimate process. It is
  * asserted by the gate and by R31-CHILD-SWITCH-UNBACKED, so it can only ever
  * decide a row's colour in the direction of LOUD FAILURE.
  */
-const R31_CHILD_RUN_ERROR = R31_CHILD_RUN_SWITCH && !R31_IS_SPAWNED_CHILD
-  ? 'R31_CHILD_RUN=1 is set, but ' + R31_CHILD_RUN_MARKER_NAME + ' is not in ' + JSON.stringify(process.cwd())
-    + ': this process is NOT a child this harness spawned. That variable exists only so a child run does'
-    + ' not spawn grandchildren; setting it by hand stands down the two HIGH rows that measure the'
-    + ' no-skip claim, so it now FAILS the gated rows loudly instead of suppressing them.'
-  : null;
+const R31_CHILD_RUN_ERROR = R31_CHILD_RUN_VERDICT.reason;
 /**
  * THE GATE FOR ONE ROW: THE VALIDATED DECLARATION, AND NOTHING ELSE.
  *
@@ -2714,13 +2842,22 @@ function makePatternCopy(t, prefix, literal, { sourceText = null } = {}) {
   const text = r23LiteralPattern(literal, 'fixture premise');
   const replacement = 'const DATED_BRIEFING_NAME = new RegExp(' + JSON.stringify(text.source)
     + ', ' + JSON.stringify(text.flags) + ');';
-  // FIXTURE PREMISE: the substitute line must itself compile, so a failure below
-  // can never be a SyntaxError in the harness's own mutation.
-  assert.doesNotThrow(() => new Function(replacement.replace('const ', 'var ')),
-    'fixture premise: the substituted line must be valid JavaScript');
   const at = patternMatch.index;
   const replaced = src.slice(0, at) + replacement + src.slice(at + patternMatch[0].length);
   assert.notEqual(replaced, src, 'fixture premise: the substitution must land');
+  // ROUND 33 (F2 / SW44-5): an `assert.doesNotThrow(() => new Function(replacement ...))`
+  // stood here and COULD NOT FAIL - `new Function` only PARSES, and JSON.stringify always
+  // yields a well-formed string literal, so the independent verifier's 400k-case fuzz threw
+  // ZERO times (the same class as the `new Function('return 0')` remnant round 32 deleted).
+  // It is replaced by the premise this row actually needs, and that premise CAN fail: the
+  // copy the shipped CLI is driven over must carry EXACTLY ONE declaration line and it must
+  // be the harness's own replacement. r23PatternMatch throws for 0 or more-than-1 matches,
+  // which fails this row; a builder that emitted a raw line terminator, or a source whose
+  // only shape match was not the live declaration, therefore reddens HERE.
+  const relocated = r23PatternMatch(replaced);
+  assert.equal(relocated[0], replacement, 'fixture premise: after the splice the copy must carry'
+    + ' exactly one declaration line, and it must be the replacement. Observed: '
+    + JSON.stringify(relocated[0]));
   return makeSourceCopy(t, prefix, replaced);
 }
 
@@ -3164,11 +3301,16 @@ function makeShadowedFlagsCopy(t, prefix, body, flagString) {
     + JSON.stringify(body) + ', ' + JSON.stringify(distinct) + ');'
     + ' Object.defineProperty(r, "flags", { get: () => ' + JSON.stringify(flagString)
     + ' }); return r; })();';
-  assert.doesNotThrow(() => new Function(replacement.replace('const ', 'var ')),
-    'fixture premise: the shadowed-flags replacement must be valid JavaScript');
   const at = patternMatch.index;
   const replaced = src.slice(0, at) + replacement + src.slice(at + patternMatch[0].length);
   assert.notEqual(replaced, src, 'fixture premise: the shadowed-flags substitution must land');
+  // ROUND 33 (F2 / SW44-5): the vacuous `new Function` assertion that stood here is replaced
+  // by the same FALSIFIABLE premise as makePatternCopy's - the copy must still carry exactly
+  // one declaration line, and it must be this replacement. See the note there.
+  const relocated = r23PatternMatch(replaced);
+  assert.equal(relocated[0], replacement, 'fixture premise: after the shadowed-flags splice the copy'
+    + ' must carry exactly one declaration line, and it must be the replacement. Observed: '
+    + JSON.stringify(relocated[0]));
   const scriptPath = join(scripts, 'update-state.mjs');
   writeText(scriptPath, replaced);
   return { root, scriptPath };
@@ -3335,7 +3477,7 @@ const NEGATED_SHORTHAND_LITERAL = '/^briefing-(' + R23_BS + 'd{4}-' + R23_BS + '
 // faked: WHAT THE ENGINE DID, measured by RUNNING the row machinery on each
 // witness tree and by RUNNING the whole f24 harness on it in a child process.
 //
-// THE CLAIM. With the tripwire gate deleted, the ONLY way one of the 27 GATED rows
+// THE CLAIM. With the tripwire gate deleted, the ONLY way one of the 28 GATED rows
 // of THIS FILE can fail to run is a valid HARDENING_PIN_REVISION declaration. So on
 // ANY tree - the shipped one, the four attack trees, or a tree with the allowlist
 // REMOVED - a no-declaration run of f24 must produce ZERO SKIP lines IN ITS GATED
@@ -3409,8 +3551,15 @@ function runF24OnTree(t, label, treeSourceText) {
   const childEnv = { ...process.env };
   delete childEnv.NODE_TEST_CONTEXT;
   // AND THE CHILD MUST NOT ITSELF SPAWN GRANDCHILDREN: this row is in the child too, and
-  // without this the spawn recurses until the timeout (MEASURED: ETIMEDOUT at 300 s). The
-  // guard is on the SPAWN only - every in-process leg below still runs in the child.
+  // without this the spawn recurses until the timeout (MEASURED when this row was built:
+  // ETIMEDOUT at 300 s). The guard is on the SPAWN only - every in-process leg below
+  // still runs in the child.
+  //
+  // CORRECTED BY ROUND 33 (verify-8ef3d01 F4(c) / sweep 44 SW44-7): that recursion is NOT
+  // reachable from a non-'1' ambient value. This line OVERWRITES whatever the child
+  // inherited, and MEASURED, the whole f24 file with R31_CHILD_RUN=true is
+  // 126/125/1/0 EXIT 1 in 71 s with R31-CHILD-SWITCH-UNBACKED as the only red - a loud
+  // failure, not a hang. The round-32 report's limitation #2 said otherwise and is wrong.
   //
   // ROUND 32: THE SWITCH IS NO LONGER THE EVIDENCE. The bare variable stood the two
   // HIGH rows down (sweep 43 S43-1), so the harness also writes a MARKER into the root
@@ -3418,9 +3567,18 @@ function runF24OnTree(t, label, treeSourceText) {
   // (R31_IS_SPAWNED_CHILD). A variable with no marker behind it FAILS the gated rows
   // loudly. The marker is removed in the finally block, so no later measurement - not
   // even a second call in the same test file - can see a stale one.
+  //
+  // ROUND 33 (F1/SW44-1): THE NONCE IS DRAWN HERE, IN THE SPAWNING PROCESS, AND THE
+  // MARKER IS NAMED FOR IT. A fixed name plus a fixed content is a recipe any caller
+  // can follow by hand (sweep 44 reproduced exactly that against round 32's bytes);
+  // a value drawn from the CSPRNG cannot be followed, so the only way to have this
+  // marker is to have drawn the nonce this spawn handed to its own child. This is the
+  // ONE place in the file that writes the marker.
+  const nonce = r31NewChildRunNonce();
   childEnv.R31_CHILD_RUN = '1';
-  const markerPath = join(root, R31_CHILD_RUN_MARKER_NAME);
-  writeText(markerPath, R31_CHILD_RUN_MARKER_TEXT + String.fromCharCode(10));
+  childEnv.R31_CHILD_RUN_NONCE = nonce;
+  const markerPath = join(root, r31ChildRunMarkerName(nonce));
+  writeText(markerPath, r31ChildRunMarkerContent(nonce));
   let r;
   try {
     r = spawnSync(process.execPath, ['--test', '--test-concurrency=1',
@@ -4129,7 +4287,8 @@ test('R23-STRUCTURAL-INVARIANT [HIGH, harness integrity]: with no declaration th
   // already FAILED at the gate above, so it cannot reach this branch at all.
   if (R31_IS_SPAWNED_CHILD) {
     t.diagnostic('R31 (2b) NOT MEASURED in this process: this IS a child run this harness spawned ('
-      + R31_CHILD_RUN_MARKER_NAME + ' is present in ' + JSON.stringify(process.cwd()) + '), so the'
+      + r31ChildRunMarkerName(R31_CHILD_RUN_NONCE) + ' is present in ' + JSON.stringify(process.cwd())
+      + '), so the'
       + ' whole-harness leg is not re-run here. (2a) above and the witness table ARE the in-process legs');
   } else {
     const head = runF24OnTree(t, 'HEAD', null);
@@ -4398,9 +4557,14 @@ test('R23-NO-SKIP-OUTSIDE-DECLARATION [HIGH, harness integrity]: the trees that 
   // R31_CHILD_RUN=1 has already FAILED this row at the gate above, so it can no longer turn
   // this row GREEN. That is the exact fail-open sweep 43 measured (S43-1): round 31's own
   // driver set the bare variable and reported one red row fewer than the committed harness.
+  // ROUND 33 (F1/SW44-1): the marker is no longer a NAME. It is a regular file whose name
+  // carries the per-spawn nonce AND whose content carries it, so the round-32 recipe
+  // (create .r31-child-run-marker, whatever its bytes) no longer corroborates anything -
+  // see the case table in R31-CHILD-SWITCH-UNBACKED.
   if (R31_IS_SPAWNED_CHILD) {
     t.diagnostic('R31-NO-SKIP: not re-run inside a child harness this harness spawned ('
-      + R31_CHILD_RUN_MARKER_NAME + ' is present in ' + JSON.stringify(process.cwd()) + ')');
+      + r31ChildRunMarkerName(R31_CHILD_RUN_NONCE) + ' is present in ' + JSON.stringify(process.cwd())
+      + ', carrying this spawn\'s nonce)');
     return;
   }
   const shippedSrc = readFileSync(join(SKILL_ROOT, 'scripts', 'update-state.mjs'), 'utf8');
@@ -4431,11 +4595,20 @@ test('R23-NO-SKIP-OUTSIDE-DECLARATION [HIGH, harness integrity]: the trees that 
 // directions, so the S43-1 mechanism cannot return silently: a bare
 // R31_CHILD_RUN=1 must FAIL a gated row LOUDLY (never 'ok'), and the SAME switch
 // with the marker the harness writes must still be a legitimate child run.
+//
+// ROUND 33 ADDS THE CASE TABLE (F1 / SW44-1). Round 32's marker check was
+// `existsSync` only, so an empty file, wrong bytes, a directory, a symlink and a
+// chmod-000 file ALL stood the HIGH row down. Leg (1b) below measures the verdict
+// function over thirteen constructions of the marker — the nine the mandate names,
+// the wrong-nonce case, the round-32 recipe and the parent-directory case — and
+// requires that EXACTLY ONE of them (the regular file this harness wrote, named for
+// the nonce this spawn drew and carrying that nonce) is a spawned child. A future
+// edit that reopens any of them reddens HERE.
 // ===========================================================================
-test('R31-CHILD-SWITCH-UNBACKED [HIGH, harness integrity]: a hand-set R31_CHILD_RUN=1 FAILS a gated row'
-  + ' instead of standing it down, and the same switch WITH the harness marker is still a child run',
-  (t) => {
-    // DELIBERATELY NOT GATED, unlike the 27 tripwire rows. This row is about the
+test('R31-CHILD-SWITCH-UNBACKED [HIGH, harness integrity]: a switch the harness did not corroborate'
+  + ' FAILS a gated row instead of standing it down, and the same switch WITH the harness marker is'
+  + ' still a child run', (t) => {
+    // DELIBERATELY NOT GATED, unlike the 28 tripwire rows. This row is about the
     // HARNESS's own recursion guard, not about the revision under test, so it runs on
     // every tree including the declared archived legs (where it also passes), and it
     // cannot stand anything down. Gating it would have added one skip to each archived
@@ -4446,13 +4619,122 @@ test('R31-CHILD-SWITCH-UNBACKED [HIGH, harness integrity]: a hand-set R31_CHILD_
     // error, or every gated row above it would already have failed.
     assert.equal(R31_CHILD_RUN_ERROR, null, 'the guard must report NO error in a process that reached'
       + ' this row. Observed: ' + R31_CHILD_RUN_ERROR);
-    assert.equal(R31_IS_SPAWNED_CHILD, R31_CHILD_RUN_SWITCH, 'the switch and the marker must agree:'
-      + ' R31_IS_SPAWNED_CHILD is true exactly when this harness wrote ' + R31_CHILD_RUN_MARKER_NAME
-      + ' into this root');
+    assert.equal(R31_IS_SPAWNED_CHILD, R31_CHILD_RUN_SWITCH && R31_CHILD_RUN_ERROR === null,
+      'the switch, the nonce and the artefact must agree: R31_IS_SPAWNED_CHILD is true exactly when the'
+      + ' switch is held AND the verdict found the marker this harness wrote for THIS spawn. Observed'
+      + ' switch=' + R31_CHILD_RUN_SWITCH + ' spawned=' + R31_IS_SPAWNED_CHILD);
     if (!R31_CHILD_RUN_SWITCH) {
-      assert.equal(process.env.R31_CHILD_RUN, undefined, 'a top-level run must carry NO R31_CHILD_RUN:'
-        + ' observed ' + JSON.stringify(process.env.R31_CHILD_RUN));
+      // SW44-7: '' (an exported-but-empty variable) and '0' are the ordinary "off"
+      // spellings and no longer redden this row - nothing is stood down by them, so a
+      // red row would be a false positive. Any OTHER value is still reported: it is not
+      // the switch's own value, the harness refuses to guess what it meant, and it is
+      // exactly the shape an inherited environment takes.
+      const rawSwitch = process.env.R31_CHILD_RUN;
+      assert.ok(rawSwitch === undefined || rawSwitch === '' || rawSwitch === '0',
+        'a top-level run must carry no R31_CHILD_RUN switch: observed ' + JSON.stringify(rawSwitch)
+        + '. Only the literal 1 is the switch (it is honoured only with this spawn\'s nonce and marker);'
+        + ' an empty value and 0 are treated as "not set" rather than as a warning.');
     }
+
+    // (1b) THE CASE TABLE (round 33, F1). Every case is a real filesystem object in a
+    // real directory, and the SAME function the module-level verdict uses answers for
+    // it, so this is a measurement of the guard and not a restatement of it.
+    const table = tempDir(t, 'dnb-r33-marker-');
+    const LF = R31_CHILD_RUN_LF;
+    const nonce = r31NewChildRunNonce();
+    const otherNonce = r31NewChildRunNonce();
+    assert.notEqual(nonce, otherNonce, 'fixture premise: two CSPRNG draws of the nonce must differ');
+    const caseDir = (name) => {
+      const d = join(table, name);
+      mkdirSync(d, { recursive: true });
+      return d;
+    };
+    const markerAt = (dir, n = nonce) => join(dir, r31ChildRunMarkerName(n));
+    const verdictFor = (dir, n) => r31SpawnedChildVerdict({ switchOn: true, nonce: n, cwd: dir });
+    const realMarker = join(table, 'the-real-marker');
+    writeText(realMarker, r31ChildRunMarkerContent(nonce));
+    const goodDir = caseDir('good');
+    writeText(markerAt(goodDir), r31ChildRunMarkerContent(nonce));
+    const symlinkDir = caseDir('symlink-to-real');
+    symlinkSync(realMarker, markerAt(symlinkDir));
+    const devnullDir = caseDir('symlink-to-devnull');
+    symlinkSync('/dev/null', markerAt(devnullDir));
+    const directoryDir = caseDir('directory');
+    mkdirSync(markerAt(directoryDir));
+    const emptyDir = caseDir('empty-file');
+    writeText(markerAt(emptyDir), '');
+    const wrongDir = caseDir('wrong-content');
+    writeText(markerAt(wrongDir), 'WRONG');
+    const unreadableDir = caseDir('unreadable');
+    // The bytes are the marker text with a DIFFERENT nonce, then the file is made
+    // unreadable. On a host where the tests run as root, chmod 000 does not stop the
+    // read, and the case lands on the content branch instead of the read branch - both
+    // are MARKER MALFORMED and both must refuse, so the assertion is on the VERDICT and
+    // the t.diagnostic records which branch this host took. Nothing is skipped.
+    writeText(markerAt(unreadableDir), R31_CHILD_RUN_MARKER_TEXT + LF + otherNonce + LF);
+    chmodSync(markerAt(unreadableDir), 0o000);
+    const wrongNonceDir = caseDir('wrong-nonce-content');
+    writeText(markerAt(wrongNonceDir), r31ChildRunMarkerContent(otherNonce));
+    const recipeDir = caseDir('round-32-recipe');
+    // THE ROUND-32 RECIPE, VERBATIM: the fixed name and the fixed text the old check
+    // accepted. It is not this harness's marker any more and may not corroborate.
+    writeText(join(recipeDir, '.r31-child-run-marker'), R31_CHILD_RUN_MARKER_TEXT + LF);
+    const parentDir = caseDir('parent-directory-case');
+    const childDir = join(parentDir, 'run-root');
+    mkdirSync(childDir, { recursive: true });
+    writeText(join(parentDir, r31ChildRunMarkerName(nonce)), r31ChildRunMarkerContent(nonce));
+    const fifoDir = caseDir('fifo');
+    const fifoMade = spawnSync('mkfifo', [markerAt(fifoDir)], { encoding: 'utf8' });
+    const fifoOk = fifoMade.status === 0;
+    const absentDir = caseDir('no-marker');
+
+    const cases = [
+      ['no marker at all', absentDir, nonce, false, 'NOT A SPAWNED CHILD'],
+      ['the artefact runF24OnTree writes: a regular file named for this spawn, carrying this spawn\'s'
+        + ' nonce', goodDir, nonce, true, null],
+      ['symlink to the real marker', symlinkDir, nonce, false, 'MARKER MALFORMED'],
+      ['symlink to /dev/null', devnullDir, nonce, false, 'MARKER MALFORMED'],
+      ['empty directory of that name', directoryDir, nonce, false, 'MARKER MALFORMED'],
+      ['empty regular file', emptyDir, nonce, false, 'MARKER MALFORMED'],
+      ['regular file with WRONG content', wrongDir, nonce, false, 'MARKER MALFORMED'],
+      ['regular file whose bytes carry a DIFFERENT nonce, made unreadable', unreadableDir, nonce, false,
+        'MARKER MALFORMED'],
+      ['regular file whose bytes carry a DIFFERENT nonce', wrongNonceDir, nonce, false, 'MARKER MALFORMED'],
+      ['the round-32 recipe: the fixed name ".r31-child-run-marker" with the fixed text', recipeDir, nonce,
+        false, 'NOT A SPAWNED CHILD'],
+      ['the correct marker in the PARENT directory', childDir, nonce, false, 'NOT A SPAWNED CHILD'],
+      ['no nonce exported for the switch at all', absentDir, '', false, 'NOT A SPAWNED CHILD'],
+    ];
+    if (fifoOk) {
+      cases.push(['FIFO of that name', fifoDir, nonce, false, 'MARKER MALFORMED']);
+    } else {
+      t.diagnostic('R31 marker table: this host has no mkfifo, so the FIFO case could not be CONSTRUCTED.'
+        + ' It is not skipped silently: the count asserted below is 12 in that case and 13 here.');
+    }
+    let spawnedCount = 0;
+    for (const [name, dir, n, expectSpawned, expectKind] of cases) {
+      const v = verdictFor(dir, n);
+      t.diagnostic('R31 marker table [' + name + ']: spawned=' + v.spawned + ' reason='
+        + (v.reason === null ? 'none' : JSON.stringify(v.reason.slice(0, 110) + '...')));
+      assert.equal(v.spawned, expectSpawned, 'the marker table case [' + name + '] must be spawned='
+        + expectSpawned + '. A wrong verdict here is the fail-open sweep 44 measured (a name in cwd was'
+        + ' enough). Observed reason: ' + String(v.reason));
+      if (expectSpawned) {
+        spawnedCount++;
+        assert.equal(v.reason, null, 'and the one accepted case must carry NO error');
+      } else {
+        assert.ok(v.reason !== null && v.reason.startsWith('R31_CHILD_RUN=1 is set, but '),
+          'every refused case must FAIL LOUDLY with the guard\'s own message. Observed: ' + String(v.reason));
+        assert.ok(v.reason.includes(expectKind), 'and the message must say WHICH kind of refusal this is ('
+          + expectKind + '), so a reader can tell a hand-set switch from a damaged run root. Observed: '
+          + v.reason);
+      }
+    }
+    assert.equal(spawnedCount, 1, 'EXACTLY ONE construction may stand a row down: the regular file this'
+      + ' harness wrote for THIS spawn. Observed ' + spawnedCount + ' of ' + cases.length + ' cases'
+      + ' accepted.');
+    assert.equal(cases.length, fifoOk ? 13 : 12, 'the case count is pinned so a case cannot be dropped'
+      + ' silently');
 
     // A COMPLETE, MARKER-FREE COPY of the tree the child needs (the f24 file reads
     // SKILL.md and the shipped example at load time). Only the six entries below are
@@ -4465,14 +4747,14 @@ test('R31-CHILD-SWITCH-UNBACKED [HIGH, harness integrity]: a hand-set R31_CHILD_
       for (const file of ['SKILL.md', 'README.md']) cpSync(join(SKILL_ROOT, file), join(root, file));
       return root;
     };
-    const childEnv = { ...process.env };
-    delete childEnv.NODE_TEST_CONTEXT;
-    delete childEnv.HARDENING_PIN_REVISION;
-    childEnv.R31_CHILD_RUN = '1';
-    const runChild = (root) => {
+    const baseChildEnv = { ...process.env };
+    delete baseChildEnv.NODE_TEST_CONTEXT;
+    delete baseChildEnv.HARDENING_PIN_REVISION;
+    baseChildEnv.R31_CHILD_RUN = '1';
+    const runChild = (root, env) => {
       const r = spawnSync(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=tap',
         '--test-name-pattern=R23-NO-SKIP-OUTSIDE-DECLARATION', 'tests/hardening-2026-10-11-f24.test.mjs'],
-      { encoding: 'utf8', cwd: root, timeout: 300_000, env: childEnv });
+      { encoding: 'utf8', cwd: root, timeout: 300_000, env });
       if (r.error) throw r.error;
       const out = String(r.stdout || '') + String(r.stderr || '');
       assert.ok(/# (tests|pass|fail) /.test(out), 'the child run produced NO summary line, so it measured'
@@ -4482,9 +4764,9 @@ test('R31-CHILD-SWITCH-UNBACKED [HIGH, harness integrity]: a hand-set R31_CHILD_
     };
 
     // (2) THE COUNTERFACTUAL THAT MATTERS: the identical file, carrying the switch
-    // and NOT the marker, must go RED with the guard's own message. Round 31 measured
-    // 'ok 1' with exit 0 here - that is sweep 43's reproduction A.
-    const unbacked = runChild(buildChildRoot());
+    // AND A VALID NONCE and NOT the marker, must go RED with the guard's own message.
+    // Round 31 measured 'ok 1' with exit 0 here - that is sweep 43's reproduction A.
+    const unbacked = runChild(buildChildRoot(), { ...baseChildEnv, R31_CHILD_RUN_NONCE: nonce });
     t.diagnostic('R31 unbacked-switch child: exit=' + unbacked.status + ' notOk=' + unbacked.notOk
       + ' skipLines=' + unbacked.skips + ' :: '
       + (unbacked.out.match(/^# (tests|pass|fail|skipped) .*$/gm) || []).join(' | '));
@@ -4496,14 +4778,35 @@ test('R31-CHILD-SWITCH-UNBACKED [HIGH, harness integrity]: a hand-set R31_CHILD_
     assert.match(unbacked.out, /R31_CHILD_RUN=1 is set, but/, 'the failure must carry the guard message'
       + ' itself, so a reader can see WHY. TAP: ' + JSON.stringify(unbacked.out.slice(0, 700)));
 
-    // (3) AND THE OTHER DIRECTION: the same switch WITH the marker is a legitimate
-    // child run - the recursion stand-down is reported as a diagnostic and the row
-    // still passes. Without this leg the guard could be "always red", which would
-    // break the harness it protects.
+    // (2b) THE ROUND-32 RECIPE, END TO END: the switch, a valid nonce, and the OLD
+    // fixed-name fixed-text marker that round 32 accepted. It must go RED. This is the
+    // leg that proves the mark is no longer a NAME a caller can write by hand.
+    const recipeRoot = buildChildRoot();
+    writeText(join(recipeRoot, '.r31-child-run-marker'), R31_CHILD_RUN_MARKER_TEXT + LF);
+    const recipe = runChild(recipeRoot, { ...baseChildEnv, R31_CHILD_RUN_NONCE: nonce });
+    t.diagnostic('R31 round-32-recipe child: exit=' + recipe.status + ' notOk=' + recipe.notOk
+      + ' skipLines=' + recipe.skips + ' :: '
+      + (recipe.out.match(/^# (tests|pass|fail|skipped) .*$/gm) || []).join(' | '));
+    assert.equal(recipe.notOk, 1, 'the round-32 recipe (a file called .r31-child-run-marker, whatever its'
+      + ' bytes) must FAIL the gated row now that the marker is named for a per-spawn nonce. TAP: '
+      + JSON.stringify(recipe.out.slice(0, 400)));
+    assert.notEqual(recipe.status, 0, 'and that child must not exit 0');
+
+    // (3) AND THE OTHER DIRECTION: the same switch WITH the marker the harness writes
+    // for the nonce it drew is a legitimate child run - the recursion stand-down is
+    // reported as a diagnostic and the row still passes. Without this leg the guard
+    // could be "always red", which would break the harness it protects.
+    //
+    // THIS LEG IS NOT A RECIPE. There is no constant to copy: the nonce is drawn here
+    // from the CSPRNG and the marker is written for THAT draw, through the same two
+    // helpers the spawn path uses. A reader who imitates it has re-implemented the
+    // harness's own spawn - which is exactly the residual stated in the marker
+    // docblock, not a one-token forgery of a hand-set switch.
     const backedRoot = buildChildRoot();
-    writeText(join(backedRoot, R31_CHILD_RUN_MARKER_NAME),
-      R31_CHILD_RUN_MARKER_TEXT + String.fromCharCode(10));
-    const backed = runChild(backedRoot);
+    const backedNonce = r31NewChildRunNonce();
+    writeText(join(backedRoot, r31ChildRunMarkerName(backedNonce)),
+      r31ChildRunMarkerContent(backedNonce));
+    const backed = runChild(backedRoot, { ...baseChildEnv, R31_CHILD_RUN_NONCE: backedNonce });
     t.diagnostic('R31 marker-backed-switch child: exit=' + backed.status + ' notOk=' + backed.notOk
       + ' skipLines=' + backed.skips);
     assert.equal(backed.notOk, 0, 'with the harness marker present the same switch is a legitimate child'

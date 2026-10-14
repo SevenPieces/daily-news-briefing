@@ -8,6 +8,57 @@ import { join, resolve } from 'node:path';
 export const SKILL_ROOT = resolve(import.meta.dirname, '..');
 export const SCRIPTS = join(SKILL_ROOT, 'scripts');
 
+// ---------------------------------------------------------------------------
+// SW44-2 (round 33) - AN AMBIENT RECURSION CONTEXT MUST NOT BE A SILENT NO-OP,
+// AND THIS MODULE IS THE TOP-LEVEL REFUSAL FOR IT.
+//
+// MEASURED (sweep 44, on 8ef3d01): `NODE_TEST_CONTEXT=1 node --test
+// tests/truncation.test.mjs` prints "node:test run() is being called recursively
+// within a test file. skipping running files" to stderr, EXITs 0 and prints NO
+// summary line at all - a whole-file silent stand-down that an exit-code-only
+// gate reads as green. It is PRE-EXISTING (no round introduced it) and it applies
+// to every file of the suite: f24 already defends its own CHILDREN against it
+// (delete childEnv.NODE_TEST_CONTEXT plus the non-empty-summary assertion), and
+// nothing guarded a TOP-LEVEL load.
+//
+// THE SIGNAL THIS MODULE CAN SEE, MEASURED on Node v24.18.0: node's own runner
+// sets NODE_TEST_CONTEXT for the child it spawns to run a file, and the value it
+// sets is `child-v8` (isolation=process; the default) - with
+// `--experimental-test-isolation=none` the file runs in the runner's own process
+// and the value is undefined. So undefined (a direct `node file.mjs`, which
+// really does run the tests) and node's own `child-*` values are the two
+// legitimate states, and EVERY OTHER value is an ambient recursion context that
+// node's runner refuses to run files under. This module refuses to be the
+// instrument for it, with the message below, and it is imported at the top of
+// every test file in this suite, so the refusal is reached before any test is
+// registered or reported.
+//
+// WHAT THIS DOES NOT DO, STATED SO IT IS NOT CLAIMED CLOSED. It cannot make
+// `NODE_TEST_CONTEXT=1 node --test <file>` itself fail, and no in-repository
+// change can: MEASURED with a control write at the top of a probe file, node's
+// runner NEVER LOADS the file in that mode (the control file was absent and
+// stdout was empty), so not this helper, not a per-file assertion, not any
+// module in this repository is reachable from that invocation. The complete
+// closure for that form is the CALLER's gate: require a `# tests` summary and a
+// non-zero pass count, never just exit 0. It also does not catch a caller who
+// sets NODE_TEST_CONTEXT=child-v8 by hand: that value is indistinguishable from
+// node's own. What it closes is the measured condition itself - any other value
+// in the environment is refused LOUDLY wherever a file IS loaded, instead of
+// being reported as nothing.
+// ---------------------------------------------------------------------------
+const RUNNER_SET_TEST_CONTEXT = /^child-/;
+if (process.env.NODE_TEST_CONTEXT !== undefined
+  && !RUNNER_SET_TEST_CONTEXT.test(process.env.NODE_TEST_CONTEXT)) {
+  throw new Error('NODE_TEST_CONTEXT=' + JSON.stringify(process.env.NODE_TEST_CONTEXT) + ' is set in this'
+    + " process's environment, and node's own test runner did not set it: node sets exactly 'child-v8'"
+    + ' (isolation=process) or leaves it unset (isolation=none), so this is an AMBIENT recursion context.'
+    + ' Under `node --test` that variable makes the runner print "skipping running files" and exit 0'
+    + ' WITHOUT RUNNING OR REPORTING A SINGLE TEST, which an exit-code-only gate reads as green. This'
+    + ' helper refuses to report a verdict from such an environment; unset NODE_TEST_CONTEXT (it is not a'
+    + ' user knob - node sets it for its own child processes). See SW44-2 in'
+    + ' .hardening/fix-round-33-mandate.md.');
+}
+
 /**
  * Run one of the skill's CLI scripts and capture its result.
  * @param {string} script file name under scripts/, e.g. 'update-state.mjs'

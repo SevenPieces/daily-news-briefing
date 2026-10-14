@@ -5,6 +5,11 @@
 // tested directly as well as through the tools.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+// SW44-2 (round 33): every OTHER file in this suite imports tests/helpers.mjs, whose
+// top-level guard refuses to run under an ambient node:test recursion context. This
+// file imports nothing else from it, so it takes the guard by side effect - the whole
+// suite must be covered by the refusal, not all but one file.
+import './helpers.mjs';
 import {
   STORY_SECTIONS, contentLines, describeProblems, headingText, headings, hasSourceRef,
   isStoryLine, looksLikeStory, sectionOf, sourceRef, structureProblems,

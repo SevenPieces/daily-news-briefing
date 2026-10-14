@@ -3557,6 +3557,11 @@ function r31NodeSummaryCount(out, key, label) {
  * `notOk` and `skipped` are the TEXT counts the callers computed; node's own summary is the
  * witness. Throws (assert) on any disagreement, on a missing summary line, or on a total that
  * does not equal pass + fail + skipped.
+ *
+ * ROUND 35 (Sub-1): the callers no longer RETURN those text counts. Both spawn paths return
+ * r31NodeCountedResult(...), built from the object this helper returns, so the numbers the
+ * decision sites compare are node's own even though the pattern is still computed here as the
+ * other half of the comparison. The pattern stays visible in every spawn's diagnostic.
  */
 function r31CrossCheckNodeSummary(out, counts, label) {
   const nodeFail = r31NodeSummaryCount(out, 'fail', label);
@@ -3574,6 +3579,24 @@ function r31CrossCheckNodeSummary(out, counts, label) {
     + ' "# tests" ' + nodeTests + ' != "# pass" ' + nodePass + ' + "# fail" ' + nodeFail
     + ' + "# skipped" ' + nodeSkipped + '.');
   return { nodeTests, nodePass, nodeFail, nodeSkipped };
+}
+/**
+ * THE RESULT EVERY DECISION SITE READS CARRIES NODE'S OWN NUMBERS (round 35, sweep-46 Sub-1).
+ *
+ * BEFORE THIS HELPER, both spawn paths cross-checked node's summary and then RETURNED the TEXT
+ * PATTERNS they had computed - `skipped` from /^# SKIP|^ok \d+ - .*# SKIP/gm and `notOk` from
+ * /^not ok /gm - so every `assert.equal(run.skipped, 0)` and every `run.notOk > 0` still compared
+ * the pattern, and node's own number was only a tripwire INSIDE the cross-check. That pattern is
+ * BLIND to node's canonical INDENTED nested-subtest skip (MEASURED: a TAP whose '# skipped' is 1
+ * and whose only skip line is '    ok 1 - child row # SKIP host condition' matches it ZERO times),
+ * which is the same 'a text pattern is not evidence on its own' defect class the cross-check
+ * exists to close. The cross-check refuses EVERY divergence by throwing, so this binding cannot be
+ * observed through a divergence; it is therefore one function, called by both spawn paths, whose
+ * only counter input is node's parsed summary - and the R31-SKIP-WITNESS row probes it directly
+ * with a fabricated summary, so the binding is measured, not just read.
+ */
+function r31NodeCountedResult(status, out, nodeSummary) {
+  return { status, out, notOk: nodeSummary.nodeFail, skipped: nodeSummary.nodeSkipped };
 }
 
 /** One f24 process on a tree that carries that tree's own scripts/update-state.mjs. */
@@ -3673,7 +3696,11 @@ function runF24OnTree(t, label, treeSourceText) {
     + ' skipLines=' + skipped + ' nodeSkipped=' + nodeSummary.nodeSkipped
     + ' nodeTests=' + nodeSummary.nodeTests + ' :: ' + summary
     + ' :: head=' + JSON.stringify(out.slice(0, 300)));
-  return { status: r.status, out, notOk, skipped };
+  // ROUND 35 (Sub-1): the RETURNED counters are node's own parsed numbers, not the text patterns
+  // the diagnostic above prints beside them (skipLines=, notOk=). The cross-check has already
+  // asserted the two agree, so nothing is hidden - and a decision site can no longer read the
+  // pattern by accident.
+  return r31NodeCountedResult(r.status, out, nodeSummary);
 }
 
 test("F32-1-EXHAUSTIVE [MEDIUM, coverage]: the candidate list is exactly the four spellings DATED_BRIEFING_NAME accepts - the count is derived from the pattern's own source, and no three-character extension is accepted", () => {
@@ -4650,6 +4677,13 @@ test('R23-NO-SKIP-OUTSIDE-DECLARATION [HIGH, harness integrity]: the trees that 
     { name: 'F2 indent-comment carrier', src: r31DecoyCarrierSource(shippedSrc, 'comment') },
     { name: 'F2 template-column0 carrier', src: r31DecoyCarrierSource(shippedSrc, 'template') },
   ];
+  // ROUND 35 (V2): the witness count is pinned IN-ROW, so a tree added or dropped reddens HERE
+  // as well as at suite level - tests/run-suite.sh's EXPECTED_EVIDENCE=4 is the mirror of this
+  // list (one `R31-NO-SKIP [<tree>]` diagnostic per entry), and it now asserts the count
+  // EXACTLY in both directions instead of 'at least one'.
+  assert.equal(trees.length, 4, 'the witness list is FOUR trees, and the suite runner asserts exactly'
+    + ' that many R31-NO-SKIP evidence lines; a tree dropped or added must redden here first.'
+    + ' Observed ' + trees.length + '.');
   for (const tree of trees) {
     assert.notEqual(tree.src, shippedSrc, tree.name + ': the tree must differ from the shipped bytes');
     const run = runF24OnTree(t, 'R31-NO-SKIP ' + tree.name, tree.src);
@@ -4662,6 +4696,55 @@ test('R23-NO-SKIP-OUTSIDE-DECLARATION [HIGH, harness integrity]: the trees that 
     t.diagnostic('R31-NO-SKIP [' + tree.name + ']: notOk=' + run.notOk + ' skips=' + run.skipped
       + ' exit=' + run.status);
   }
+});
+test('R31-SKIP-WITNESS [HIGH, harness integrity]: the skip count every decision site asserts on is'
+  + " node's own '# skipped N' number and NOT the TAP text pattern - which is provably BLIND to"
+  + ' a nested subtest skip', () => {
+  // ROUND 35 (sweep-46 Sub-1). Before this round, r31CrossCheckNodeSummary PARSED node's
+  // '# skipped N' and both spawn paths then RETURNED the text pattern instead, so every
+  // assert.equal(run.skipped, 0) compared a number that is blind to node's canonical INDENTED
+  // nested-subtest skip. The three legs below exhibit that divergence, show the cross-check
+  // refusing it, and probe the binding the decision sites actually read.
+  const nested = [
+    'TAP version 13',
+    '# Subtest: parent whose only child SKIPPED, the parent itself passes',
+    '    ok 1 - child row # SKIP host condition absent',
+    '# tests 1',
+    '# pass 0',
+    '# fail 0',
+    '# skipped 1',
+    '',
+  ].join(String.fromCharCode(10));
+  // (1) THE DIVERGENCE, MEASURED: the pattern reads 0, node's summary reads 1.
+  const pattern = (nested.match(/^# SKIP|^ok \d+ - .*# SKIP/gm) || []).length;
+  assert.equal(pattern, 0, 'the text pattern is BLIND to the indented nested skip - this is the'
+    + ' measurement the remedy rests on, and it is why the pattern may be a diagnostic but must'
+    + ' never be the value a decision site reads');
+  assert.equal(r31NodeSummaryCount(nested, 'skipped', 'R31-SKIP-WITNESS'), 1, "and node's own"
+    + " '# skipped N' line says 1, so the two numbers really do diverge on a legal TAP");
+  // (2) THE CROSS-CHECK REFUSES IT LOUDLY (the tripwire that makes the pattern safe to print).
+  assert.throws(() => r31CrossCheckNodeSummary(nested, { notOk: 0, skipped: pattern }, 'R31-SKIP-WITNESS'),
+    /DISAGREE \(0 vs 1\)/, 'the cross-check must REFUSE this TAP instead of returning the weaker'
+    + ' number: the pattern reads 0 and node reports 1');
+  // (3) THE BINDING THE DECISION SITES READ, probed directly. Both spawn paths return
+  // r31NodeCountedResult(...), whose only counter input is node's parsed summary; hand it a
+  // summary whose skip count differs from every text pattern in this file and it still answers
+  // NODE'S number.
+  const counted = r31NodeCountedResult(1, nested,
+    { nodeTests: 1, nodePass: 0, nodeFail: 0, nodeSkipped: 1 });
+  assert.equal(counted.skipped, 1, "the returned skip count is node's parsed '# skipped N'");
+  assert.equal(counted.notOk, 0, "and the returned failing-row count is node's '# fail N'");
+  assert.notEqual(counted.skipped, pattern, 'and it is NOT the text pattern, which reads 0 here');
+  // (4) AND BOTH SPAWN PATHS GO THROUGH IT. Pinned on this file's own bytes so a future edit that
+  // returns a raw text counter again reddens this row instead of quietly weakening the claim.
+  const self = readFileSync(join(SKILL_ROOT, 'tests', 'hardening-2026-10-11-f24.test.mjs'), 'utf8');
+  // The needles are SPLIT so this row's own text does not count itself (MEASURED: the joined
+  // spelling matched 3 - the two spawn paths plus this assertion).
+  const throughHelper = 'return ' + 'r31NodeCountedResult(';
+  const rawReturn = 'return { status: ' + 'r.status, out, notOk, skip';
+  assert.equal(self.split(throughHelper).length - 1, 2, 'both spawn paths (runF24OnTree and'
+    + ' runChild) must return node counters through the ONE helper');
+  assert.ok(!self.includes(rawReturn), 'no spawn path may return the raw text counters again');
 });
 // ===========================================================================
 // ROUND 32 - THE RECURSION GUARD IS ITSELF MEASURED.
@@ -4840,8 +4923,12 @@ test('R31-CHILD-SWITCH-UNBACKED [HIGH, harness integrity]: a switch the harness 
       // ROUND 34 (SW45-F2): the same cross-check as runF24OnTree - this child run's row
       // verdict is the evidence the whole no-skip claim rests on, so its text counters must
       // agree with node's own summary or the measurement is refused.
-      r31CrossCheckNodeSummary(out, { notOk, skipped: skips }, 'R31 child run (--test-name-pattern=R23-NO-SKIP-OUTSIDE-DECLARATION)');
-      return { status: r.status, out, notOk, skips };
+      const nodeSummary = r31CrossCheckNodeSummary(out, { notOk, skipped: skips },
+        'R31 child run (--test-name-pattern=R23-NO-SKIP-OUTSIDE-DECLARATION)');
+      // ROUND 35 (Sub-1): node's numbers, not the patterns the cross-check just compared them
+      // with - the result shape is the same one runF24OnTree returns, so both spawn paths bind
+      // the decision sites to the engine through ONE function (r31NodeCountedResult).
+      return r31NodeCountedResult(r.status, out, nodeSummary);
     };
 
     // (2) THE COUNTERFACTUAL THAT MATTERS: the identical file, carrying the switch
@@ -4849,13 +4936,13 @@ test('R31-CHILD-SWITCH-UNBACKED [HIGH, harness integrity]: a switch the harness 
     // Round 31 measured 'ok 1' with exit 0 here - that is sweep 43's reproduction A.
     const unbacked = runChild(buildChildRoot(), { ...baseChildEnv, R31_CHILD_RUN_NONCE: nonce });
     t.diagnostic('R31 unbacked-switch child: exit=' + unbacked.status + ' notOk=' + unbacked.notOk
-      + ' skipLines=' + unbacked.skips + ' :: '
+      + ' skipped=' + unbacked.skipped + ' :: '
       + (unbacked.out.match(/^# (tests|pass|fail|skipped) .*$/gm) || []).join(' | '));
     assert.equal(unbacked.notOk, 1, 'the ONE gated row the pattern selects must FAIL when the switch has'
       + ' no marker behind it. A passing row here IS the sweep-43 fail-open. TAP: '
       + JSON.stringify(unbacked.out.slice(0, 400)));
     assert.notEqual(unbacked.status, 0, 'and the unbacked child must not exit 0');
-    assert.equal(unbacked.skips, 0, 'and it must FAIL LOUDLY rather than skip or stand the row down');
+    assert.equal(unbacked.skipped, 0, 'and it must FAIL LOUDLY rather than skip or stand the row down');
     assert.match(unbacked.out, /R31_CHILD_RUN=1 is set, but/, 'the failure must carry the guard message'
       + ' itself, so a reader can see WHY. TAP: ' + JSON.stringify(unbacked.out.slice(0, 700)));
 
@@ -4866,7 +4953,7 @@ test('R31-CHILD-SWITCH-UNBACKED [HIGH, harness integrity]: a switch the harness 
     writeText(join(recipeRoot, '.r31-child-run-marker'), R31_CHILD_RUN_MARKER_TEXT + LF);
     const recipe = runChild(recipeRoot, { ...baseChildEnv, R31_CHILD_RUN_NONCE: nonce });
     t.diagnostic('R31 round-32-recipe child: exit=' + recipe.status + ' notOk=' + recipe.notOk
-      + ' skipLines=' + recipe.skips + ' :: '
+      + ' skipped=' + recipe.skipped + ' :: '
       + (recipe.out.match(/^# (tests|pass|fail|skipped) .*$/gm) || []).join(' | '));
     assert.equal(recipe.notOk, 1, 'the round-32 recipe (a file called .r31-child-run-marker, whatever its'
       + ' bytes) must FAIL the gated row now that the marker is named for a per-spawn nonce. TAP: '
@@ -4889,11 +4976,11 @@ test('R31-CHILD-SWITCH-UNBACKED [HIGH, harness integrity]: a switch the harness 
       r31ChildRunMarkerContent(backedNonce));
     const backed = runChild(backedRoot, { ...baseChildEnv, R31_CHILD_RUN_NONCE: backedNonce });
     t.diagnostic('R31 marker-backed-switch child: exit=' + backed.status + ' notOk=' + backed.notOk
-      + ' skipLines=' + backed.skips);
+      + ' skipped=' + backed.skipped);
     assert.equal(backed.notOk, 0, 'with the harness marker present the same switch is a legitimate child'
       + ' run and the row must PASS. TAP: ' + JSON.stringify(backed.out.slice(0, 400)));
     assert.equal(backed.status, 0, 'and that child must exit 0');
-    assert.equal(backed.skips, 0, 'and it must not skip: the recursion guard is a diagnostic here, not a'
+    assert.equal(backed.skipped, 0, 'and it must not skip: the recursion guard is a diagnostic here, not a'
       + ' TAP skip');
     assert.match(backed.out, /not re-run inside a child harness/, 'and it must SAY that it stood the'
       + ' child leg down, so a reader can tell the suppression from a silent pass. TAP: '

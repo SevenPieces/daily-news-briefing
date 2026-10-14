@@ -4782,6 +4782,28 @@ test('R31-SKIP-WITNESS [HIGH, harness integrity]: the skip count every decision 
   assert.equal(self.split(helperCrossCheck).length - 1, 1, "and the helper must be the ONE place"
     + " that obtains node's summary, so no call site can skip the cross-check");
   assert.ok(!self.includes(oldSignature), 'the summary-taking signature must not come back');
+  // (4b) ROUND 37 (verify-529a3b1 F5): THE PIN ALSO BINDS THE CALL SHAPE, so a respelling of
+  // the helper cannot restore a caller-supplied number. The round-36 verifier MEASURED two
+  // respellings that satisfied the needles above: a whitespace/comment decoy around the real
+  // declaration (127/127/0/0 green), and a PARALLEL helper returning a caller's 7 (128/128/0/0
+  // green). The needles are built from parts so this block is not counted as a third call site.
+  const callNeedle = "const run = " + "r31NodeCountedResult(";
+  assert.equal(self.split(callNeedle).length - 1, 2, "EXACTLY TWO call sites may bind " + callNeedle
+    + " - a THIRD call site is a parallel helper in disguise, and it reddens here. Observed "
+    + (self.split(callNeedle).length - 1));
+  // The call sites must be the ARGUMENT-SHAPE the round-36 fix introduced: the child run passes
+  // (r.status, out, <label string>), and the spawn helper passes (r.status, out, label). A call
+  // site that hands the helper a NUMBER takes a different shape and reddens below.
+  for (const start of [self.indexOf(callNeedle), self.indexOf(callNeedle, self.indexOf(callNeedle) + 1)]) {
+    assert.ok(start > 0, "both call sites must be locatable for the shape check");
+    const call = self.slice(start, self.indexOf(";", start));
+    const thirdArg = call.slice(call.indexOf("r.status, out,") + "r.status, out,".length).trim();
+    assert.ok(thirdArg.startsWith("\"") || thirdArg.startsWith("'")
+      || /^[A-Za-z0-9_$]*[Ll]abel/.test(thirdArg), "both call sites must pass a LABEL (or a variable"
+      + " named label) as the third argument, never a number or a summary object - that shape is"
+      + " what F3 removed. Observed " + JSON.stringify(thirdArg.slice(0, 120)));
+  }
+
 });
 // ===========================================================================
 // ROUND 32 - THE RECURSION GUARD IS ITSELF MEASURED.

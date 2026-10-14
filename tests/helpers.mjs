@@ -47,22 +47,25 @@ export const SCRIPTS = join(SKILL_ROOT, 'scripts');
 // measured value here. A wider pattern would instead accept values that are known
 // stand-downs, which is the defect class this run is closing.
 //
-// WHAT THIS DOES NOT DO, STATED SO IT IS NOT CLAIMED CLOSED. It cannot make
-// `NODE_TEST_CONTEXT=1 node --test <file>` itself fail, and no in-repository
-// change can: MEASURED with a control write at the top of a probe file, node's
-// runner NEVER LOADS the file in that mode (the control file was absent and
-// stdout was empty), so not this helper, not a per-file assertion, not any
-// module in this repository is reachable from that invocation. The complete
-// closure for that form is the CALLER's gate: require a `# tests` summary and a
-// non-zero pass count, never just exit 0 - and that gate now EXISTS in this
-// repository as `tests/run-suite.sh` (round 34; total 690 since round 36), which requires
-// the pinned `# tests N`,
-// `# fail 0` and `# skipped 0`, so the documented suite command can no longer
-// read an ambient stand-down as green. This helper does not catch a caller who
-// sets NODE_TEST_CONTEXT=child-v8 by hand: that value is indistinguishable from
-// node's own. What it closes is the measured condition itself - any other value
-// in the environment is refused LOUDLY wherever a file IS loaded, instead of
-// being reported as nothing.
+// WHERE THIS IS NOW CLOSED, AND WHERE IT IS STILL THE CALLER's (round 37, V36-F1).
+// The round-34 text here called `NODE_TEST_CONTEXT=1 node --test <file>`
+// "unclosable in-repo". That was FALSE for the documented route: `tests/run-suite.sh`
+// now `unset`s `NODE_TEST_CONTEXT` before node starts, so `NODE_TEST_CONTEXT=1 bash
+// tests/run-suite.sh` is a GREEN 692/692/0/0 run (MEASURED) instead of the 7-check
+// refusal round 36 produced - the ambient value cannot take effect through the
+// runner at all. What remains caller-owned is the RAW invocation, one line away:
+// MEASURED with a control write at the top of a probe file, under `node --test`
+// node's runner NEVER LOADS the file in that mode (the control file was absent and
+// stdout empty), so not this helper, not a per-file assertion, not any module in
+// this repository is reachable from it. For that route the closure is the CALLER's
+// gate: require a `# tests` summary and a non-zero pass count, never just exit 0 -
+// and that gate EXISTS in this repository as `tests/run-suite.sh` (round 34; total
+// 692 since round 37), which requires the pinned `# tests N`, `# fail 0` and
+// `# skipped 0`. This helper does not catch a caller who sets
+// NODE_TEST_CONTEXT=child-v8 by hand: that value is indistinguishable from node's
+// own. What it closes is the measured condition itself - any other value in the
+// environment is refused LOUDLY wherever a file IS loaded, instead of being
+// reported as nothing.
 // ---------------------------------------------------------------------------
 const RUNNER_SET_TEST_CONTEXT = 'child-v8';
 if (process.env.NODE_TEST_CONTEXT !== undefined

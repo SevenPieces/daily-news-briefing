@@ -154,7 +154,7 @@ the two item counts differ for the same briefing.
 the skill root or any directory - it resolves the root itself). It runs the whole
 `tests/*.test.mjs` suite (needs Node 20.11+) through the TAP reporter, one file at
 a time, and then asserts the summary that reporter prints rather than the exit
-code: exactly one `# tests 690` and one `# pass 690` line, `# fail 0`,
+code: exactly one `# tests 692` and one `# pass 692` line, `# fail 0`,
 `# skipped 0`, `# cancelled 0` and `# todo 0`, zero `not ok` rows and zero
 skip-shaped rows (so the counters are cross-checked against the rows themselves),
 no `not re-run inside a child harness` stand-down diagnostic - and that detection is
@@ -184,14 +184,48 @@ that executed zero test rows. The built-in reporter's destination is pinned as w
 (a second barrier, and what closes destination INDEXING - a forwarded
 `--test-reporter`/`--test-reporter-destination` pair could otherwise displace the TAP
 by index), but the pin alone could not close that module class, which is why the flag
-no longer reaches node. What stays caller-owned: a caller who replaces `node` on
-`PATH`, or who invokes node directly, is outside this runner.
+no longer reaches node. The value is also refused BY NAME when it carries a CONTROL
+CHARACTER - a newline, carriage return, tab, NUL, any other C0 control, DEL or a C1
+control - because node echoes such a value verbatim in its own error message: on the
+round-36 bytes a value containing a newline arrived on node's STDERR as column-0 TAP
+lines, and the runner merged the two streams, so a run that executed zero rows
+satisfied every summary, counter and evidence check and was refused only by requirement
+8. The TAP summary is now read from node's STDOUT only (stderr is kept for the one
+check that is ABOUT stderr, the recursion stand-down), and `NODE_OPTIONS` is dropped
+with the drop VERIFIED - a variable that cannot be dropped (a readonly one) makes the
+runner refuse the run instead of announcing a drop that did not happen, which is what
+the round-36 message did.
+
+**The runner is an EVIDENCE instrument against an untrusted SUITE, not a security
+boundary against its caller.** It binds the caller's arguments and sanitises the two
+environment variables that reach node's own process; it cannot defend against a caller
+who owns its environment, PATH, shell and working tree. THE CALLER-OWNED BOUNDARY AFTER
+this round: (1) a PATH-replaced `node`, and a direct `node --test` that bypasses the
+script; (2) a PATH-replaced runner-side tool - `tee`, `awk`, `mktemp`, `grep`, `sed`,
+`cut`, `cat` - any of which can rewrite the TAP; (3) `BASH_ENV` or a sourced
+environment: the two shell-FUNCTION routes (a `BASH_ENV`-defined `node()` and an
+EXPORTED bash function) are closed by the runner's own `unset -f`, but `BASH_ENV` can
+still rewrite the runner's environment before its body runs (a `BASH_ENV` that CALLS
+`node()` pre-empts the script entirely); (4) a doctored working tree, since every
+`tests/*.test.mjs` file is the caller's; (5) a `TMPDIR`-chosen TAP path plus a
+concurrent writer - the TAP is `mktemp`-created (O_EXCL), so it cannot be pre-created,
+but an adversary in that directory could race it between node's write and the parse
+(REASONED, not measured). Not caller-owned, because this round closes them: the
+`NODE_OPTIONS` channel (verified drop), the ambient `NODE_TEST_CONTEXT` stand-down
+(the runner unsets it, so the documented command SUBSUMES the ambient value instead of
+being refused by it), every argument except `--test-name-pattern`, and the pattern
+VALUE as a write channel into the parsed TAP.
 
 **An exit code is not evidence**, which is why the runner exists.
 `NODE_TEST_CONTEXT=1 node --test tests/*.test.mjs` - or any other value node's own
 runner did not set - prints no summary at all and exits 0, and a name-pattern
-filtered to nothing reports one test per file and exits 0. The runner rejects both;
-the raw invocation asserts nothing. `node --test` alone discovers and runs the same
+filtered to nothing reports one test per file and exits 0. The runner rejects both,
+and for the ambient stand-down it does better: `bash tests/run-suite.sh` unsets
+`NODE_TEST_CONTEXT` before node starts, so the variable that used to be refused now
+simply cannot take effect through the runner (MEASURED: `NODE_TEST_CONTEXT=1 bash
+tests/run-suite.sh` is a green 692/692/0/0 run, where round 36 refused it) - and this
+is why the R2 disclosure that called the stand-down "unclosable in-repo" was false. The
+raw invocation asserts nothing. `node --test` alone discovers and runs the same
 suite; `node --test tests/*.test.mjs` names those files explicitly. Passing the
 directory is not equivalent - on Node 24 `node --test tests/` treats `tests` as a
 literal test-file path and exits 1 with `MODULE_NOT_FOUND`, where Node 20 recursed
@@ -201,16 +235,16 @@ into a directory argument.
 prerequisite, not a code defect.** `briefings/` is this skill's own output
 directory and is gitignored, so a bare checkout - a fresh `git clone`, or
 `git archive HEAD | tar -x` - does not carry it. **Twenty cases fail without
-it** (re-measured in round 36 on the 690-row suite: `# fail 20`, with 670 of
-the 690 passing); `tests/hardening-2026-10-11-site.test.mjs` binds the
+it** (re-measured in round 37 on the 692-row suite: `# fail 20`, with 672 of
+the 692 passing); `tests/hardening-2026-10-11-site.test.mjs` binds the
 production state by absolute path (`briefings/briefing-state.json`) and copies it
 into each scratch run, so without `briefings/` those cases fail with ENOENT - the
 first red case with `stat '.../briefings'`, and the `updateLeg` calls with
 `lstat '.../briefings/briefing-state.json'`.
-So on a clean tracked tree the suite is **690 tests / 670 pass / 20 fail, exit 1**
+So on a clean tracked tree the suite is **692 tests / 672 pass / 20 fail, exit 1**
 - and `tests/run-suite.sh` REFUSES it (five failed checks, re-measured in round 36),
 so a missing prerequisite cannot be mistaken for a green suite. With `briefings/`
-present it is **690 tests / 690 pass / 0 fail / 0 skip**, exit 0. Run it where the
+present it is **692 tests / 692 pass / 0 fail / 0 skip**, exit 0. Run it where the
 skill's output directory exists, or restore that directory first. No test skips,
 weakens or conditionally passes when `briefings/` is missing, and none should be
 made to: the failure is the honest signal that a data prerequisite is absent.

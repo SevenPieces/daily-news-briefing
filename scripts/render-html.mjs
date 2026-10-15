@@ -2,9 +2,19 @@
 // Markdown -> self-contained HTML for the daily-news-briefing skill.
 // Zero dependencies. Usage: node render-html.mjs briefing.md [--out briefing.html]
 // Inline CSS and JS only; the result opens correctly from file:// offline.
+//
+// Exit: 0 the HTML was written; 2 usage, an unreadable briefing, an unwritable
+// --out, or a briefing the output contract refuses when the deliverable itself
+// was asked for (a refusal to evaluate - the convention the gate scripts keep:
+// md-to-items, check-diversity, check-provenance and check-research).
+// There is no exit 1: the tool refuses (2) rather than writing a deliverable it
+// cannot stand behind. A briefing the gates refuse is never written to its
+// contract deliverable (briefing-YYYY-MM-DD.html); a render to any other path is
+// a preview of a draft and is written as asked.
 
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { STORY_SECTIONS, headingText, isHeading, isStoryLine, sectionOf } from './lib/sections.mjs';
+import { closeSync, constants as fsConstants, fstatSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { STORY_SECTIONS, closesFence, describeRefusals, fenceAt, gateVerdict, isStoryLine, readHeading, sectionOf, titleHeading } from './lib/sections.mjs';
+import { basename, dirname, join, resolve } from 'node:path';
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(name);
@@ -174,9 +184,21 @@ function renderTable(rows) {
 const mdPath = process.argv[2];
 if (!mdPath) {
   process.stderr.write('usage: render-html.mjs briefing.md [--out briefing.html]\n');
-  process.exit(1);
+  process.exit(2);
 }
 const outPath = arg('--out', mdPath.replace(/\.md$/, '') + '.html');
+// R3: the briefing is a caller-supplied path, and readFileSync() on a FIFO
+// blocks in open() until a writer appears - a renderer that never returns a
+// verdict (N4). statSync() follows a symbolic link, so a link to a regular file
+// still works; a missing file is left to the read below, which reports it in its
+// own existing words.
+try {
+  if (!statSync(mdPath).isFile()) {
+    console.error('render-html: ' + mdPath + ' is not a regular file, so it cannot be read as the briefing'
+      + ' (a pipe, socket or directory would block or misreport the read); refusing to read it.');
+    process.exit(2);
+  }
+} catch { /* no such file: the read below owns that case, message and all */ }
 let md;
 try {
   md = readFileSync(mdPath, 'utf8');
@@ -187,11 +209,50 @@ try {
   console.error('render-html: cannot read ' + mdPath + ': ' + String((err && err.message) || err));
   process.exit(2);
 }
+// F10-2/F12-4: the gate verdict governs publication. The documented chain
+// reaches this tool only after both gates accepted the briefing, but a direct
+// invocation used to publish a briefing both gates refuse. The WHOLE verdict is
+// re-read here - gateVerdict(), which carries the structural set AND the two
+// gates' own rules (the [prov:*] marker rules, the usable [src:] rule and the
+// no-section-on-one-outlet rule) - where this guard used to re-read only the
+// structural half, so a document a gate refused for a marker or a diversity
+// rule was published under the deliverable name.
+//
+// The refusal answers for the DELIVERABLE NAME, wherever the file is written and
+// whatever the source is called (F11-1). Keying it on the source's own path as
+// well - "the output resolves to the source document's .html" - left the layout
+// in charge: a refused briefing copied to draft.md, or rendered to the same
+// deliverable name in another directory, was published (exit 0) while the
+// documented name/pair was refused. The name is the contract's
+// (reference/output-contract.md: "briefing-YYYY-MM-DD.html"), so the name is
+// what this guard answers for: a refused briefing is never written under it.
+//
+// Every other path stays the preview the contract keeps: a render to out.html,
+// x.html or premise-render.html is a draft a run can still inspect, and that
+// affordance is pinned by tests/hardening-2026-10-11-f9.test.mjs.
+if (/^briefing-\d{4}-\d{2}-\d{2}\.html$/.test(basename(outPath))) {
+  const gateRefusals = gateVerdict(md);
+  if (gateRefusals.length) {
+    process.stderr.write('render-html: refusing to publish the briefing ' + mdPath
+      + ': it does not match the output contract, so nothing is written to ' + outPath + ':\n');
+    for (const line of describeRefusals(gateRefusals)) process.stderr.write('  ' + line + '\n');
+    process.exit(2);
+  }
+}
 const lines = md.split('\n');
 
 let title = 'Daily Briefing';
 let meta = '';
-if (lines[0] && lines[0].startsWith('# ')) title = lines[0].slice(2).trim();
+// F9-4: THE title reader (lib/sections.mjs), whose prefix normalisation is the
+// one both gates read headings with. The private `startsWith('# ')` test this
+// replaced saw only a column-zero title: with the title line indented, written
+// behind a BOM and a space, or behind an NBSP, both gates still accepted the
+// document (the line is not a section heading to refuse), while this renderer
+// published its default `<h1>` and re-published the real title as a paragraph.
+// The reader is the same one the section headings ask, so the artifact's title
+// is the document's title at any prefix.
+const firstTitle = lines[0] ? titleHeading(lines[0]) : null;
+if (firstTitle !== null) title = firstTitle;
 for (const line of lines) {
   if (line.startsWith('_') && line.trim().endsWith('_')) { meta = line.trim().slice(1, -1); break; }
 }
@@ -223,6 +284,21 @@ const NON_STORY_SECTION = /^(Sources|Coverage note|Market snapshot)/i;
 // by NON_STORY_SECTION carry no dots, so they get no key.
 const PROV_KEY = '<p class="provkey"><span class="prov p-full"></span>Article body<span class="sep">&middot;</span><span class="prov p-feed"></span>Publisher feed<span class="sep">&middot;</span><span class="prov p-link"></span>Link only</p>';
 
+// F2: a fenced block is rendered as a code block, never read as structure - the
+// headings and story lines inside it reach the reader as the quoted text they
+// are, not as a second section or a story card.
+let inFence = false;
+let fenceBody = [];
+let fenceOpen = null;
+
+function closeFence() {
+  if (!inFence) return;
+  html.push('<pre class="code"><code>' + esc(fenceBody.join('\n')) + '</code></pre>');
+  inFence = false;
+  fenceBody = [];
+  fenceOpen = null;
+}
+
 function flushList() { if (inList) { html.push('</ul>'); inList = false; } }
 function flushPlain() { if (inPlain) { html.push('</ul>'); inPlain = false; } }
 function flushTable() { if (tableRows.length) { html.push(renderTable(tableRows)); tableRows = []; } }
@@ -237,14 +313,43 @@ function closeSection() {
 
 for (const raw of lines) {
   const line = raw.replace(/\s+$/, '');
+  // The fence toggle is read before any structural test: a fence body is inert,
+  // so only the fence itself opens and closes the code block.
+  if (inFence) {
+    // F53: the closing question is the one lib/sections.mjs asks, so the renderer
+    // and the gates cannot disagree. Testing the closing line with fenceAt() - the
+    // OPENER predicate - accepted an info string, so a crafted closing line
+    // carrying one ended the block here while every gate still read it as content,
+    // and the renderer then published a section and story cards no gate counted.
+    if (closesFence(fenceOpen, line)) closeFence();
+    else fenceBody.push(line);
+    continue;
+  }
+  const fence = fenceAt(line);
+  if (fence) {
+    flushList(); flushPlain(); flushTable(); closeDetails();
+    inFence = true; fenceOpen = fence; fenceBody = [];
+    continue;
+  }
   if (!line.trim()) { flushTable(); continue; }
-  if (line.startsWith('# ')) continue;
+  // The same title reader decides what an H1 line is: skipping only the
+  // column-zero spelling published the indented / BOM-prefixed title line as a
+  // paragraph even once the title itself was read (F9-4).
+  if (titleHeading(line) !== null) continue;
   if (line.startsWith('_') && line.trim().endsWith('_')) continue;
 
-  if (isHeading(line, 2)) {
+  // F31/R2: THE heading reader lib/sections.mjs and both gates use. A heading
+  // indented up to three spaces and a BOM-prefixed heading are read as the
+  // heading they were meant to be, so the rendered document is the one the gates
+  // measured: the renderer used to strip spaces but not the BOM, so a
+  // BOM-prefixed "## Coverage note / 覆盖说明" was published as a paragraph and
+  // the Coverage-note section vanished from the artifact the gates accepted.
+  // Four or more columns stays CommonMark's indented code block.
+  const head = readHeading(line);
+  if (head && head.level === 2) {
     closeSection(); flushTable();
     secIndex++;
-    const name = headingText(line);
+    const name = head.text;
     currentSection = name;
     // A story line is counted against the aspect it sits under, and only while
     // it sits under one. Without this reset a story in a section with no
@@ -260,7 +365,7 @@ for (const raw of lines) {
     continue;
   }
 
-  if (isHeading(line, 3)) {
+  if (head && head.level === 3) {
     closeDetails(); flushTable();
     aspIndex++;
     // The Coverage note's one allowed '### Additional notes / 补充说明' renders as
@@ -268,7 +373,9 @@ for (const raw of lines) {
     // aspects: 15 for the contract's 14 (2026-10-01, 10-02, 10-04). The id
     // counter still advances for every heading, so ids stay unique.
     if (sectionOf(currentSection) === 'global' || sectionOf(currentSection) === 'china') aspectCount++;
-    const name = headingText(line);
+    // (A fragment with no Coverage note is still counted here: the figure is a
+    // property of the document's own aspects, never of a rule about briefings.)
+    const name = head.text;
     currentAspect = 'c' + aspIndex;
     counts[currentAspect] = counts[currentAspect] || 0;
     // The count is filled in after the document is assembled: at this point no
@@ -316,6 +423,7 @@ for (const raw of lines) {
     html.push('<p>' + linkify(trimmed) + '</p>');
   }
 }
+closeFence();
 closeSection();
 
 const topicsHtml = topics.map((t) => '<a class="lvl' + t.level + '" href="#' + t.id + '">' + esc(t.name) + '</a>').join('');
@@ -378,6 +486,8 @@ const css = [
   '.tablewrap{overflow-x:auto;} table{border-collapse:collapse;width:100%;font-size:14px;}',
   'th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;} th{background:var(--panel2);}',
   '.quiet{color:var(--dim);font-style:italic;padding:8px 12px;border-left:3px solid var(--line);background:var(--panel);}',
+  'pre.code{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;overflow-x:auto;font-size:13px;}',
+  'pre.code code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre;}',
   'ul.plain{margin:6px 0 6px 18px;}',
   '@media print{:root{--bg:#fff;--panel:#fff;--panel2:#fafafa;--fg:#111;--dim:#555;--line:#bbb;}',
   '.controls,.topics,#toTop{display:none;} body{font-size:11pt;} details.aspect{border:1px solid #ccc;} li.story{break-inside:avoid;}}',
@@ -406,6 +516,74 @@ const js = [
   '})();',
 ].join('\n');
 
+/**
+ * F-1 (audit of every write site): a caller-supplied output destination that is
+ * NOT a regular file once a symbolic link is followed must never be written.
+ * The mirror of the R3 read guard above, for the deliverable this tool writes.
+ * A destination that does not exist yet keeps the ordinary create route, and a
+ * path that cannot be resolved for any other reason is refused rather than
+ * reaching open(). The diagnostic keeps the "cannot write" wording this tool
+ * already uses, so an unreadable or unwritable --out is still one shape to a
+ * caller.
+ *
+ * F-21-1/R2 (fix round 5): the classification must not MODIFY what it classifies.
+ * The caller passes options.nonDestructive for the DELIVERABLE path, which is a
+ * rename destination and must survive a failed write byte for byte; the temp
+ * path is classified with O_CREAT|O_TRUNC because it is the file the bytes are
+ * written into.
+ */
+function requireWritableOut(path, options = {}) {
+  // F-6 (fix round 4): the destination is OPENED NON-BLOCKING and that open is
+  // the classification, so a FIFO swapped in between a stat and the write can no
+  // longer wedge the tool and ENXIO is the "this target would block" answer. The
+  // descriptor returned is the one the caller writes through.
+  // F-21-1/R2 (fix round 5): the DELIVERABLE path is classified NON-DESTRUCTIVELY,
+  // the pattern writeStateAtomic() already used for the state destination. The
+  // previous revision opened --out with O_CREAT|O_TRUNC and used the descriptor
+  // only to classify, so the classification DESTROYED the file it was protecting
+  // - measured: --out through a symlink left the 26-byte target at 0 bytes - and
+  // it also emptied the previous deliverable before the temp write could fail.
+  // The options.nonDestructive call opens without O_CREAT and without O_TRUNC,
+  // so it asks what the name RESOLVES TO without touching it; a missing name
+  // keeps the ordinary create route, because this tool writes <out>.<pid>.tmp
+  // and RENAMES it over --out, so the destination never has to be created here.
+  // The temp file is still opened O_CREAT|O_TRUNC - it is the file the bytes go
+  // into, and it does not exist yet on the ordinary route.
+  const flags = fsConstants.O_WRONLY | fsConstants.O_NONBLOCK
+    | (options.nonDestructive ? 0 : (fsConstants.O_CREAT | fsConstants.O_TRUNC));
+  let fd;
+  try {
+    fd = openSync(path, flags, options.nonDestructive ? undefined : 0o644);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return undefined; // no parent directory: the write owns it
+    if (err && err.code === 'ENXIO') {
+      process.stderr.write('render-html: cannot write ' + path + ': it is a pipe (FIFO), which opens non-blocking'
+        + ' as ENXIO - this tool\'s "this target would block" answer; refusing to write it.\n');
+      process.exit(2);
+    }
+    if (err && err.code === 'EISDIR') {
+      process.stderr.write('render-html: cannot write ' + path + ': it is a directory; a directory fails the write'
+        + ' with EISDIR; refusing to write it.\n');
+      process.exit(2);
+    }
+    process.stderr.write('render-html: cannot write ' + path + ': it cannot be resolved to a file ('
+      + String((err && err.message) || err) + ')\n');
+    process.exit(2);
+  }
+  let st = null;
+  try {
+    st = fstatSync(fd);
+  } catch { /* a descriptor this process holds and cannot fstat is not a wedge */ }
+  if (st && !st.isFile() && !st.isCharacterDevice()) {
+    const what = st.isFIFO() ? 'a pipe (FIFO)' : st.isSocket() ? 'a socket' : st.isDirectory() ? 'a directory' : 'not a regular file';
+    try { closeSync(fd); } catch { /* nothing to close */ }
+    process.stderr.write('render-html: cannot write ' + path + ': it is ' + what + ' once a symbolic link '
+      + 'is followed (a pipe, socket or directory would block or misreport the write); refusing to write it.\n');
+    process.exit(2);
+  }
+  return fd;
+}
+
 const doc = '<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<title>' + esc(title) + '</title>\n<style>\n' + css + '\n</style>\n</head>\n<body id="top">\n<header class="top"><div class="wrap"><h1>' + esc(title) + '</h1><p class="meta">' + esc(meta) + '</p><div class="controls"><input id="q" type="search" placeholder="Search / 搜索"><label class="tog"><input type="checkbox" id="collapse"> collapse all / 折叠全部</label></div><nav class="topics">' + topicsHtml + '</nav></div></header>\n\n<main>\n' + body + '\n</main>\n<script>\n' + js + '\n</script>\n<a id="toTop" href="#top" aria-label="Back to top" title="Back to top / 回到顶部">&#8593;</a>\n</body>\n</html>\n';
 
 // The HTML is the deliverable, so it is explicitly world-readable rather than
@@ -420,8 +598,56 @@ try {
   // directory and renamed over the target, so an interrupted or short write can
   // never leave a truncated HTML at the delivered path.
   const tmp = outPath + '.' + process.pid + '.tmp';
+  // F-1 (audit): the file-type test comes first on BOTH paths this write touches.
+  // writeFileSync() opens with O_WRONLY|O_CREAT|O_TRUNC, and open() on a FIFO
+  // BLOCKS until a reader appears - for ever, with zero output - while a socket
+  // blocks the same way; the catch below cannot help, because it only runs once
+  // open() RETURNS. A FIFO at the DELIVERABLE path is the worse shape of the
+  // two: the rename over it would silently replace the caller's pipe with a
+  // regular file. The test is statSync(), which FOLLOWS a symbolic link, so a
+  // link to a regular file still works exactly as before.
+  //
+  // F-6 (fix round 4): both paths are opened NON-BLOCKING by the guard, and the
+  // deliverable is written through the temp file's own descriptor - there is no
+  // second open() for a FIFO to be swapped into. The guard's open of the
+  // deliverable path is a classification only (the rename replaces that name
+  // atomically), and the descriptor is closed immediately so nothing leak.
+  //
+  // F-22-3 (fix round 6): THE DELIVERABLE IS CLASSIFIED FIRST, before the temp
+  // name exists. requireWritableOut(tmp) opens the temp O_CREAT|O_TRUNC, and a
+  // refusal of --out calls process.exit(2) from inside its own guard, past
+  // every unlink in this block - so measuring --out as a DIRECTORY or a FIFO
+  // left deliverable.html.<pid>.tmp on disk behind a run that wrote nothing.
+  // That was a regression against the order 7297425 used, which classified
+  // --out first: MEASURED, --out as a directory and --out as a FIFO now leave
+  // NO temp, exactly as at 7297425, while e9029c2 and 6cf414a both left one.
+  // A successful write still opens the temp, writes it and renames it, with a
+  // normal path measuring 20100 bytes. The deliverable's own refusal still
+  // cannot have touched the file it refuses, because its open is
+  // nonDestructive, so this order gives up nothing.
+  //
+  // MEASURED for --out /dev/null, in both orders: exit 2 with
+  // "cannot write /dev/null: EBUSY ... rename '/dev/null.<pid>.tmp' -> '/dev/null'",
+  // /dev/null still a character device with its inode unchanged, and no temp
+  // left in /dev. The classification ACCEPTS a character device at a rename
+  // destination and the rename is what refuses it, so this order changes
+  // nothing about that shape.
+  const outFd = requireWritableOut(outPath, { nonDestructive: true });
+  if (outFd !== undefined) { try { closeSync(outFd); } catch { /* nothing to close */ } }
+  const tmpFd = requireWritableOut(tmp);
   try {
-    writeFileSync(tmp, doc, { mode: 0o644 });
+    if (tmpFd !== undefined) {
+      try {
+        // F-21-2 (fix round 5): writeFileSync on the descriptor loops and
+        // throws on a short write; writeSync returned the partial count and the
+        // truncated temp was renamed over the deliverable as a success.
+        writeFileSync(tmpFd, doc, { mode: 0o644 });
+      } finally {
+        closeSync(tmpFd);
+      }
+    } else {
+      writeFileSync(tmp, doc, { mode: 0o644 });
+    }
     renameSync(tmp, outPath);
   } catch (err) {
     try { unlinkSync(tmp); } catch { /* nothing to remove */ }

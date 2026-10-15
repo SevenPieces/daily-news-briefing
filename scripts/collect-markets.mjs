@@ -4,7 +4,7 @@
 //   node collect-markets.mjs [--out FILE] [--instruments a,b,c] [--timeout MS]
 // Prints JSON: { generatedAt, timezone, instruments: [...] }
 
-import { writeFileSync } from 'node:fs';
+import { closeSync, constants as fsConstants, fstatSync, openSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 // ---------------------------------------------------------------------------
@@ -96,8 +96,57 @@ function curlJson(url, ms) {
   // -f so an HTTP error is reported as one. Without it curl exits 0 on a 404
   // and hands the error body to JSON.parse, so a delisted symbol surfaced as
   // "no price in response" instead of "HTTP 404".
-  const out = execFileSync('curl', ['-sS', '-f', '-m', seconds, '-H', 'User-Agent: Mozilla/5.0 (X11; Linux x86_64) daily-news-briefing', url], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+  // "--" ends the option list, so the URL can never be read as a curl flag.
+  const out = execFileSync('curl', ['-sS', '-f', '-m', seconds, '-H', 'User-Agent: Mozilla/5.0 (X11; Linux x86_64) daily-news-briefing', '--', url], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
   return JSON.parse(out);
+}
+
+// The response's bytes, capped WHILE they are read, as scripts/fetch-page.mjs
+// and fetch-feeds.mjs do. A declared content-length is only a claim and a
+// chunked response makes none, so the running total is enforced as the stream
+// arrives; the alternative buffered the whole body and measured it after, which
+// is what the cap exists to prevent. Cancelling the reader and aborting the
+// request tears the connection down, so the origin stops near the cap.
+async function readBodyCapped(res, abort) {
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let length = 0;
+    for (;;) {
+      let step;
+      try {
+        step = await reader.read();
+      } catch (err) {
+        try { await reader.cancel(); } catch { /* the stream is already gone */ }
+        throw err;
+      }
+      if (step.done) break;
+      const value = step.value;
+      if (!value) continue;
+      length += value.byteLength;
+      if (length > QUOTE_MAX_BYTES) {
+        try { await reader.cancel(); } catch { /* the stream is already gone */ }
+        if (abort) abort();
+        const err = new Error('quote body exceeds the ' + QUOTE_MAX_BYTES + '-byte cap (stopped reading at '
+          + length + ' bytes)');
+        err.oversize = true;
+        throw err;
+      }
+      chunks.push(Buffer.from(value));
+    }
+    return Buffer.concat(chunks, length);
+  }
+  if (typeof res.arrayBuffer === 'function') {
+    // No stream handle, so the cap can only be a refusal after the fact.
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.length > QUOTE_MAX_BYTES) {
+      const err = new Error('quote body ' + buffer.length + ' bytes exceeds the ' + QUOTE_MAX_BYTES + '-byte cap');
+      err.oversize = true;
+      throw err;
+    }
+    return buffer;
+  }
+  throw new Error('response carried no readable body');
 }
 
 // Some hosts (for example push2.eastmoney.com) reject Node fetch with
@@ -113,20 +162,28 @@ async function getJson(url, ms) {
         headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) daily-news-briefing' },
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      // As in fetch-feeds: the curl path is bounded, this one was not.
+      // The cheap refusal first: a declared length over the cap is answered without
+      // reading a byte of the body. The cap is then enforced WHILE the body is
+      // read (readBodyCapped), because a declared length is only a claim and a
+      // chunked response makes none - as in fetch-feeds, this used to buffer
+      // whatever the host sent and measure it afterwards. The measurement is the
+      // body's BYTES, not its UTF-16 length: a multibyte body was under-counted.
       const declared = Number(res.headers.get('content-length'));
       if (Number.isFinite(declared) && declared > QUOTE_MAX_BYTES) {
-        throw new Error('quote body ' + declared + ' bytes exceeds the ' + QUOTE_MAX_BYTES + '-byte cap');
+        const err = new Error('quote body ' + declared + ' bytes exceeds the ' + QUOTE_MAX_BYTES + '-byte cap');
+        err.oversize = true;
+        throw err;
       }
-      const text = await res.text();
-      if (text.length > QUOTE_MAX_BYTES) {
-        throw new Error('quote body ' + text.length + ' bytes exceeds the ' + QUOTE_MAX_BYTES + '-byte cap');
-      }
-      return JSON.parse(text);
+      const buf = await readBodyCapped(res, () => ctl.abort());
+      return JSON.parse(buf.toString('utf8'));
     } finally {
       clearTimeout(timer);
     }
   } catch (err) {
+    // The cap is a refusal, not a transport failure. curl would fetch the same
+    // oversized body again, and its maxBuffer failure would be reported in place
+    // of the refusal - so a refusal is surfaced as it is, as fetch-page.mjs does.
+    if (err && err.oversize) throw err;
     try {
       return curlJson(url, ms);
     } catch (err2) {
@@ -194,7 +251,232 @@ async function fromEastmoney(id, def, ms) {
   }
 }
 
+// The flags this collector accepts. Every other option is refused by name: an
+// unknown flag used to be ignored, so `collect-markets --bogus` collected the
+// whole default instrument set and exited 0, indistinguishable from the run the
+// caller meant to ask for (D12).
+const VALUE_FLAGS = ['--out', '--instruments', '--timeout'];
+
+function refuseUnknownFlags(argv) {
+  for (const a of argv) {
+    if (VALUE_FLAGS.includes(a)) continue;
+    if (a.startsWith('--')) {
+      process.stderr.write('collect-markets: unknown option ' + a + '; the flags are '
+        + '--out, --instruments and --timeout\n');
+      process.exit(2);
+    }
+  }
+}
+
+/**
+ * F-1 (audit of every write site), narrowed by F-3 and hardened by F-6 (fix
+ * round 4): a caller-supplied --out destination this tool cannot write - a pipe,
+ * a socket or a directory - must never be written, while a character device such
+ * as /dev/null is a legitimate destination.
+ *
+ * THE CLASSIFICATION IS THE OPEN. This guard opens the destination itself with
+ * O_WRONLY|O_CREAT|O_TRUNC|O_NONBLOCK and classifies the DESCRIPTOR it gets back,
+ * so there is no stat-then-open window for a FIFO to be swapped into and no
+ * blocking open() for it to wedge. The caller writes through that same
+ * descriptor. ENXIO is the non-blocking open's "this target would block" answer
+ * (a POSIX FIFO with no reader), refused with the FIFO diagnostic.
+ *
+ * WHY THIS EXISTS: writeFileSync() opens the path with O_WRONLY|O_CREAT|O_TRUNC,
+ * and open() on a FIFO BLOCKS until a reader appears - for ever, for a leftover
+ * pipe at a documented --out path. Measured before the F-1 fix: `--out FIFO`
+ * exited 124 under an external timeout with ZERO stderr, while the same
+ * invocation with a regular --out exited 0 and wrote its payload. SKILL.md's
+ * Step 3 names --out on this collector, so the documented route never returned
+ * and printed nothing. A socket blocks the same way, and a directory fails with
+ * EISDIR, a message that does not name the destination's real defect.
+ *
+ * A character device is NOT one of those: measured, fs.writeFileSync('/dev/null',
+ * 'x') succeeds and returns immediately, and /dev/zero and /dev/stdout behave the
+ * same way, so refusing them would be a diagnostic that lies about what it
+ * refused. The refusal names the shape it refuses.
+ *
+ * A descriptor path (/dev/stdout, /dev/fd/N, /proc/self/fd/N) is classified by
+ * what it RESOLVES TO, exactly like any other path (F-4/F-5, fix round 4): one
+ * that resolves to a directory is refused as a directory and one that resolves to
+ * a FIFO is refused as a FIFO, whichever spelling reached it. The only thing the
+ * spelling buys is narrow AND MEASURED: when such a path cannot be OPENED for
+ * writing at all (ENXIO on a socketpair, which is what a captured stdout is on
+ * this host), the caller's own transport owns the failure and the write reports
+ * it, rather than this guard telling a pipeline run it cannot write to its own
+ * stdout. The shapes ARE distinguishable by statSync (MEASURED: a FIFO
+ * descriptor reports isFIFO() true and isSocket() false, a captured-stdout
+ * socketpair the reverse), so only the readerless-FIFO case is refused (F-21-3)
+ * and the socket exemption is not a guess.
+ *
+ * F-4 [the trailing separator]. POSIX resolves ".../nope/" as "the directory
+ * nope", so the open answers EISDIR - a message that does not name what the
+ * caller got wrong. A path ending in a separator never names a file, so it is
+ * refused here with its own diagnostic.
+ */
+/**
+ * F-4/F-5 (fix round 4): a path that NAMES a descriptor rather than a file -
+ * /dev/stdout and /dev/stderr, and the /dev/fd/N and /proc/self/fd/N spellings
+ * the kernel uses for the same thing. The list is used for ONE decision only:
+ * when such a path cannot be opened for writing at all (ENXIO on a socketpair),
+ * the caller's own transport owns the failure and this guard does not refuse it.
+ * Every other verdict is taken from what the descriptor RESOLVES to, so the
+ * spellings cannot disagree.
+ */
+const descriptorPath = (p) => /^\/dev\/(?:stdout|stderr|stdin)$/.test(p) || /^\/dev\/fd\/\d+$/.test(p) || /^\/proc\/self\/fd\/\d+$/.test(p);
+
+/**
+ * F-21-3 (fix round 5): statSync() of a path, or null when it cannot be
+ * resolved. Used ONLY in the ENXIO branch, to ask whether a descriptor path
+ * that could not be opened for writing RESOLVES to a FIFO - the one shape whose
+ * fallback open() would block rather than report. statSync() follows the
+ * /dev/fd/N and /proc/self/fd/N links to the target, which is what makes those
+ * spellings agree. A captured stdout on this host is a libuv socketpair, which
+ * is a SOCKET here and never a FIFO, so the captured-stdout exemption stands.
+ */
+function statSyncOrNull(path) {
+  try {
+    return statSync(path);
+  } catch {
+    return null;
+  }
+}
+
+function requireWritableOut(path) {
+  // F-6 (fix round 4): THE DESTINATION IS OPENED NON-BLOCKING, and that open IS
+  // the classification. The previous revision stat'ed the path, decided, and let
+  // writeFileSync open it again - a stat-then-open TOCTOU, and a FIFO swapped
+  // over the target between the two wedges open() exactly as the original F-1
+  // did (measured with a hardlink swapper: exit 124, twice, at different
+  // attempts). O_NONBLOCK closes that by construction: the check and the open
+  // are the same syscall, so there is no window between them, and open() on a
+  // FIFO or a socket returns at once instead of blocking for ever. ENXIO is the
+  // "this target would block" answer - a POSIX FIFO with no reader is exactly
+  // that - and it is refused with the same diagnostic as a classified FIFO,
+  // never left to a later open(). The file descriptor this returns is the one
+  // the caller WRITES through, so the destination cannot change under the write
+  // either.
+  //
+  // The classification is on what the path RESOLVES TO, not on how it is
+  // spelled (F-4/F-5, fix round 4). /dev/fd/N, /proc/self/fd/N and /dev/stdout
+  // are the same descriptor under different names, and they must get the same
+  // verdict:
+  //
+  //   * a descriptor that resolves to a regular file or to a non-blocking
+  //     character device is accepted (/dev/stdout under a redirect to a file,
+  //     /dev/null, /dev/zero);
+  //   * one that resolves to a directory is refused with the DIRECTORY
+  //     diagnostic, exactly like naming the directory itself;
+  //   * one that resolves to a FIFO gets the FIFO answer - refused, not
+  //     written. A caller who wants to funnel this output into a pipe should use
+  //     the shell redirect ("... --out file | ..." will not do it; redirect the
+  //     tool's stdout, or write to a file) instead of naming a descriptor: a
+  //     fresh open of a descriptor that resolves to a pipe is the same wedge as
+  //     a fresh open of the FIFO itself, which is what the F-1 rule refuses.
+  //
+  // ONE exemption remains, and it is NARROWER than the old spelling whitelist:
+  // a DESCRIPTOR PATH whose non-blocking open fails with ENXIO AND whose target
+  // is not a FIFO. On this host a captured stdout is a libuv socketpair, and
+  // opening /dev/stdout for writing there fails with ENXIO before any of this
+  // tool's code writes - measured, and the same at every previous revision.
+  // The shapes ARE distinguishable: MEASURED, statSync() on such a descriptor
+  // reports isSocket() true and isFIFO() false for the captured stdout, and the
+  // reverse for a readerless FIFO. F-21-3 (fix round 5) therefore refuses the
+  // FIFO from this branch with its own diagnostic and leaves only the socket to
+  // the caller's own transport - refusing a socket would tell a pipeline run it
+  // cannot write to its own stdout, which is the F-3 finding this guard exists
+  // to prevent. Every other path, descriptor or not, is classified by what it
+  // resolves to.
+  let fd;
+  try {
+    // O_CREAT|O_TRUNC is exactly what writeFileSync() would use, so the file the
+    // caller writes through is the file it would have opened - the tool's output
+    // bytes are unchanged, only the open is guarded and non-blocking.
+    fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | fsConstants.O_NONBLOCK, 0o600);
+  } catch (err) {
+    // F-4: a trailing separator first, because POSIX resolves ".../nope/" as
+    // "the directory nope" and the open answers EISDIR - a message that does not
+    // name what the caller got wrong. The path never names a file.
+    if (/[\\/]$/.test(path)) {
+      process.stderr.write('collect-markets: cannot write ' + path + ': it ends in a path separator, so it names a directory'
+        + ' rather than a file, and this tool writes a regular file (or stdout). Refusing to write it, nothing was'
+        + ' written.\n');
+      process.exit(2);
+    }
+    // ENXIO on a descriptor path: the caller's own descriptor cannot be opened
+    // for writing (a socketpair). Leave it to the write, which reports it.
+    // F-21-3 (fix round 5): a descriptor path whose non-blocking open answers
+    // ENXIO is classified by what it RESOLVES TO before the exemption is
+    // granted, so a FIFO with no reader - the shape whose fallback open()
+    // would block for ever - is refused here instead of being handed to a
+    // later writeFileSync(). MEASURED at 7297425: /proc/self/fd/3 on a
+    // readerless FIFO exited 2 with the FIFO diagnostic; at 6cf414a the
+    // exemption swallowed it and all three tools hung (killed at 4 s, zero
+    // stderr).
+    const shaped = err && err.code === 'ENXIO' ? statSyncOrNull(path) : null;
+    if (shaped !== null && shaped.isFIFO()) {
+      process.stderr.write('collect-markets: cannot write ' + path + ': it is a pipe (FIFO): a FIFO opens'
+        + ' non-blocking as ENXIO, which is this tool\'s "this target would block" answer, and a FIFO with no'
+        + ' reader would block the write for ever; refusing to write it, nothing was written.\n');
+      process.exit(2);
+    }
+    // Every other ENXIO on a descriptor path is still left to the caller's own
+    // transport: a captured stdout is a socketpair here, opening it fails with
+    // ENXIO before this tool writes, and refusing it would tell a pipeline run
+    // it cannot write to its own stdout (F-3). That is the ONE remaining
+    // exemption, and it no longer covers a FIFO.
+    if (err && err.code === 'ENXIO' && descriptorPath(path)) return undefined;
+    // ENXIO everywhere else is the non-blocking open's "this target would block"
+    // answer: a FIFO with no reader.
+    if (err && err.code === 'ENXIO') {
+      process.stderr.write('collect-markets: cannot write ' + path + ': it is a pipe (FIFO): a FIFO opens'
+        + ' non-blocking as ENXIO, which is this tool\'s "this target would block" answer, and a FIFO with no reader'
+        + ' would block the write for ever; refusing to write it, nothing was written.\n');
+      process.exit(2);
+    }
+    if (err && err.code === 'EISDIR') {
+      process.stderr.write('collect-markets: cannot write ' + path + ': it is a directory; a directory fails the'
+        + ' write with EISDIR - writeFileSync cannot put a regular file there; refusing to write it, nothing was'
+        + ' written.\n');
+      process.exit(2);
+    }
+    // Any other open() failure keeps the previous diagnostics: a path that
+    // cannot be resolved is named with its cause, and a genuinely absent target
+    // keeps the ordinary create route.
+    if (err && err.code === 'ENOENT') return undefined;
+    process.stderr.write('collect-markets: cannot write ' + path + ': it cannot be resolved to a file ('
+      + String((err && err.message) || err) + '); refusing to write it, nothing was written.\n');
+    process.exit(2);
+  }
+  // The open SUCCEEDED, so the destination is classified on the DESCRIPTOR
+  // itself and not on the spelling that reached it: /dev/fd/N, /proc/self/fd/N
+  // and /dev/stdout agree because they are classified as what they resolve to.
+  // A FIFO and a socket are refused here - open() returned rather than blocked;
+  // a directory never reaches this point (EISDIR above). Everything else, a
+  // regular file and a character device, is writable and is left to the caller.
+  let blocked = null;
+  try {
+    const st = fstatSync(fd);
+    blocked = st.isFIFO() ? 'a pipe (FIFO)'
+      : st.isSocket() ? 'a socket'
+        : st.isDirectory() ? 'a directory'
+          : null;
+  } catch {
+    blocked = null; // a descriptor this process holds and cannot fstat is not a wedge
+  }
+  if (blocked) {
+    try { closeSync(fd); } catch { /* nothing to close */ }
+    process.stderr.write('collect-markets: cannot write ' + path + ': it is ' + blocked + '; a FIFO and a socket block'
+      + ' open() until a peer appears, and a directory fails the write with EISDIR - writeFileSync cannot put a'
+      + ' regular file there; refusing to write it, nothing was written.\n');
+    process.exit(2);
+  }
+  return fd;
+}
+
+
+
 async function main() {
+  refuseUnknownFlags(process.argv.slice(2));
   const ms = Number(arg('--timeout', '20000'));
   const out = arg('--out', '');
   const selected = arg('--instruments', '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -236,7 +518,35 @@ async function main() {
   };
   const text = JSON.stringify(payload, null, 2);
   // Local state, not a deliverable: an explicit mode instead of the umask.
-  if (out) writeFileSync(out, text + '\n', { mode: 0o600 });
+  // F-1: the file-type test comes first, so a FIFO at --out is refused with a
+  // diagnostic instead of blocking open() for ever with no output at all.
+  if (out) {
+    // F-6 (fix round 4): the guard OPENED the destination non-blocking and
+    // returns the descriptor; the payload is written through that SAME
+    // descriptor, so no second open() can be swapped for a FIFO between the
+    // check and the write. The bytes and the explicit 0600 mode are unchanged.
+    const fd = requireWritableOut(out);
+    if (fd !== undefined) {
+      try {
+        // F-21-2 (fix round 5): writeFileSync on the descriptor LOOPS until the
+        // whole buffer is written and THROWS on a short write (EFBIG, ENOSPC),
+        // where a bare writeSync returns the partial count and does not throw.
+        writeFileSync(fd, text + '\n');
+      } finally {
+        closeSync(fd);
+      }
+    } else {
+      // R5 [RESIDUAL, measured - NOT closed by construction]. This fallback is
+      // reached only when the guard returned undefined (its ENOENT branch, and
+      // no named target was created above). Its writeFileSync open is FRESH, so
+      // a FIFO relinked into the momentarily absent name between the guard's
+      // failed open and this one can still block: MEASURED at 6cf414a as 2/50
+      // wedges and at 7297425 as 1/60 - statistically the same, so it is
+      // pre-existing, not introduced by any guard. It is accepted rather than
+      // closed because the alternative measured worse (see the F-6 residual).
+      writeFileSync(out, text + '\n', { mode: 0o600 });
+    }
+  }
   else process.stdout.write(text + '\n');
 }
 

@@ -17,20 +17,79 @@ function chinaStory(headline, outlet, url) {
   return '- **' + headline + '** - 合成摘要。 [src:' + outlet + ' 2026-09-29 18:00](' + url + ') #new [prov:feed]';
 }
 
-/** Global (2 outlets) + China, so only the intended section can fail. */
+/** The six Global aspect headings the fixture does not carry stories for. */
+function globalAspectLines() {
+  const lines = [];
+  for (const aspect of ['Politics', 'Business', 'Tech', 'Foreign affairs', 'Military', 'Social']) {
+    lines.push('### ' + aspect, '(quiet - no significant news today)');
+  }
+  return lines;
+}
+
+/** The six China aspect headings the fixture does not carry stories for. */
+function chinaAspectLines() {
+  const lines = [];
+  for (const aspect of ['时政', '商业', '科技', '外交', '军事', '社会']) {
+    lines.push('### ' + aspect, '(无重大新闻)');
+  }
+  return lines;
+}
+
+/**
+ * Global, China and the four missing sections, so only the intended rule can
+ * fail.
+ *
+ * Option A: a document that declares only part of the contract is INVALID, so
+ * this fixture is a complete seven-section briefing. Before Option A it was a
+ * title plus a Global/China story half, which the "fragment" carve-out read for
+ * the sections it declared; the four sections below and the mandatory Coverage
+ * note are what make it a briefing under the arm-on-the-document rule, and
+ * every story count the tests assert (Global 2, China = the injected lines) is
+ * unchanged by them.
+ */
 function doc(chinaLines, chinaHeading = '## China / 中国') {
+  const storyLines = 1 + 2 + chinaLines.length;
   return [
     '# Daily Briefing / 每日简报 - 2026-09-30',
     '_Asia/Shanghai - generated 2026-09-30 08:30_',
+    '',
+    '## Top stories / 今日要闻',
+    globalStory('Lead story', 'BBC', 'https://example.com/t1'),
+    '',
+    '## Market snapshot / 市场快照',
+    '| Market | Level | Chg | As of |',
+    '|---|---|---|---|',
+    '| S&P 500 | 7670.84 | -0.167% | 2026-09-30 04:38 |',
     '',
     '## Global',
     '### Economy',
     globalStory('Global one', 'BBC', 'https://example.com/g1'),
     globalStory('Global two', 'Al Jazeera', 'https://example.com/g2'),
+    // Every declared aspect heading is present, quiet or not: without them the
+    // document that declares the whole contract is refused as an incomplete
+    // briefing before the rule under test is reached.
+    ...globalAspectLines(),
     '',
     chinaHeading,
     '### 经济',
     ...chinaLines,
+    ...chinaAspectLines(),
+    '',
+    '## Watchlist / 持续关注',
+    globalStory('Watched story', 'The Guardian', 'https://example.com/w1'),
+    '',
+    '## Coverage note / 覆盖说明',
+    '- Window: 2026-09-30 08:30 Asia/Shanghai.',
+    '- story lines: ' + storyLines + ' | full: 0 | feed: 0 | link: 0.',
+    '',
+    // F9-1: every outlet these stories cite carries its line here, or the
+    // document is refused before the rule under test is reached.
+    '## Sources / 来源',
+    '- BBC - https://example.com/g1',
+    '- Al Jazeera - https://example.com/g2',
+    '- The Guardian - https://example.com/w1',
+    '- 新华网 - https://example.com/c1',
+    '- 央广网 - https://example.com/c2',
     '',
   ].join('\n');
 }
@@ -52,19 +111,42 @@ test('the valid fixture passes with exact per-section item and outlet counts', (
 
 test('a section whose primaries are all one outlet fails with exit 1', (t) => {
   const dir = tempDir(t);
+  // Option A: a document that declares only part of the contract is INVALID, so
+  // this fixture is a seven-section briefing like doc(). The four added sections
+  // and the quiet aspect headings carry no Global or China story line, so the
+  // counts and the "note:" line this test asserts are unchanged.
   const md = [
     '# Daily Briefing / 每日简报 - 2026-09-30',
     '_Asia/Shanghai - generated 2026-09-30 08:30_',
+    '',
+    '## Top stories / 今日要闻',
+    '',
+    '## Market snapshot / 市场快照',
+    '| Market | Level | Chg | As of |',
+    '|---|---|---|---|',
+    '| S&P 500 | 7670.84 | -0.167% | 2026-09-30 04:38 |',
     '',
     '## Global',
     '### Economy',
     globalStory('Global one', 'BBC', 'https://example.com/g1'),
     globalStory('Global two', 'BBC', 'https://example.com/g2'),
+    ...globalAspectLines(),
     '',
     '## China / 中国',
     '### 经济',
     chinaStory('中国一', '新华网', 'https://example.com/c1'),
     chinaStory('中国二', '央广网', 'https://example.com/c2'),
+    ...chinaAspectLines(),
+    '',
+    '## Watchlist / 持续关注',
+    '',
+    '## Coverage note / 覆盖说明',
+    '- Window: 2026-09-30 08:30 Asia/Shanghai.',
+    '',
+    '## Sources / 来源',
+    '- BBC - https://example.com/g1',
+    '- 新华网 - https://example.com/c1',
+    '- 央广网 - https://example.com/c2',
     '',
   ].join('\n');
   const mdPath = writeText(join(dir, 'briefing.md'), md);
@@ -155,8 +237,12 @@ test('stories whose [src:] has a date but no clock time fail instead of reading 
     chinaStory('中国一', '新华网', 'https://example.com/c1'),
     chinaStory('中国二', '央广网', 'https://example.com/c2'),
   ])
-    .replace('[src:BBC 2026-09-29 12:10]', '[src:BBC 2026-09-29]')
-    .replace('[src:Al Jazeera 2026-09-29 12:10]', '[src:Al Jazeera 2026-09-29]');
+    // replaceAll, not replace: the contract-shaped fixture carries the same
+    // outlet stamp on more than one line (Top stories, Global, Watchlist), and
+    // the point of this test is that EVERY Global stamp without a clock time is
+    // reported rather than skipped.
+    .replaceAll('[src:BBC 2026-09-29 12:10]', '[src:BBC 2026-09-29]')
+    .replaceAll('[src:Al Jazeera 2026-09-29 12:10]', '[src:Al Jazeera 2026-09-29]');
   assert.ok(md.includes('[src:BBC 2026-09-29]('), 'the Global stamp was not stripped');
   assert.ok(md.includes('[src:Al Jazeera 2026-09-29]('), 'the second Global stamp was not stripped');
   assert.ok(!md.includes('[src:BBC 2026-09-29 12:10]'), 'a Global story still has a clock time');

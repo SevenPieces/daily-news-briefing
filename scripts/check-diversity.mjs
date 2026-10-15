@@ -4,11 +4,23 @@
 // Usage: node check-diversity.mjs <briefing.md>
 // Exit: 0 OK; 1 the briefing violates a rule; 2 usage, an unreadable file, or a
 // briefing whose section grammar this gate cannot account for.
-import { readFileSync } from 'node:fs';
-import { describeProblems, isStoryLine, looksLikeStory, sectionOf, sourceRef, structureProblems } from './lib/sections.mjs';
+import { readFileSync, statSync } from 'node:fs';
+import { describeRefusals, diversityReport, refusalProblems } from './lib/sections.mjs';
 
 const file = process.argv[2];
 if (!file) { console.error('usage: check-diversity.mjs <briefing.md>'); process.exit(2); }
+// R3: the gate document is a caller-supplied path, and readFileSync() on a FIFO
+// blocks in open() until a writer appears - a gate that never returns a verdict
+// (N4). statSync() follows a symbolic link, so a link to a regular file still
+// works; a missing file is left to the read below, which reports it in its own
+// existing words.
+try {
+  if (!statSync(file).isFile()) {
+    console.error('check-diversity: ' + file + ' is not a regular file, so it cannot be read as the briefing'
+      + ' (a pipe, socket or directory would block or misreport the read); refusing to read it.');
+    process.exit(2);
+  }
+} catch { /* no such file: the read below owns that case, message and all */ }
 let md;
 try {
   md = readFileSync(file, 'utf8');
@@ -20,58 +32,36 @@ try {
 }
 
 // A heading this gate cannot map used to leave its whole section unchecked
-// while the gate still printed DIVERSITY: OK. Refuse the structure instead.
-const structure = structureProblems(md);
-if (structure.length) {
+// while the gate still printed DIVERSITY: OK. Refuse the structure instead. The
+// refusals are the same list check-provenance uses, so both gates refuse exactly
+// the same documents: an unclosed fence, an indented heading or story line, an
+// aspect heading outside the contract's closed set, a declared aspect heading
+// that is missing, and a Coverage note whose lines break its shape.
+// Same reading as check-provenance: a heading indented up to three spaces is
+// recognised rather than refused; the four-space case is a code block and is
+// refused, because the story under it belongs to no story section.
+const refusals = refusalProblems(md).filter((p) => p.kind !== 'indented-heading');
+if (refusals.length) {
   console.error('check-diversity: the briefing does not match the output contract:');
-  for (const l of describeProblems(structure)) console.error('  ' + l);
+  for (const l of describeRefusals(refusals)) console.error('  ' + l);
   console.error('  "## " headings must be contract sections (Top stories, Global, China,'
     + ' Watchlist, Market snapshot, Coverage note, Sources, in either language);'
-    + ' aspects sit under Global and China; the Coverage note is paragraphs plus at most'
-    + ' one "### Additional notes / 补充说明"; and only Top stories, Global, China and'
-    + ' the Watchlist carry story lines.');
+    + ' aspects sit under Global and China; every declared aspect heading is present,'
+    + ' quiet or not; a fenced line is inert; the Coverage note is "- " bullets of at'
+    + ' most 200 code points plus at most one "### Additional notes / 补充说明"; and only'
+    + ' Top stories, Global, China and the Watchlist carry story lines.');
   process.exit(2);
 }
 
-const stats = {
-  global: { items: 0, outlets: new Map(), aspects: new Map() },
-  china:  { items: 0, outlets: new Map(), aspects: new Map() },
-};
+// The reading is the shared one (lib/sections.mjs, diversityReport): fenced
+// lines inert, an indented heading read as the heading it was meant to be, and
+// only the two story sections counted - so this gate and the consumers that
+// re-read the same verdict cannot disagree about what a document says.
 // Story lines whose [src:] is missing or carries no clock time cannot be
 // attributed to an outlet. They used to be skipped, so a briefing whose src
 // labels omitted the time printed "Global: 0 items" and still exited 0: the
 // section was never checked at all.
-const unparsed = [];
-let section = null, aspect = null, lineNo = 0;
-for (const line of md.split(/\r?\n/)) {
-  lineNo++;
-  const h2 = /^##\s+(.*)$/.exec(line);
-  if (h2) {
-    // Top stories are a selection of stories that already appear in an aspect,
-    // so only the two section headings are counted here - counting the digest
-    // again would double every prominent story's weight.
-    const mapped = sectionOf(h2[1].trim());
-    section = (mapped === 'global' || mapped === 'china') ? mapped : null;
-    aspect = null;
-    continue;
-  }
-  const h3 = /^###\s+(.*)$/.exec(line);
-  if (h3) { aspect = h3[1].trim(); continue; }
-  if (!section || !looksLikeStory(line)) continue;
-  const outlet = isStoryLine(line) ? sourceRef(line) : null;
-  if (!outlet) {
-    unparsed.push({ line: lineNo, preview: line.slice(0, 72) });
-    continue;
-  }
-  const s = stats[section];
-  s.items++;
-  s.outlets.set(outlet, (s.outlets.get(outlet) || 0) + 1);
-  if (aspect) {
-    const a = s.aspects.get(aspect) || new Map();
-    a.set(outlet, (a.get(outlet) || 0) + 1);
-    s.aspects.set(aspect, a);
-  }
-}
+const { stats, unparsed } = diversityReport(md);
 
 let fail = false;
 if (unparsed.length) {

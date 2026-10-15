@@ -10,6 +10,8 @@
 | .markets.json | run artifact: the market collector's rows, kept in the output directory |
 | .feeds.json | run artifact: the feed collector's output, kept in the output directory |
 | .items.json | run artifact: the parsed item index, written by md-to-items.mjs, kept in the output directory |
+| .run-report.md | run artifact: the run's own process reporting, hidden and written `0600` by the agent, kept in the output directory. It is never a deliverable and may be absent. It is the one permitted home for run mechanics - the per-URL and per-agent fetch bookkeeping, duplicate-count arithmetic, date-source label inventories, archive no-ops and tie-break reasoning the Coverage note may not carry |
+| .state-seed.json | run artifact: the hidden `0600` copy of the state as it stood before `plan` or `update` touched it, written by the agent at Step 1 and deleted at the end of Step 7, after the delivery is presented and the sweep has run. It keeps the post-`update` repair possible for the whole run |
 | .fetch-ledger.json | run artifact: every article-page URL the run fetched, with the per-agent split and the union, written by the agent (reference/research-input.md), kept in the output directory. It also records the blocked-wire resolutions and the archive attempts as `blockedWireResolutions` and `archiveAttempts`; an empty array is the shape when the run probed nothing - never omitted, never null |
 
 Deliver only the HTML. Keep the Markdown, the state and the run artifacts
@@ -50,12 +52,133 @@ Deliver only the HTML. Keep the Markdown, the state and the run artifacts
     - BBC - https://...
     - 财新 - https://...
 
-A quiet aspect carries no stories. Its heading is followed by the marker, and
+`## Sources` carries one line per distinct outlet label cited anywhere in the
+briefing, as a `[src:]` or an `[alt:]`; one line per label, with no repeats, in
+first-appearance order. The URL is the first URL cited for that label - its
+primary when it has one, otherwise its alt URL. The entry shape is exactly:
+
+    - Label - URL
+
+The quiet aspect carries no stories; its heading is followed by the marker, and
 nothing else: `(quiet - no significant news today)` under `## Global`,
 `(无重大新闻)` under `## China / 中国`. The marker is written in the section's own
 language. The renderer treats any paragraph opening with a bracket as the quiet
 block, so the marker is what marks it; a run has written
 `(quiet - 今日无重要新闻)`, which mixes the two languages and is not the form.
+
+Both gates enforce the list's content, because the heading alone proved nothing:
+an empty `## Sources` body, or a list that omitted an outlet the briefing cited,
+passed both gates while the deliverable cited the outlet and listed none. The
+gate reads the labels the document itself cites - every `[src:]` and `[alt:]`
+outside `## Sources` - and refuses the document when the section carries no line
+at all, when a cited label has no line, or when one label carries more than one,
+naming the section and the outlet. `[find:]` carries a search query, not an
+outlet, and is not a citation.
+
+The same rule reads the entry, not only its bullet: any of the three spellings a
+run has written opens the outlet it names - `- Label - URL`,
+`- Label - URL (accessed DATE)` and `- Label (URL)` - so an off-contract
+spelling is never read as a garbage label, and a line that IS in the section
+never draws the missing-outlet refusal. The URL half of the clause above is
+enforced too: a line whose URL belongs to a site the briefing never cited that
+outlet on is refused, naming the section, the outlet and the URL, because that
+is a Sources list naming one site while the stories cite another. A different
+page under a site the briefing did cite for that outlet is accepted - the exact
+page, like the first-appearance order, stays the writer's obligation, since
+relocating a section's content is a legal edit (the quiet shape keeps every
+heading and empties a body) and moving it reorders the citations while the list
+stays as written. A comparison against the first URL in document order would
+refuse that accepted shape, so the rule compares against the set of URLs the
+briefing cites for the label.
+
+"Site" is the registrable domain, not the exact host: the comparison is
+suffix-aware, so `m.gmw.cn` and `www.gmw.cn`, `sc.news.gov.hk` and
+`www.news.gov.hk`, and `www.fj.chinanews.com.cn` and `www.chinanews.com.cn`
+are one site each, whichever of the pair the stories cite and whatever the
+Sources line writes. An outlet's own sibling national domain (`bbc.com` /
+`bbc.co.uk`) counts as one site too. Two organisations that merely share a
+registry suffix are not one site: `www.fmprc.gov.cn` and
+`china-embassy.gov.cn`, or `m.gmw.cn` and a host that only appends the cited
+host's name (the suffix-spoofing `m.gmw.cn.evil.test`), stay refused.
+
+## Headings
+
+A `## ` section heading, a `### ` aspect heading and the document's `# ` title
+line are read the same way by both gates and by `scripts/render-html.mjs`, through
+one reader in `scripts/lib/sections.mjs`: the whole ECMAScript WhiteSpace set that
+`String.prototype.trim()` strips - TAB, VT, FF, NBSP, the Zs separators U+1680
+and U+2000-U+200A, U+202F, U+205F and U+3000, the line separators U+2028 and
+U+2029, and a UTF-8 BOM (U+FEFF) - is removed from the front of the line before
+the marks are read, so a heading written behind any of those characters is the
+heading it was meant to be. None of them is content, and none of them consumes an
+indentation column. Up to three columns of indentation are also removed, where a
+space or a tab counts one column; four or more columns is CommonMark's indented
+code block, which is not a heading and which both gates refuse by name. An
+indented or BOM-prefixed `## Coverage note / 覆盖说明` therefore opens the note
+exactly as the unindented one does - every note rule applies under it, the indexer
+files its stories under it, and the renderer publishes the section instead of
+dropping it from the artifact. The `# ` title line is that reader's too: an
+indented, BOM-prefixed or NBSP-prefixed title is the document's title to the
+renderer exactly as it is to the gates, so the artifact's `<h1>` carries the
+title the document carries and the line is never re-published as a paragraph.
+
+Each mapped section heading appears **exactly once**. A second `## Top stories`,
+`## Market snapshot`, `## Global`, `## China`, `## Watchlist`,
+`## Coverage note` or `## Sources` heading is refused whichever section it
+repeats: the artifact would otherwise carry the section twice - two market
+tables, two Sources lists - and splitting a section in two used to satisfy the
+aspect rules while the duplicate reached the reader.
+
+A heading line whose text is only whitespace - `## ` followed by one or more of
+the characters above and nothing else - is an empty-text section heading. No
+section maps it, so both gates refuse it by name and name the line: stripping
+the trailing run to tell a terminator from content must not turn the line into a
+paragraph the section above it absorbs.
+
+The seven section headings also appear in the order the Markdown-structure block
+fixes. A briefing that carries all seven and reorders them - two adjacent
+sections swapped, or the whole list reversed - is refused by both gates, naming
+the out-of-order section; the rule is the aspect-order rule one level up. Order
+is a property of a document that declares the whole contract: a document that
+declares only part of it is refused for the sections it is missing, never for the
+order of the subset it happens to keep.
+
+Both gates hold a **briefing** to the whole contract: all seven of its sections -
+`## Top stories`, `## Market snapshot`, `## Global`, `## China`,
+`## Watchlist`, `## Coverage note` and `## Sources` - every declared aspect
+heading under each story section, and the mandatory Coverage-note heading. A
+document that declares only part of the contract is **INVALID**: every one of the
+seven sections is required in its own right, and a document missing any one of
+them is refused by both gates, naming the missing sections.
+
+The rules are armed on the document itself, never on the content shapes it
+happens to carry. There is no "fragment" reading. A document declaring only
+`## Global`, `## China` and possibly the Coverage note is a document missing the
+other four sections, and it is refused whichever way it was produced: the four
+sections deleted outright; their heading LINES deleted with every byte of their
+content kept; or that content relocated under a mapped section, reshaped to prose
+or bullets, or moved inside a fence where no line is structure. Nothing a writer
+deletes or rewrites can switch the rule off, because a declaration is a heading a
+writer can delete and a shape is a shape a writer can rewrite. Deleting the
+Coverage-note heading, or any other structural heading, therefore refuses a
+briefing rather than shrinking it to a shorter one.
+
+## Fenced blocks
+
+A line whose first non-space run is three or more backticks or tildes opens a
+code fence. It may be indented up to three spaces, and the info string after it
+may contain backticks and tildes on a tilde fence (a backtick fence's info
+string may not contain a backtick). Every line up to the fence that ends the
+block is inert: a fenced line is never structure - never a `## ` section, never
+a `### ` aspect, never a story line, never counted and never indexed - and the
+renderer draws it as a code block. Quoting a section shape or a story line
+inside a fence is therefore safe; writing one outside a fence is not.
+
+An unclosed fence is refused: both gates and `md-to-items.mjs` exit non-zero
+naming the line the fence opened on, because every line after it would read as
+inert and a gate could otherwise pass a briefing it never read. A stray opening
+fence is not a formatting choice - it changes the structure, the counts and the
+exit code - so close it or delete it before the run finishes.
 
 ## Story line grammar
 
@@ -185,9 +308,12 @@ row is dropped, re-timed or hand-picked.
 | Global | English | Economy, Politics, Business, Tech, Foreign affairs, Military, Social |
 | China | Chinese | 经济, 时政, 商业, 科技, 外交, 军事, 社会 |
 
-A China line is written from the Chinese-language page. A Chinese outlet's
-foreign-language edition (`jp.news.cn`, `en.news.cn` and the like) is not the
-China source, however directly it carries the story.
+A China line for an event in China is written from the Chinese-language page or
+from the publisher's own page; a Chinese outlet's foreign-language edition
+(`jp.news.cn`, `en.news.cn` and the like) is not the China source, however
+directly it carries the story. When the only in-window page for a China story is
+in another language, cite that page and disclose the other-language citation in
+the coverage note's variable part.
 
 Both sections use the same aspect order. Structural labels (Top stories, Market
 snapshot, Watchlist, Coverage note, Sources) are bilingual. The China section covers the mainland plus Hong Kong, Taiwan and Macau, and includes city-level stories when they are worth noting. All Hong Kong, Taiwan and Macau stories belong in the China section, including those involving a foreign power, because they are parts of China. A republication of the same originating body
@@ -219,7 +345,12 @@ the number of story lines when no line is repeated.
   its own if the string itself is unchanged;
 - the item provenance counts - how many story lines came from each of full, feed
   and link. Run `scripts/check-provenance.mjs` and copy the three marker figures
-  from its own first line. Never count them by grepping the file for the marker:
+  from its own first line, which the gate prints in this shape - lower case, no
+  bullet marker:
+
+    story lines: 31 | full: 23 | feed: 8 | link: 0
+
+  Never count them by grepping the file for the marker:
   the Coverage note's own prose quotes the marker, so a text search over-counts.
   On 2026-09-30 a grep returned 18 full / 7 feed / 1 link against the gate's
   18 / 6 / 1; on 2026-09-29 it returned 25 / 0 / 0 against 24 / 0 / 0. The surplus
@@ -238,17 +369,23 @@ the number of story lines when no line is repeated.
   while `update` has not run;
 - the fetch count - how many distinct **article-page** fetches the run made (one
   per URL, however many HTTP requests the retries cost), against the 20-30
-  target, which stays guidance and not a gate. The count is by URL, never by
-  request: a URL that exhausted all eight attempts counts once. The request cost
-  behind it is recorded separately as `requests` in `.fetch-ledger.json` (see
-  `reference/research-input.md`), so state the URL count and the request count
-  together in the variable part when the run is near the top of the band - one
-  unresponsive URL can cost eight requests and up to 8 x `--timeout`; when the
-  count is far above the band, the number alone is the disclosure, and no
-  further justification is owed. Discovery
-  index and section pages are not article-page fetches, and neither are the
-  deterministic collectors' polls - the feed URLs in `.feeds.json` and the market
-  instruments in `.markets.json`;
+  guidance band. The band never caps coverage: coverage decides, and the band is
+  what the note reports against. The count is by URL, never by request: a URL
+  that exhausted all eight attempts counts once. State it in the fixed part in
+  the uniform "N URLs / M requests" form, always both figures, so the URL count
+  and the request cost recorded as `requests` in `.fetch-ledger.json` (see
+  `reference/research-input.md`) are read together - one unresponsive URL can
+  cost eight requests, and its time cost is bounded by 8 x max(5 s, `--timeout`):
+  the effective per-attempt bound comes from one source of truth in
+  `scripts/fetch-page.mjs` - `effectiveTimeoutMs`, which is
+  max(5 s, `--timeout`) and is the number both transports are held to and the
+  JSON reports as `effectiveTimeoutMs` - so a `--timeout` under 5 s is raised to
+  5 s and that floor, not the flag alone, sets the bound. The number alone is the
+  disclosure: no justification is owed at any count, high or low, because the
+  count is what the band is reported against and never what decides coverage.
+  Discovery index and section pages are not article-page fetches, and neither
+  are the deterministic collectors' polls - the feed URLs in `.feeds.json` and
+  the market instruments in `.markets.json`;
 - the section-placement disclosure - any call made under the tie-break above;
 - the quiet aspects - every aspect with no significant news, named rather than
   silently omitted;
@@ -258,14 +395,18 @@ the number of story lines when no line is repeated.
   its feed carried no description, the items dropped for a missing clock time, and
   any archive attempt.
 
-For brevity a label with a number carries the meaning alone, and the fixed part in
-that shape is:
+Every note line is a plain `- Label: value` bullet: the marker and the indent
+come from the list, never from the writer - never bold, never a flush paragraph,
+never prose. The marker and indent come from the list, so a note line is never
+re-dressed by hand. Countable items use the label-with-number shape, where the label
+and its number carry the meaning alone. No note line exceeds 200 characters - the bound counts Unicode code points - and
+the variable part is at most two sentences. A story-shaped bullet in the note stays refused, always - a bullet carrying a summary sentence and a [src:] reference is a story line wherever it sits, the note included, so the note never carries one. An indented sub-note under a bold label that carries only its own reference, with nothing between the label and the reference, is not a story line by this grammar: it stays inert, outside every count, and no gate refuses it. The note is bullets or it is not the note. The fixed part in that shape is:
 
-    story lines: 31 | full: 23 | feed: 8 | link: 0.
-    Fetches: 42 URLs / 56 requests (guidance 20-30).
-    Quiet: China 科技 (无重大新闻).
-    Stale rows: CSI 300, Shanghai Composite, Shenzhen Component (2026-09-30 close, holiday).
-    Blocked: Bloomberg pages 403, cited from its own RSS, two headline-only.
+    - story lines: 31 | full: 23 | feed: 8 | link: 0.
+    - Fetches: 42 URLs / 56 requests (guidance band 20-30, no cap).
+    - Quiet: China 科技 (无重大新闻).
+    - Stale rows: CSI 300, Shanghai Composite, Shenzhen Component (2026-09-30 close, holiday).
+    - Blocked: Bloomberg pages 403, cited from its own RSS, two headline-only.
 
 The variable part is at most one or two short sentences - a capped window, a
 blocked wire whose canonical URL could not be resolved, a licence gate, two
@@ -280,6 +421,22 @@ the ledger. The note's prose never quotes marker syntax - `[prov:...]`, `[src:]`
 stands on in words. Marker syntax is also what a gate reads as a story-shaped
 bullet, so quoting it in the note's prose is a defect a gate can catch.
 
+The rule refuses every spelling a reader still reads as the marker, not only the
+lower-case colon form. The keyword is case-insensitive. Whitespace or an
+inline-code backtick may sit inside the brackets, between the bracket and the
+keyword and between the keyword and the separator. The separator may be the
+colon, the fullwidth colon, the ASCII or fullwidth semicolon, the ideographic
+full stop, the small colon (U+FE55), the vertical colon (U+FE13), the ratio sign
+(U+2236), the small semicolon (U+FE54), or a slash or an opening parenthesis -
+so `[prov/link]` and `[prov(link)]` are the same defect as `[prov:link]`. A
+character that renders as nothing hides nothing either: the whole Unicode
+`Default_Ignorable_Code_Point` category - U+FE0E, U+FE0F, U+E0100, U+180B,
+U+17B4, U+2065 and their like - is removed from the line before the rule reads
+it. The opening bracket is the ASCII `[` and nothing else: a fullwidth or CJK
+bracket does not open a story line and does not match a `[src:` grep, so
+ordinary CJK prose around one (`（alt：…）`, `【src：附录】`, `［find：见上文］`)
+is accepted rather than refused.
+
 Two gates count different things, and their figures are not interchangeable.
 `scripts/check-diversity.mjs` counts only the `## Global` and `## China` story
 lines, so its per-section figures leave out the Top stories and the Watchlist -
@@ -293,10 +450,11 @@ Sources. A Top story repeated in its aspect is two lines for
 aspect copy.
 
 Both gates refuse a briefing whose structure they cannot account for, rather than
-skipping what they do not recognise: an unmapped `## ` heading, a `### ` outside
-Global and China, a Coverage-note sub-heading other than the one optional
-`### Additional notes / 补充说明`, or a story-shaped bullet in a section that holds
-no stories. Every one of those used to be possible to ship, and the first two
+skipping what they do not recognise: an unmapped `## ` heading, a second
+occurrence of any mapped section heading, a `### ` outside Global and China, a
+Coverage-note sub-heading other than the one optional
+`### Additional notes / 补充说明`, a heading inside a four-space indented code
+block, or a story-shaped bullet in a section that holds no stories. Every one of those used to be possible to ship, and the first two
 used to take whole sections out of the gates' scope in silence.
 
 The note is short labelled lines, not prose - the fixed part above states each
@@ -306,6 +464,247 @@ fixed part, for any note worth noting whatever language it reads best in, under
 the same rule: one short line, not a paragraph. Both gates refuse any other sub-heading there and refuse a
 story-shaped bullet anywhere in the note. A run used
 `### Additional notes / 补充说明` on 2026-09-30, which nothing policed before.
+
+## Refusals stop the record and the artifact
+
+The gates are the verdict; the consumers keep it. `update-state.mjs update`
+refuses before it writes when the briefing it would record is one the gates
+refuse, and `render-html.mjs` refuses to write a refused briefing's own
+deliverable. Neither tool rules on a document by itself: each re-reads the same
+verdict the gates read - `gateVerdict()` in `scripts/lib/sections.mjs`, which
+carries the structural set both gates share **and** each gate's own rules (the
+`[prov:*]` marker and usable-`[src:]` rules of `check-provenance.mjs`, the
+single-outlet rule of `check-diversity.mjs`) - so the whole verdict stops them:
+a refusal about the section contract exactly as a refusal about a missing
+marker, a line with no usable `[src:]`, or a section resting on one outlet.
+That is the one verdict both gates and both consumers ask, so no rule a gate
+enforces can be escaped through a consumer.
+
+`update` rules on the run's OWN document and on nothing else, in two steps.
+
+First, the run's own name: `--doc FILE` when a caller names one, and otherwise
+`briefing-<run date>.md` - the contract's own name for this run - at any depth
+inside one of the run's own directories, when the run moved it aside. The run
+date is `--date` when the caller gave one and the run-start mark's Shanghai day
+otherwise, so this probe runs on the routes that omit `--date` too. Only the
+name carrying this run's own date is read that way - the search goes by the date
+in the basename, so the extension's case does not matter and a delivered briefing
+of an earlier day is not touched at any depth - and the candidate must be a
+regular file once a symbolic link is followed, so a FIFO at the contract name
+cannot block the run. When such a document exists it is the **only** document
+ruled on: the fallback below is not reached, which is what keeps the documented
+`$OUT` route recording while a refused briefing the state already delivered
+still sits in the same directory. **The run's output directory's parent, and every
+sibling of that parent, can never supply the run's own document**: a document
+there neither vetoes a run that has its own date document nor stands in for one
+and suppresses the fallback. The F11-3 "moved one directory over" shape is still
+caught, in the fallback below and only there.
+
+Second, an undated or differently-named document is that fallback, and its scope
+is a **date**, not a fixed list of names, over the run's own directories at **any
+depth**: a document the run moved into a subdirectory - renamed or not - is still
+inside the run's own directories, and the shape test below is what tells it from
+delivered history. The one document outside the run's own directories that is
+still read is the F11-3 "moved one directory over" shape: when nothing inside
+carries the run's own date, a document named for that date, read BY NAME, is
+added to this fallback's set - the one of that name in the parent of an own
+directory, and the one of that name in each child of that parent, which is a
+sibling of the OWN directory. It is an addition only, so it can neither decide a
+run whose own document is present nor suppress a refused document inside the
+run's own directories. A dated document
+is read when it carries this run's own date,
+the date the state records as already delivered - its own `lastBriefingDate`,
+the document belonging to the immediately preceding run - **or any date on or
+after that delivered date**. A refused document dated after the state's delivery
+is one nothing in the state accounts for as delivered history, so it is the
+document this run wrote and its refusal governs the record. This is **fail-closed
+on purpose**: the residual the adjudication records as ADJ-V1 - a refused document
+the run cannot be shown to have inherited - must not be recorded, because the
+alternative is a run that publishes a refused briefing. A dated document strictly
+BEFORE `lastBriefingDate` is the reverse case: it is delivered history the run
+did not write, so it is never ruled on - at the top level exactly as in a
+subdirectory - and that floor is what keeps refused history from vetoing a clean
+run. When the state records no delivery - there is no state file, or it carries
+no `lastBriefingDate` - no date is accounted for as history, so every dated
+document is the run's own; a `lastBriefingDate` the guard cannot read as a real
+calendar date, or one that lies after the run's own date, is **not a floor** the
+state can mean and is treated as absent for the same reason, so a refused dated
+document is still caught rather than skipped by a corrupt floor. An undated name
+is read (the "renamed the briefing beside the items file" escape - and the same
+escape after a move), and the shape test below is what keeps the guard off a
+README or a note. A name with no extension at all is not a Markdown document: the
+contract names its document `briefing-YYYY-MM-DD.md`.
+
+Whatever the run names, the verdict is re-read on the document that
+is actually there: a refused briefing is not recorded
+because it was moved or renamed, since neither changes what the document says.
+The guard is not blinded by the shape a refused document arrives in either. A
+title indented four or more columns is not itself a gate refusal: a clean
+document with such a title produces no gate cause at all, and the same refused
+document carries the identical causes whether its title sits in three columns or
+in four. What the gates refuse in that shape is the document's own structure
+indented into a code block. The measure is CommonMark's: up to three columns of
+indentation are not content, and four or more is an indented code block. The
+guard's title reader applies that same measure with no column bound: the tolerance begins at the first column the shared readers drop and is not bounded above, so a title
+the shared readers answer null for, the guard still reads. An absent title is not
+a gate refusal either: the gates do not require a title at all, and a clean
+document with its `# ` line removed gives no cause. What the guard does with a
+**title-less** document is a SHAPE test of its own: it counts the document's `## `
+section headings, whatever they are called, and reads it when there are three or
+more - the ratified floor - so a briefing-shaped document is read whether or not
+it carries a title, and the gates' verdict on it governs the record. That floor
+is a boundary, not a defect: a title-less document with fewer than three counted
+`## ` headings is not this guard's document and the run records, however its
+headings went missing.
+
+A **titled** document is read when either of two things holds: at least one of its
+`## ` section headings NAMES a contract section, **or** it carries at least TWO
+counted `## ` section headings, contract names or not. The second disjunct is
+stated here because it is what reads a refused briefing whose headings were
+rewritten out of the contract's vocabulary, and because it was unpinned until
+round 13: every titled-branch fixture kept a contract heading first, so the first
+disjunct always decided. A titled document carrying exactly two counted `## `
+headings that are not contract sections - `## Alpha`, `## Beta` - is read, and the
+gates' refusal of the same bytes (31 causes, on the refused fixture) governs the
+record rather than the run being recorded. Both branches are the same rule: the
+document the gates rule on is the document this guard must rule on too.
+
+The document's line breaks are read the same way, over the COMPLETE set of
+Unicode's mandatory line breaks - the seven code points whose `Line_Break`
+property is a Mandatory Break (classes BK, CR, LF and NL):
+
+    U+000A LF   U+000B VT   U+000C FF   U+000D CR
+    U+0085 NEL  U+2028 LS   U+2029 PS
+
+That set is **closed by specification** - no further code point is a mandatory
+break - so a briefing spelled with any one of the seven as its only line break is
+the same document TO THE GUARD: the same lines, and through them the same
+headings and the same sections. Its gate refusal governs the record. This is
+deliberate asymmetry with the shared readers, and it is the same asymmetry the
+guard's title reader carries for columns: the guard reads WIDER than the gates on
+purpose, because it must never be blind to a document the gates rule on.
+
+One asymmetry INSIDE the seven is stated here precisely rather than left
+implicit, because the guard's line-break vocabulary is not the shared readers'
+own whitespace vocabulary. U+0085 NEL is a content-line break to the guard, while
+the shared readers' whitespace vocabulary is the **ECMAScript WhiteSpace set**
+(what `String.prototype.trim()` strips), which **excludes NEL**: `/\s/.test`
+answers false for U+0085 and true for each of the other six, and
+`("x" + U+0085).trim()` is not `"x"`. So a raw, unsplit heading line
+`## Global` + U+0085 is the heading text `Global` + U+0085 to
+`readHeading()`, which `sectionOf()` cannot map - it answers `null` where the
+same heading without the NEL is `global`. **There is no CLI-visible effect
+today.** The guard splits on the NEL before any reader asks, so for all seven
+mandatory breaks used as a document's only line break the guard's heading-text
+list and its contractSection count are **byte-identical to the LF control's**
+(fix-round-14 measurement, `.hardening/fix-round-14-impl/out-nel-asym.txt`: 7 of
+7 identical, 7 of 7 contract sections, `exit 2` with the state untouched in
+every row). The asymmetry is also **fail-closed** in the one direction it could
+matter: a stray NEL can only make a heading UNMAPPED to the shared readers, never
+map one the gates refused, so the gates refuse the document by name (measured: a
+`## ` heading with a trailing NEL carries `unmapped-section` among its causes)
+and the guard, which does read the split line, refuses the run too. U+0085 is
+deliberately NOT added to that shared vocabulary: it is the vocabulary the GATES
+read with, so widening it would change gate verdicts.
+
+Of those seven, only a lone CR is a spelling the GATES can refuse by name
+(`lone-carriage-return`), because CommonMark's line endings are LF, CR and CRLF.
+VT, FF, NEL, U+2028 and U+2029 are not CommonMark line endings at all, so a
+document written with one of them is one line to the gate grammar: the gates
+refuse it for the structure the spelling leaves missing, there is no spelling for
+the refusal vocabulary to name, and `lineEndingProblems()` keeps its own
+CR-optional-LF split and **gains no kind**. The characters that are NOT line
+breaks stay outside the boundary and are named here so they are not re-opened as
+findings: U+00A0 NBSP (GL), U+180E MONGOLIAN VOWEL SEPARATOR (GL), U+200B ZERO
+WIDTH SPACE (ZW), U+2060 WORD JOINER (WJ), U+3000 IDEOGRAPHIC SPACE (BA) and
+U+FEFF ZWNBSP (WJ) - a document whose only separators are one of them is ONE
+line to the guard, to both gates, to the renderer and to the indexer alike, and a
+one-line document genuinely is not briefing-shaped, so recording it
+is the accepted price of the floor. The guard's duty runs the other way for the
+seven mandatory breaks, because it must not be blind to a document the gates rule
+on. A symbolic link is followed
+exactly as the same target under its own name is. A **file link is still
+followed unconditionally**: one target has one answer however it is named, so a
+refused briefing is not escaped by naming it through a link. A **directory link
+is followed only while its resolved real path stays inside one of the run's own
+directories**; a link that leaves them is **not entered**, and the document
+behind it is not ruled on. That boundary is the rule itself, not an omission: a
+directory link out of the run's own directories once let the guard rule on - and
+inherit the verdict of - directories the run does not own, the delivered history
+above all, which the paragraph naming the parent and the siblings of that parent
+promises can never happen. A directory link whose target **is** inside the run's
+own directories is walked exactly as the real directory is, so a document the run
+moved under a linked subdirectory of one of its own directories is read at any
+depth just the same, and the walk tracks the real paths it has entered so a
+directory link back to an ancestor terminates instead of recursing.
+A hidden name is no shelter either: hidden
+Markdown is read exactly as any other Markdown is, so a refused briefing renamed
+`.notes.md` or `.briefing-<date>.md` is still the run's own document and its
+refusal still governs the record. The one hidden name that is never read at all
+is the contract's own `$OUT/.run-report.md`: it is the run's process reporting
+and never a deliverable.
+A directory's other documents are never ruled on - an earlier run's delivered
+briefing dated before `lastBriefingDate`, a sibling directory, the parent of the
+run's output directory - so a run does not inherit the verdict of its history,
+and the documented route survives an output directory that still holds briefings
+the contract refuses. A subdirectory of a run's own directory is the one that
+**is** walked, at any depth, because that is where the run may have moved its own
+document - whether it is named directly or reached through a link that stays
+inside the run's own directories; a link that leaves them is walked only through
+the F11-3 arm above, by name. That by-name probe is not bounded by the
+containment rule: it follows a **directory link**, so a document named for the
+run's own date is read when it is reached through one. The bound that makes this
+arm safe is the NAME, not the path - it reads exactly one fixed name, this run's
+own date, and never a delivered briefing dated earlier - so it can only ever
+rule on the document this run itself would have written, and a refused one stops
+the record and the artifact, loudly, instead of recording the run. A briefing
+the guard cannot find at all is not this guard's business: a missing input is
+`md-to-items.mjs`'s refusal, and a run whose directories carry no
+briefing-shaped document at all - none under the run's own name, no undated
+briefing, and no refused dated document at or after the state's
+`lastBriefingDate` - is recorded as it always was. A run whose directories carry
+only delivered history older than that date also records, which is the same
+statement. What a directory the guard cannot LIST costs is narrower than
+that, and the difference matters to a reader trying to tell which documents this
+run is ruled on. The walk cannot ENUMERATE the children of such a directory, so
+the sibling-of-the-own-directory candidates it would add by name are never
+candidates at all, and a refused briefing inside one of them is not caught -
+that is the boundary this guard states, not a defect of the run. What is NOT
+lost with the listing is the document that sits in that directory under THIS
+run's own name: the by-name read of briefing-<run date>.md in the parent of an
+own directory does not list anything, so a run refused by a document there is
+refused whether or not the guard could list it - with ONE exemption, the
+system temp roots. When the directory holding an own directory is `/tmp`,
+`/var/tmp`, `/private/tmp` or the platform's per-user temp root, the by-name
+one-directory-over read is not made at all: those directories are shared with
+every other concurrent run, so a name there is not this run's document, and a
+refused briefing-<run date>.md beside a run tree under such a root is NOT
+read and the run records (measured: exit 0 from `/tmp/<run>`, exit 2 from the
+same layout under a normal parent). An unlistable directory does
+not, by itself, stop a run: a run is refused for what the guard READS, never for
+a region it could not reach, or a chmod-000 scratch directory would hard-stop
+the documented Step-6 chain. An unreadable FILE is the other case and keeps the
+opposite answer: a document the guard resolved by name and could not read is
+refused, never skipped, because unreadable is not "not a briefing" (D-6) - and
+"resolved by name" includes the one shape a listing can still report: a
+directory entry whose name IS this run's own name (briefing-<run date>.md) that
+the guard cannot STAT or search because the directory holding it is unsearchable
+(read without execute). Nothing was readable there, so "unreadable is not 'not a
+briefing'" decides it: the run is refused with a diagnostic instead of the entry
+being skipped. That refusal is scoped to the run's own name and to that shape
+alone - a directory or file of any other name that cannot be read or entered is
+still stepped over, exactly as above, so a healthy run is never refused for a
+region outside it. The renderer's refusal is scoped to the deliverable
+the output contract names, "briefing-YYYY-MM-DD.html", wherever that file is
+written and whatever the source document is called: a render to any other path
+is a preview of a draft and is written as asked. The documented Step-6 block
+runs both consumers after both gates inside one `&&` statement, so on that route the
+refusal is the gate's own exit status; the guard is what closes the routes the
+block does not cover - a direct invocation, or the block written as separate
+statements.
+
+A briefing both gates accept is still recorded and published by the same direct
+invocations: the guard refuses a refused briefing, never a correct one.
 
 ## HTML features
 

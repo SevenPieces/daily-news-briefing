@@ -50,7 +50,7 @@
 // Exit: 0 clean (warnings allowed), 1 a record violates a rule, 2 usage or
 // unreadable input.
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 
 // The tags reference/output-contract.md allows. A record carrying anything else
 // would reach the briefing with a tag the renderer does not know.
@@ -107,8 +107,17 @@ const ANNOTATION = new RegExp(
   'i',
 );
 
+// The named references a publisher's title carries into its own markup. F19: the
+// bare five were not enough - an escaped curly quote or dash in a real headline
+// was left as source text, so the decoded headline disagreed with the title the
+// fetch printed for no reason but the table's size. Numeric references
+// (&#8217;, &#x201C;) are handled by the pattern in decodeEntities below.
 const ENTITIES = new Map([
   ['amp', '&'], ['lt', '<'], ['gt', '>'], ['quot', '"'], ['apos', "'"], ['nbsp', ' '],
+  ['lsquo', '\u2018'], ['rsquo', '\u2019'], ['ldquo', '\u201C'], ['rdquo', '\u201D'],
+  ['bdquo', '\u201E'],
+  ['ndash', '\u2013'], ['mdash', '\u2014'], ['hellip', '\u2026'],
+  ['times', '\u00D7'], ['middot', '\u00B7'], ['bull', '\u2022'],
 ]);
 
 function usage(msg) {
@@ -325,6 +334,16 @@ function recordProblems(rec, window) {
         && rec.corroboratingOutlet.trim().toLowerCase() === rec.outlet.trim().toLowerCase()) {
       add('corroboratingOutlet', 'names the primary outlet "' + rec.outlet.trim() + '" - an alternate is a different outlet');
     }
+    // F30: an alt title is evidence only when the record says how it was obtained -
+    // the alternate page's own title when the run fetched that page, or the
+    // publisher-feed title its gateNote names when it could not. Without that, a
+    // fabricated altTitle is indistinguishable from a read one. The requirement is
+    // unconditional: every record carrying an alternate says where the title came
+    // from, whatever host the alternate's URL is on.
+    if (!isFilled(rec.gateNote)) {
+      add('gateNote', 'missing - an alternate must say how its altTitle was obtained'
+        + ' (the alternate page\'s own title, or the feed title it cites)');
+    }
   }
 
   if (isFilled(rec.publishedAt) && window) {
@@ -354,6 +373,18 @@ function warningsFor(rec) {
 function main() {
   const opts = parseArgs(process.argv.slice(2));
 
+  // R3: the research artifact is a caller-supplied path, and readFileSync() on a
+  // FIFO blocks in open() until a writer appears - a check that never returns a
+  // verdict (N4). statSync() follows a symbolic link, so a link to a regular
+  // file still works; a missing file is left to the read below, which reports it
+  // in its own existing words.
+  try {
+    if (!statSync(opts.file).isFile()) {
+      process.stderr.write('check-research: ' + opts.file + ' is not a regular file, so it cannot be read as the'
+        + ' research artifact (a pipe, socket or directory would block or misreport the read); refusing to read it.\n');
+      process.exit(2);
+    }
+  } catch { /* no such file: the read below owns that case, message and all */ }
   let raw;
   try {
     raw = readFileSync(opts.file, 'utf8');
@@ -423,6 +454,13 @@ function main() {
   console.log('research records: ' + records.length + ' | problems: ' + problems.length
     + ' | warnings: ' + warnings.length + (window ? ' | window ' + window.since + ' -> ' + window.until : ' | no window'));
   for (const p of problems) console.log('  record ' + p.index + '  ' + p.field + ': ' + p.detail);
+  // F21: the mismatch line names the difference; the remedy is printed beside it,
+  // or a run that hits it learns what is wrong and not what to do. The allowance
+  // and the rule live in reference/research-input.md's headline row.
+  if (problems.some((p) => p.field === 'headline' && /^differs from sourceTitle/.test(p.detail))) {
+    console.log('  headline remedy: adopt the page\'s own title verbatim (reference/research-input.md, headline row);'
+      + ' only a trailing outlet name after a separator may be dropped');
+  }
   // Numbered, so the printed count and the printed lines reconcile at a glance
   // and a truncated or reordered capture cannot read as a complete one: runtime
   // finding L5 saw "warnings: 9" beside seven listed lines, and nothing in the

@@ -24,11 +24,11 @@ _Asia/Shanghai - generated 2026-09-10 17:30 - Last briefing 2026-09-05 - coverin
 ### Politics
 (quiet - no significant news today)
 
-### Tech
-- **[EXAMPLE] Regulator opens AI review** - A consultation on model transparency closed for comment. [src:EXAMPLE TECH 2026-09-10 05:40](https://example.com/f) #new [prov:full]
-
 ### Business
 (quiet - no significant news today)
+
+### Tech
+- **[EXAMPLE] Regulator opens AI review** - A consultation on model transparency closed for comment. [src:EXAMPLE TECH 2026-09-10 05:40](https://example.com/f) #new [prov:full]
 
 ### Foreign affairs
 (quiet - no significant news today)
@@ -70,16 +70,14 @@ _Asia/Shanghai - generated 2026-09-10 17:30 - Last briefing 2026-09-05 - coverin
 - Provenance by story line: 4 full, 3 feed, 3 link - 10 story lines in all.
 - Fetch count: 24 distinct URL fetches, against a 20-30 target that stays guidance, not a gate.
 - Quiet aspects: Global Politics, Business, Foreign affairs, Military and Social (quiet - no significant news today); China 商业, 科技, 外交, 军事 and 社会 (无重大新闻).
-- Market snapshot: no row is stale beyond its exchange's last published session - the 10Y China govt bond row carries the run's own as-of time of 2026-09-10 17:30, while the S&P 500 row carries 04:03, the previous US session's close, because the US cash market was still shut when the run collected.
+- Stale rows: the S&P 500 row carries 04:03, the previous US session's close, because the US cash market was still shut at collection; the China bond row is current.
 - Searched: Global major-powers aspects and mainland China aspects. Not searched: sport, celebrity, markets beyond the snapshot.
-- Provenance note: no story line here is a blocked wire with an unresolved canonical URL, so the [find:] search-badge case does not arise; an [alt:] link only marks a corroborating second report.
+- Provenance note: no story line here is a blocked wire with an unresolved canonical URL, so the search-badge case does not arise; a second labelled link only marks a corroborating report.
 
 ## Sources / 来源
 - EXAMPLE WIRE - https://example.com/a
-- EXAMPLE WIRE - https://example.com/d
-- EXAMPLE WIRE - https://example.com/j
 - EXAMPLE NEWS - https://example.com/b
-- EXAMPLE NEWS - https://example.com/e
+- EXAMPLE POST - https://example.com/c
 - EXAMPLE TECH - https://example.com/f
 - 示例财经 - https://example.com/g
 - 示例日报 - https://example.com/h

@@ -9,17 +9,50 @@ import { briefing, scenario } from './fixtures.mjs';
 
 const SCRIPT = 'check-provenance.mjs';
 
-/** One-line story in a valid story section, so only the tested rule can fail. */
+/**
+ * One-line story in a valid story section, so only the tested rule can fail.
+ * The document is contract-shaped around the story: every declared aspect
+ * heading is present (F1b) and the Coverage note is "- " bullets (F40/F14), so
+ * the rule under test is the only one that can produce a non-zero exit.
+ */
 function doc(storyLines) {
-  return [
+  const lines = [
     '# Daily Briefing / 每日简报 - 2026-09-30',
     '_Asia/Shanghai - generated 2026-09-30 08:30_',
+    '',
+    // Option A: a document that declares only part of the contract is INVALID.
+    // This builder used to emit a title plus a Global/China story half, which
+    // the "fragment" carve-out read for the sections it declared. The four
+    // sections below plus the mandatory Coverage note make it a briefing, and
+    // none of them is a story line, so every count the tests assert is
+    // unchanged.
+    '## Top stories / 今日要闻',
+    '',
+    '## Market snapshot / 市场快照',
+    '| Market | Level | Chg | As of |',
+    '|---|---|---|---|',
+    '| S&P 500 | 7670.84 | -0.167% | 2026-09-30 04:38 |',
     '',
     '## Global',
     '### Economy',
     ...storyLines,
     '',
-  ].join('\n');
+  ];
+  for (const aspect of ['Politics', 'Business', 'Tech', 'Foreign affairs', 'Military', 'Social']) {
+    lines.push('### ' + aspect, '(quiet - no significant news today)');
+  }
+  lines.push('', '## China / 中国');
+  for (const aspect of ['经济', '时政', '商业', '科技', '外交', '军事', '社会']) {
+    lines.push('### ' + aspect, '(无重大新闻)');
+  }
+  // The four sections are declared but carry no story line: nothing here adds
+  // to the counts the tests assert, and the Watchlist is never empty of
+  // reference in a way the Sources rule would notice.
+  lines.push('', '## Watchlist / 持续关注');
+  lines.push('', '## Coverage note / 覆盖说明', '- Window: 2026-09-30 08:30 Asia/Shanghai.',
+    '- story lines: ' + storyLines.length + ' | full: 0 | feed: 0 | link: 0.',
+    '', '## Sources / 来源', '- BBC - https://example.com/a', '');
+  return lines.join('\n');
 }
 
 /** The printed counts line, parsed into numbers. */
@@ -281,7 +314,7 @@ test('a story-shaped bullet in Market snapshot, the Coverage note or the Sources
   const bullet = (label) => '- **' + label + '** - structurally illegal. [src:BBC 2026-09-29 12:10](https://example.com/' + label + ') [prov:full]';
   const variants = [
     ['## Market snapshot', briefing().replace('## Global', bullet('Market-shaped') + '\n\n## Global'), 'Market-shaped'],
-    ['## Coverage note', briefing().replace('Quiet aspects: none.', 'Quiet aspects: none.\n' + bullet('Coverage-shaped')), 'Coverage-shaped'],
+    ['## Coverage note', briefing().replace('- Quiet aspects: none.', '- Quiet aspects: none.\n' + bullet('Coverage-shaped')), 'Coverage-shaped'],
     ['## Sources', briefing().replace('## Sources / 来源', '## Sources / 来源\n' + bullet('Sources-shaped')), 'Sources-shaped'],
   ];
   // Positive control: the untouched fixture is accepted, so "exit 2" below is
@@ -303,14 +336,28 @@ test('a story-shaped bullet in Market snapshot, the Coverage note or the Sources
 
 test('an indented bullet is never a story, in any bucket', (t) => {
   const dir = tempDir(t);
-  const indented = (label, url) => '  - **' + label + '** - [src:BBC 2026-09-29 12:10](' + url + ') [prov:full]';
+  // What this control PROVES (restored, sweep-3 finding N5): the sub-note
+  // exemption is exactly "a bold label with its own reference and no summary".
+  // Every injected bullet carries a bold headline, a real [src:...](url)
+  // reference AND its [prov:full] marker, so the exemption is the only thing
+  // keeping them inert in all four buckets - a rule that stopped exempting a
+  // labelled reference fails here at once.
+  //
+  // It used to be written with a plain "Label: text" bullet carrying no bold and
+  // no marker. The sweep showed that weakened shape still exits 0 even when the
+  // exemption is removed entirely, so it proved nothing about the exemption.
+  // Do not weaken it back: the assertion below pins the injected shape.
+  const subNote = (label, url) => '  - **' + label + '** - [src:BBC 2026-09-29 12:10](' + url + ') [prov:full]';
   const md = briefing()
-    .replace('| S&P 500 |', indented('Indented market', 'https://example.com/i1') + '\n| S&P 500 |')
-    .replace('Quiet aspects: none.', 'Quiet aspects: none.\n' + indented('Indented coverage', 'https://example.com/i2'))
-    .replace('- BBC - https://www.bbc.co.uk/news/articles/example-one', indented('Indented sources', 'https://example.com/i3') + '\n- BBC - https://www.bbc.co.uk/news/articles/example-one')
-    .replace('### Politics', indented('Indented global', 'https://example.com/i4') + '\n### Politics');
-  for (const label of ['Indented market', 'Indented coverage', 'Indented sources', 'Indented global']) {
-    assert.ok(md.includes(label), 'injection of "' + label + '" did not apply');
+    .replace('| S&P 500 |', subNote('Indented market', 'https://example.com/i1') + '\n| S&P 500 |')
+    .replace('- Quiet aspects: none.', '- Quiet aspects: none.\n' + subNote('Indented coverage', 'https://example.com/i2'))
+    .replace('- BBC - https://www.bbc.co.uk/news/articles/example-one', subNote('Indented sources', 'https://example.com/i3') + '\n- BBC - https://www.bbc.co.uk/news/articles/example-one')
+    .replace('### Politics', subNote('Indented global', 'https://example.com/i4') + '\n### Politics');
+  for (const [label, url] of [['Indented market', 'https://example.com/i1'],
+    ['Indented coverage', 'https://example.com/i2'], ['Indented sources', 'https://example.com/i3'],
+    ['Indented global', 'https://example.com/i4']]) {
+    assert.ok(md.includes(subNote(label, url)),
+      'the injected sub-note must keep its bold label, its [src:] reference and its [prov:] marker: ' + label);
   }
   const res = runScript(SCRIPT, [writeText(join(dir, 'briefing.md'), md)]);
 

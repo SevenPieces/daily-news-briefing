@@ -98,7 +98,9 @@ test('storyLines equals the number of story lines in the fixture markdown', (t) 
   // (coverage note, sources) inflated it past the real story count.
   assert.equal(payload.storyLines, expectedStoryLines);
   assert.equal(payload.sections, 7);
-  assert.equal(payload.aspects, 4);
+  // The fixture is contract-complete: all seven Global and seven China aspect
+  // headings are present, quiet or not (F1b), so it reports the contract's 14.
+  assert.equal(payload.aspects, 14);
 });
 
 // ---------------------------------------------------------------------------
@@ -244,11 +246,11 @@ test('the aspects figure counts contract aspects, not Coverage-note sub-headings
 
   // The contract aspect count is the same either way...
   assert.equal(aspectsA, aspectsB);
-  assert.equal(aspectsA, 4, 'the fixture has Economy, Politics, 经济 and 时政');
+  assert.equal(aspectsA, 14, 'the fixture carries all seven Global and seven China aspects');
   // ...and the note still renders as a collapsible block, with its own unique id.
   const html = readText(outA);
   assert.match(html, /Additional notes/);
   const ids = [...html.matchAll(/<details class="aspect" id="(a\d+)"/g)].map((m) => m[1]);
-  assert.equal(ids.length, 5, 'four aspects plus the note block');
+  assert.equal(ids.length, 15, 'fourteen aspects plus the note block');
   assert.equal(new Set(ids).size, ids.length, 'every block id is unique');
 });

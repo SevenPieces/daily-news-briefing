@@ -25,6 +25,8 @@ briefing-state.json
 .markets.json
 .feeds.json
 .fetch-ledger.json
+.run-report.md
+.state-seed.json
 .staging/
 briefing-*.md
 briefing-*.html

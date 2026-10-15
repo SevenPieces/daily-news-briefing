@@ -5,8 +5,13 @@
 // tested directly as well as through the tools.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+// SW44-2 (round 33): every OTHER file in this suite imports tests/helpers.mjs, whose
+// top-level guard refuses to run under an ambient node:test recursion context. This
+// file imports nothing else from it, so it takes the guard by side effect - the whole
+// suite must be covered by the refusal, not all but one file.
+import './helpers.mjs';
 import {
-  STORY_SECTIONS, describeProblems, headingText, headings, hasSourceRef,
+  STORY_SECTIONS, contentLines, describeProblems, headingText, headings, hasSourceRef,
   isStoryLine, looksLikeStory, sectionOf, sourceRef, structureProblems,
 } from '../scripts/lib/sections.mjs';
 
@@ -135,6 +140,49 @@ test('structureProblems leaves a valid briefing alone, prose mentions included',
     '## Sources / 来源', '- BBC - https://x/a',
   ].join('\n');
   assert.deepEqual(structureProblems(md), []);
+});
+
+// ---------------------------------------------------------------------------
+// contentLines(): the split set is CLOSED BY SPECIFICATION at Unicode's
+// mandatory line breaks. This is the unit-level pin for SA-26-2 (round 13,
+// sweep 26): the round-12 comment claimed "every separator" and was measurably
+// false, and VT, FF and NEL each reproduced SA-25-1's fail-open exactly.
+// ---------------------------------------------------------------------------
+
+test('contentLines splits on exactly the seven Unicode mandatory line breaks, and on nothing else', () => {
+  // Line_Break BK/CR/LF/NL - the whole Mandatory Break class.
+  const BREAKS = [
+    ['U+000A LF', '\n'],
+    ['U+000B VT', '\u000b'],
+    ['U+000C FF', '\u000c'],
+    ['U+000D CR', '\u000d'],
+    ['U+0085 NEL', '\u0085'],
+    ['U+2028 LS', '\u2028'],
+    ['U+2029 PS', '\u2029'],
+  ];
+  for (const [name, sep] of BREAKS) {
+    assert.deepEqual(contentLines('a' + sep + 'b'), ['a', 'b'],
+      name + ' is a mandatory line break and contentLines() must read it as one');
+  }
+  assert.deepEqual(contentLines('a\r\nb'), ['a', 'b'], 'CRLF is one break, not two');
+
+  // Line_Break GL/ZW/WJ/BA - not line breaks in any standard. Reading one of
+  // these as a break would invent a line no consumer of the shared grammar can
+  // see, which is why the boundary stops here; sweep 26 measured that such a
+  // document is ONE line to guard, gates, renderer and indexer alike.
+  const NOT_BREAKS = [
+    ['U+00A0 NBSP (GL)', '\u00a0'],
+    ['U+180E MONGOLIAN VOWEL SEPARATOR (GL)', '\u180e'],
+    ['U+200B ZERO WIDTH SPACE (ZW)', '\u200b'],
+    ['U+2060 WORD JOINER (WJ)', '\u2060'],
+    ['U+3000 IDEOGRAPHIC SPACE (BA)', '\u3000'],
+    ['U+FEFF ZWNBSP (WJ)', '\ufeff'],
+  ];
+  for (const [name, ch] of NOT_BREAKS) {
+    assert.deepEqual(contentLines('a' + ch + 'b'), ['a' + ch + 'b'],
+      name + ' is NOT a line break and contentLines() must not split on it');
+  }
+  assert.deepEqual(contentLines(''), ['']);
 });
 
 test('describeProblems names every problem kind in words a reader can act on', () => {

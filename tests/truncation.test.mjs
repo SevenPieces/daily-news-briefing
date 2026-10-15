@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { jsonOf, runScript, tempDir } from './helpers.mjs';
+import { jsonOf, runScript, tempDir, trackTempDir } from './helpers.mjs';
 
 // A throwaway HTTP server in its own process: the skill's curl transport is a
 // separate process, and a server inside the test runner cannot answer it.
@@ -43,7 +43,10 @@ S(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 // Sequential ports, so two tests in one run cannot collide with each other.
 let nextPort = 18500;
 function startServer(mode) {
-  const dir = mkdtempSync(join(tmpdir(), 'dnb-srv-'));
+  // Registered, not merely created (round 29, S40-3): the server process is
+  // killed by the row's own t.after(), which would otherwise leave this scratch
+  // directory - and srv.py in it - behind in os.tmpdir().
+  const dir = trackTempDir(mkdtempSync(join(tmpdir(), 'dnb-srv-')));
   const file = join(dir, 'srv.py');
   writeFileSync(file, SERVER);
   const port = nextPort++;

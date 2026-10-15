@@ -22,7 +22,7 @@ trace to a real source. Nothing is invented, estimated, or padded.
 | Aspects | Economy, Politics, Business, Tech, Foreign affairs, Military, Social |
 | Global scope | Major powers: US, EU/UK, Russia and Eastern Europe, China-world relations, Japan and the Koreas, Middle East, international institutions |
 | China scope | Mainland national, plus Hong Kong, Taiwan and Macau, and city-level stories when they are genuinely worth noting |
-| Volume | 20-25 distinct stories total; a Top story repeated in its section is one story but two story lines; allocated by importance; a quiet aspect is never omitted: its heading is rendered even when the aspect is quiet, and the heading is followed by the marker |
+| Volume | 20-25 distinct stories total; distinct stories are the unique story titles across Top stories, Global and China, so a Top story repeated in its section is one story but two story lines, and a Watchlist entry does not count; allocated by importance; a quiet aspect is never omitted: its heading is rendered even when the aspect is quiet, and the heading is followed by the quiet marker; a run outside the 20-25 band - above 25 or below 20 - states its distinct-story count and a one-line reason for it in the coverage note |
 | Budget | No fixed fetch count binds: coverage decides it, and a search-derived China section routinely runs past a band a feed-only run fits in; every article-page fetch is counted by URL in `.fetch-ledger.json` and stated in the coverage note |
 
 ## 2. Coverage window (never ask)
@@ -79,14 +79,18 @@ Hard rules:
 
 1. Every item has a primary link and a publication timestamp inside the window.
 2. Aggregator-only items are dropped. Google News, Baidu News and Weibo hot
-   search are discovery surfaces, never the cited primary.
+   search are discovery surfaces, never the cited primary. A fetch target must be
+   an actual link a discovery surface carried - a search result URL, a feed item's
+   own link, or a link on a page. Never construct a URL from a headline, slug or
+   pattern and fetch it as a citation, and never cite one, even when it resolves:
+   the link is evidence, and a rebuilt one is not.
 3. Paywalled items show headline plus link only, tagged paywalled. Never
    paraphrase locked content.
 4. Conflicting reports are shown side by side; do not silently pick a winner.
 5. Developing or unconfirmed stories are labelled as such.
 6. Market numbers come only from the collector APIs, each with its as-of time.
    A missing instrument is marked unavailable, never estimated from prose.
-7. No filler. An aspect with no real news is omitted and noted as quiet.
+7. No filler. An aspect with no real news is **never omitted**: its heading is rendered even when the aspect is quiet, and the heading is followed by the quiet marker (section 5); a quiet aspect is never omitted. Nothing is padded to hit the count.
 8. **Publisher feeds are primaries.** An item from an outlet's own RSS feed (its
    domain, with a per-item pubDate) is a dated primary: cite link + time, write
    the summary from the feed's own description, and never paraphrase locked body
@@ -128,6 +132,12 @@ mkdir -p "$STAGE"
 : > "$STAGE/.run-start"
 if [ -f "$OUT/briefing-state.json" ]; then
   cp "$OUT/briefing-state.json" "$STAGE/briefing-state.seed.json"
+  cp "$OUT/briefing-state.json" "$OUT/.state-seed.json"
+  chmod 600 "$OUT/.state-seed.json"
+fi
+if [ ! -f "$OUT/.state-seed.json" ]; then
+  : > "$OUT/.state-seed.json"
+  chmod 600 "$OUT/.state-seed.json"
 fi
 SKILL="${SKILL:-${DSH_HOME:-$HOME/.dsh}/skills/daily-news-briefing}"
 DATE=$(TZ=Asia/Shanghai date +%F)
@@ -158,27 +168,42 @@ rule out a competing run should do the preflight check - list the staging
 directory for a live run's files - and abandon or serialise rather than share
 $STAGE.
 
+**Preflight a dirty working directory.** Before any collection, list `$OUT` for
+files an earlier run left behind: a stale `.staging/`, a half-written
+`briefing-$DATE.md`, `.items.json`, `.markets.json` or `.feeds.json`, or a
+`briefing-state.json` that was written without its delivery. Name the files this
+run found rather than inheriting them in silence - a leftover staging directory
+reads as this run's own scratch, and a leftover artifact as this run's own output
+- and say what the run does with each: re-collect over it, or abandon and
+serialise under the one-run-at-a-time rule above.
+
 All research scratch - subagent output, feed dumps, fetched pages - lives under
 `$STAGE`, and the run deletes that directory before it finishes (Step 7). The
 run's own artifacts - `.markets.json`, `.feeds.json`, `.items.json`,
 `.fetch-ledger.json` - stay in `$OUT`; staging holds nothing the run keeps.
+The run's own process reporting has one permitted home, `$OUT/.run-report.md` - hidden, `0600`, **never a deliverable** - so it is written even when the run delivers only the HTML. Scratch goes in `$STAGE`, and the report goes nowhere else.
 
 Step 1 leaves two files of its own in `$STAGE`: `.run-start`, the mark Step 7
 measures the run against **and the instant this run's coverage window ends**, and
 `briefing-state.seed.json`, a copy of the state as it stood before `plan` or
-`update` touched it - the baseline Step 6's post-`update` repair restores. Step 7
-clears both with the directory. The mark is read, never rewritten: its mtime is
-the briefing's start time, so re-running `touch` on it would move the window.
+`update` touched it - the baseline Step 6's post-`update` repair restores. It
+keeps a second copy of that seed in `$OUT/.state-seed.json` (hidden, `0600`),
+so the repair stays possible for the whole run: staging and both seed copies are
+deleted only at the very end, after the delivery is presented and the sweep has
+run (Step 7). The mark is read, never rewritten: its mtime is the briefing's
+start time, so re-running `touch` on it would move the window.
 
 ### Step 2 - Compute the window
+
+The plan JSON's `window` carries the ten window fields since, until, hours, capped, gapHours, uncoveredHours, previousBriefingAt, maxWindowHours, firstRunHours and the one-line label, beside `command` and `statePath`. Every one is read through the window path, as `window.since` and `window.until` show.
 
 ~~~sh
 node "$SKILL/scripts/update-state.mjs" plan --state "$OUT/briefing-state.json" --run-start "$STAGE/.run-start"
 ~~~
 
-It prints JSON containing since, until, hours, capped, gapHours,
-uncoveredHours, previousBriefingAt, maxWindowHours, firstRunHours and a one-line
-label (that is the whole object; this list is not an excerpt). `until` is the
+The command prints a JSON object whose members are `command`, `statePath` and the `window` object, and the ten window fields are nested under that `window` path: `window.since` and `window.until` are the window's ends, then `window.hours`, `window.capped`, `window.gapHours`, `window.uncoveredHours`, `window.previousBriefingAt`, `window.maxWindowHours`, `window.firstRunHours` and the one-line `window.label`. That field list is the whole `window` object, not an excerpt, so a run reads every one of them through `window` rather than as a top-level member.
+
+`until` is the
 run start mark's instant, so the window runs from the previous briefing's start
 to this briefing's start; omitting `--run-start` falls back to the command's own
 clock and says so on stderr. Use those values verbatim in the header and coverage note: when
@@ -201,8 +226,9 @@ JSON's `window.since` field, the announced window's start, not the shell's
 clock.
 
 ~~~sh
+SINCE=$(node "$SKILL/scripts/update-state.mjs" plan --state "$OUT/briefing-state.json" --run-start "$STAGE/.run-start" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).window.since))')
 node "$SKILL/scripts/collect-markets.mjs" --out "$OUT/.markets.json"
-node "$SKILL/scripts/fetch-feeds.mjs" --since <SINCE> --out "$OUT/.feeds.json"
+node "$SKILL/scripts/fetch-feeds.mjs" --since "$SINCE" --out "$OUT/.feeds.json"
 ~~~
 
 Both collectors exit non-zero when they collected nothing at all - every feed
@@ -227,7 +253,15 @@ story line. See `reference/sources.md` for the full shape.
 Use web_search for discovery, then read candidate articles with
 `scripts/fetch-page.mjs` (it varies the header profile and the transport, so a
 UA-sensitive gate does not read as a block, and it reports which date field it
-used); `web_fetch` remains a valid fallback. `--text` is the flag that returns
+used); `web_fetch` remains a valid fallback. Put every URL that appears in a
+shell command in **single-quote form** - the safe one. Double quotes are not
+enough: inside them a URL carrying `$(...)` or a backtick still runs, because the
+shell performs command substitution there, so a link built to contain one
+executes; single-quote characters are inert. A URL containing a single quote is
+never passed through a shell at all - pass it as a script argument, an argv
+element of `node "$SKILL/scripts/fetch-page.mjs" "$URL"`, so no quoting form has
+to carry it. An unquoted URL is also lost before it runs: a search URL is full
+of `&` and the shell ends the command at the first unquoted one. `--text` is the flag that returns
 the page text, and it hard-truncates that text at 1500 characters - the
 `textLength` the tool prints either way is the full stripped length. A record
 whose summary needs the body must be read with `--text`, but a truncated
@@ -315,11 +349,12 @@ story *about* Hong Kong, Taiwan or Macau is China's wherever the event happens.
 Cross-section stories follow the placement tie-break in
 `reference/output-contract.md` for everything the rule above does not assign: the
 place the event happens decides the section, and it decides ahead of source
-language and scope. A China line for an event in China may be written from a
+language and scope. A China line for an event in China is written from a
 Chinese-language page or from the publisher's own page - never a Chinese outlet's
 foreign-language edition - while `China-world relations` in the Global scope
-covers relations whose event happens outside China. Disclose the call in the
-coverage note.
+covers relations whose event happens outside China. When the only in-window page
+for a China story is in another language, cite that page and disclose the
+other-language citation in the coverage note's variable part.
 
 ### Step 6 - Write Markdown, render, update state
 
@@ -329,19 +364,25 @@ Write "$OUT/briefing-$DATE.md" in the exact structure in
 ~~~sh
 node "$SKILL/scripts/md-to-items.mjs" "$OUT/briefing-$DATE.md" --out "$OUT/.items.json" \
   && node "$SKILL/scripts/check-diversity.mjs" "$OUT/briefing-$DATE.md" \
-  && node "$SKILL/scripts/check-provenance.mjs" "$OUT/briefing-$DATE.md"
-node "$SKILL/scripts/update-state.mjs" update --state "$OUT/briefing-state.json" --items "$OUT/.items.json" --out "$OUT/briefing-state.json" --date "$DATE" --run-start "$STAGE/.run-start"
-node "$SKILL/scripts/render-html.mjs" "$OUT/briefing-$DATE.md" --out "$OUT/briefing-$DATE.html"
+  && node "$SKILL/scripts/check-provenance.mjs" "$OUT/briefing-$DATE.md" \
+  && node "$SKILL/scripts/update-state.mjs" update --state "$OUT/briefing-state.json" --items "$OUT/.items.json" --out "$OUT/briefing-state.json" --date "$DATE" --run-start "$STAGE/.run-start" \
+  && node "$SKILL/scripts/render-html.mjs" "$OUT/briefing-$DATE.md" --out "$OUT/briefing-$DATE.html"
 ~~~
 
 `md-to-items.mjs` parses the Markdown you just wrote into the item index `update`
 stores, so it runs first, and `update` must run against the same `--state` file
 `plan` wrote, while the recorded window is still usable, so it closes coverage
 at the end `plan` announced. Which shell runs it is irrelevant. If `md-to-items`
-fails, do not run `update`. The `&&` chain still guards the run, though not
-because a stale file would survive: `md-to-items` removes the `.items.json`
-before it parses, so a failed parse leaves no file behind and `update` then
-fails loudly with exit 2 on the missing index instead of ingesting one.
+fails, do not run `update`. The `&&` chain is one statement from `md-to-items`
+through `update` and `render-html`, so **a gate refusal stops both of them**:
+the run is neither recorded in the state nor published as an HTML artifact while
+the document is refused. Run the block as written - never split it across
+statements or drop a `&&` - and if you run the commands another way, put the
+whole run under `set -e` so a refusal stops it just the same. The chain guards
+the run for a second reason too, though not because a stale file would survive:
+`md-to-items` removes the `.items.json` before it parses, so a failed parse
+leaves no file behind and `update` then fails loudly with exit 2 on the missing
+index instead of ingesting one.
 
 Both gates run **before** `update`, on purpose: the coverage note's per-story-line
 counts and its fetch figure are copied from their output, and a note reconciled
@@ -400,14 +441,22 @@ is refused even with `--force`, because the baseline would move backwards.
 
 ### Step 7 - Deliver
 
-Present the HTML file, and summarize the same content in chat (never only a
+Write everything the run produces first: the run's own process reporting to its
+one permitted home, `$OUT/.run-report.md` (hidden, `0600`, **never a
+deliverable** - a run artifact like the ledger, so it may be absent), then
+present the HTML file and summarize the same content in chat (never only a
 link). Keep the Markdown, the state JSON and the run artifacts `.markets.json`,
 `.feeds.json`, `.items.json` and `.fetch-ledger.json` in `$OUT`, but deliver only
-the HTML.
+the HTML. Scratch stays in `$STAGE`; the report does not live there.
+
+**Only after that final write, run the sweep** - the order is the rule: write
+everything (the run report included) -> run the sweep -> delete staging and the
+seed. A sweep run mid-Step-7 cannot see the report it is meant to account for,
+and its prune list has to cover the report's permitted home.
 
 The run must have written nothing outside `$OUT`. That is measurable with Step
 1's `.run-start` mark, and it is worth measuring exactly when the run has
-something to answer for: **run the sweep below if this run wrote any file of its
+something to answer for: **run the sweep if this run wrote any file of its
 own** - a replay, a helper script, a subagent's scratch file, a state copy, a
 downloaded page - and skip it for a run that used only the documented scripts,
 which write only where the contract says. The judge of "wrote a file of its own"
@@ -415,21 +464,47 @@ is the run's own actions, not a guess: if you cannot say which files the run
 itself wrote, run the sweep.
 
 The command lists every file under the working directory changed since Step 1,
-with `$OUT` pruned; empty output is the pass. Each path printed is a candidate,
-not a verdict: delete the ones this run wrote - they are scratch, and Step 1
-confines scratch to `$STAGE` - and leave any this run cannot account for, naming
-it in the coverage note. This measurement runs before `.run-start` itself goes.
+with `$OUT` pruned; empty output is the pass. The command cannot know who wrote
+what, so it prints **any** newer path outside `$OUT`, including foreign paths
+this run never touched - a foreign path in its output is expected, not a defect.
+The sweep's **verdict** is run-scoped: the only path it acts on is a path this
+run itself wrote. Each path
+printed is a candidate, not a verdict: delete the ones this run wrote - they are
+scratch, and Step 1 confines scratch to `$STAGE` - and leave alone any path this
+run cannot account for, because it is a foreign path the run does not touch:
+name it in the run report (`$OUT/.run-report.md`), never in the coverage note,
+which was finalised at Step 6 and is not reopened. A sweep that finds only
+foreign paths passes. `$OUT` holds only the files the contract names there,
+`.run-report.md` and `.state-seed.json` included - both are written to that home
+and to nowhere else, so neither is ever a sweep candidate outside it. This
+measurement runs before `.run-start` itself goes.
 
-Then delete the run's staging directory - the run's own, under Step 1's
-one-run-at-a-time rule for a shared `$OUT` - so every research scratch file goes
-with it and the next run starts from an empty path - the last line removes the
-`.staging` parent once it is empty:
+Re-assert `0600` on the state-bearing run artifacts and the run's own hidden
+files, because a file re-materialised by a shell copy follows the umask rather
+than the writer:
+
+~~~sh
+chmod 600 "${OUT:?}/.markets.json" "${OUT:?}/.feeds.json" "${OUT:?}/.items.json" "${OUT:?}/briefing-state.json" "${OUT:?}/.fetch-ledger.json"
+[ -f "${OUT:?}/.run-report.md" ] && chmod 600 "${OUT:?}/.run-report.md"
+[ -f "${OUT:?}/.state-seed.json" ] && chmod 600 "${OUT:?}/.state-seed.json"
+true
+~~~
+
+Then, and only then, delete the run's staging directory and the seed copies.
+Staging is the run's own, under Step 1's one-run-at-a-time rule for a shared
+`$OUT` - so every research scratch file goes with it and the next run starts
+from an empty path - and the seed is deleted at the very end too, after the
+delivery has been presented and the sweep has run, because the repair needs it
+until then. The last line removes the `.staging` parent once it is empty:
 
 ~~~sh
 find "${PWD:?}" -name .staging -prune -o -path "${OUT:?}" -prune -o -newer "${STAGE:?}/.run-start" -type f -print
 rm -rf "${STAGE:?}"
 rmdir "${OUT:?}/.staging" 2>/dev/null || true
+rm -f "${OUT:?}/.state-seed.json"
 ~~~
+
+**When the seed is already gone**, the sanctioned repair is the seed copy in `$OUT/.state-seed.json` (Step 1 writes it for exactly this). A fresh `plan` from the closed baseline is **not the sanctioned** path, because it measures from the moment the last `update` closed and excludes everything the run researched. If neither copy survives, say so in the coverage note rather than inventing a window.
 
 ## 5. Output contract
 
@@ -443,9 +518,16 @@ Tags: #new, #followup, #developing, #paywalled, #unverified. Global content is
 English; China content is Chinese. Structural labels are bilingual.
 
 A quiet aspect carries no stories: its heading is followed by the marker and
-nothing else, written in the section's own language - `(quiet - no significant
-news today)` under Global, `(无重大新闻)` under China - never a mixed form such
-as `(quiet - 今日无重要新闻)`.
+nothing else, written in the section's own language.
+`(quiet - no significant news today)` under Global.
+`(无重大新闻)` under China.
+Never a mixed form such as `(quiet - 今日无重要新闻)`.
+
+A fenced block is inert: a line opening with three or more backticks or tildes
+starts a code fence, and every fenced line is never structure, never a heading
+and never counted - the renderer draws it as a code block. An unclosed fence is
+refused by both gates and by `md-to-items.mjs`, naming the line it opened on,
+so never leave a stray fence in the Markdown.
 
 ## 6. Quality gate
 
@@ -471,6 +553,11 @@ as `(quiet - 今日无重要新闻)`.
   `node "$SKILL/scripts/check-provenance.mjs" "$OUT/briefing-$DATE.md"` after
   writing the Markdown; it exits non-zero on any story missing a marker,
   carrying more than one, or carrying no `[src:...]` source reference.
+- The `## Sources` list carries one line per distinct outlet label cited
+  anywhere in the briefing as a `[src:]` or an `[alt:]`, in first-appearance
+  order and with no repeats, each line the first URL cited for its label. Both
+  gates refuse an empty list, a cited outlet with no line, and a label listed
+  twice, naming the outlet; fix the list, never the stories.
 - Source diversity: neither section may rest on a single outlet. Run
   `node "$SKILL/scripts/check-diversity.mjs" "$OUT/briefing-$DATE.md"` after
   writing the Markdown; it exits non-zero when a section's primaries are all one
@@ -482,7 +569,10 @@ as `(quiet - 今日无重要新闻)`.
   story. If no different-outlet alternate exists, keep the stories and leave the
   note. Never drop a story to clear a note, and never relabel a republished page
   as a different outlet - the label must name the outlet that published the page
-  you cite.
+  you cite. Those single-outlet aspect notes stay advisory: `check-diversity.mjs`
+  does not fail the run for them. A run may disclose them voluntarily, but the
+  disclosure must match the gate's output exactly - name every aspect the gate
+  flagged, or none, never the subset that reads best.
 - The coverage note repeats the header window **verbatim** (same dates and times
   in Asia/Shanghai as the label in parentheses), so the header and the note can
   never disagree about the window.

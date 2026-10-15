@@ -216,9 +216,10 @@ only appears in a briefing when that new development exists.
 
     node scripts/update-state.mjs plan --state <path>
 
-Prints JSON with since, until, hours, capped, gapHours, uncoveredHours,
-previousBriefingAt, maxWindowHours, firstRunHours and a label string, applying
-exactly this rule:
+Prints JSON with `command`, `statePath` and a `window` object; the window
+object's fields are since, until, hours, capped, gapHours, uncoveredHours,
+previousBriefingAt, maxWindowHours, firstRunHours and a one-line label string,
+applying exactly this rule:
 
 - previous briefing exists: since = max(lastBriefingAt, end - 72h)
 - no previous briefing: since = end - 24h
@@ -281,14 +282,15 @@ losslessly for the fields that survive:
 - drop `key`, `status`, `timesSeen`, `outlets`, `firstSeen` and the hash key;
 - write `version: 2`.
 
-Nothing has to be done by hand. `plan` reads a v1 state as it stands and only
-adds `plannedWindow`; the conversion happens the next time `update` runs.
+Nothing has to be done by hand. `plan` reads a v1 state as it stands, adds
+`plannedWindow` and collapses any stored duplicate `(date,title)` entries to one
+entry per key; the v1 to v2 conversion happens the next time `update` runs.
 
 ## Commands
 
 | Command | Purpose |
 |---|---|
-| plan | reuse a usable plannedWindow (print it, compute nothing, write nothing), else compute the window - ending at `--run-start` when given - and record it as plannedWindow; do not otherwise mutate state |
+| plan | reuse a usable plannedWindow (print it, compute nothing, write nothing), else compute the window - ending at `--run-start` when given - and record it as plannedWindow; either way it collapses any stored duplicate `(date,title)` entries to one entry per key (the survivor keeps the newest `lastSeen` and the union of the watch flags, announced on stderr) - it appends no items and drops no sighting for age |
 | update | consume plannedWindow, append this run's items, rebuild the watchlist, write state |
 
 Both accept --state and --run-start (the run start mark; a path that does not

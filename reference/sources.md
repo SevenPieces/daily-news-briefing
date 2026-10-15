@@ -31,14 +31,14 @@ content) and may be cited as the primary link.
 | 外交部 | fmprc.gov.cn | China, Foreign affairs | (MOFA) an article page answered HTTP 200 on its first attempt (run gate note, 2026-10-01); no fetchable in-window page carried the 2026-10-02 release, which that run cited at a 澎湃新闻 URL (2026-10-02) |
 | 国务院台办 | gwytb.gov.cn | China, Taiwan | (Taiwan Affairs Office) an article page answered HTTP 200 on its first attempt (run gate note, 2026-10-01) |
 | 中国军网 | 81.cn, www.81.mil.cn | China, Military | (China Military Online) the cited article was fetched over `http://` (2026-10-02), as with MND above; the https form is unverified. When the only discoverable registry primary pages are index or TV-listing pages, or carry an out-of-window date, that aspect is **quiet (无重大新闻) is the honest outcome**, and the primary's date is **never back-dated into the window** to force a story |
-| 经济日报 | jingjiribao.cn | China, Economy | (Economic Daily) cited `[prov:full]` over `http://` (2026-10-02); the https form is unverified |
-| 中国经济网 | ce.cn | China, Economy | (China Economic Net) cited `[prov:full]` (2026-10-02); a 新华财经早报 front page carries only a date-only field and was dropped as unplaceable (2026-10-02) |
+| 经济日报 | jingjiribao.cn | China, Economy | (Economic Daily) **try `https://` first, fall back to `http://`** - the `http://` form is the one verified, and it carried a `[prov:full]` read (2026-10-02); the `https://` form is unverified |
+| 中国经济网 | ce.cn | China, Economy | (China Economic Net) **try `https://` first, fall back to `http://`** - the `http://` form is the one verified, and it carried a `[prov:full]` read (2026-10-02); the `https://` form is unverified. A 新华财经早报 front page carries only a date-only field and was dropped as unplaceable (2026-10-02) |
 | 上海证券报 | cnstock.com | China, Business | (Shanghai Securities News) cited `[prov:full]` (2026-10-02) |
+| 人民网 | people.com.cn | China, Politics | (People's Daily Online) probe 2026-10-11 HTTP 200 over both `https://` and `http://` from curl and from `fetch-page.mjs`; homepage is a live dated index; a real article page (`http://pic.people.com.cn/n1/2026/0926/c426981-40805699.html`) answered 200 on the first attempt with `titleSource: h1`, `publishedAt: "2026-09-26 01:52"` and `dateSource: body:text`, so the clock time comes from the body and the article is citable as a primary. Its own RSS (`people.com.cn/rss/politics.xml`) is frozen at 2025-06-05 - use HTML, not the feed |
 
 **One outlet, one label.** `check-diversity.mjs` compares the `[src:]` label as a
 raw string, so a story line prints the `Label` cell of the row it cites, character
-for character - never the English name in the notes, never the variant the page
-itself shows. A Chinese state or mainland row labels in Chinese (`新华网` for
+for character - never the English name in the notes, never the variant the page itself shows. A registry row that lists several domains - BBC is `bbc.com, bbc.co.uk` - is **one outlet under one label**: the two hosts are never counted as two outlets, because the gate compares labels and not hosts, and `check-diversity.mjs` never sees two outlets here. Cite the host the page was actually fetched from, under that one label. A Chinese state or mainland row labels in Chinese (`新华网` for
 news.cn, `中国政府网` for gov.cn, `中国人民银行` for pbc.gov.cn, `第一财经` for
 yicai.com, `澎湃新闻` for thepaper.cn); a row labelled in English (`SCMP`) is cited
 in English. Xinhua shows the cost of a second spelling: the page's own source line
@@ -128,8 +128,12 @@ reason is a licence gate.)
 
 Run the collectors with `node scripts/collect-markets.mjs [--out FILE] [--instruments a,b,c]`
 (default: the whole symbol map in the script) and
-`node scripts/fetch-feeds.mjs [--since ISO] [--out FILE] [--feeds url1,url2]`.
-Both accept `--timeout MS`. `collect-markets` exits 2 when no known instrument was
+`node scripts/fetch-feeds.mjs [--since ISO] [--out FILE] [--feeds url1,url2] [--timeout MS] [--only]`.
+Both accept `--timeout MS`. `--feeds` **adds to** the built-in pool rather than
+replacing it: the deterministic pool is always polled, and each `--feeds` URL is
+polled alongside it, so a run can extend its coverage but never narrow it by
+passing the flag. `--only` skips the built-in pool and the Google News queries and
+polls just the `--feeds` URLs, for a run that wants exactly those feeds. `collect-markets` exits 2 when no known instrument was
 requested and 1 when every requested instrument came back unavailable; `fetch-feeds`
 exits 1 when every feed failed, and 2 on a `--since` it cannot parse or a
 non-numeric `--timeout`. Build a window with the state script, not by hand:

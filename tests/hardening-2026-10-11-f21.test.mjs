@@ -18,19 +18,19 @@
 //       FIFO passed as --out /dev/fd/3 or /proc/self/fd/3 hung all three collectors
 //       (killed at 4 s, zero stderr) where 7297425 REFUSED /proc/self/fd/3 with exit 2.
 //       The ENXIO branch now classifies the path with statSync() and refuses a FIFO.
-//       DE-FLAKED (fix round 9): the collect-markets arm's --out guard sits AFTER its
-//       live HTTP requests, and the fixture killed the child at its own 8 s cap before
-//       the guard existed to be asked - so one full-suite run in three reported a FIFO
-//       HANG THAT NEVER HAPPENED. Measured with the same descriptor fixture on this
-//       host: collect-markets reaches the guard in 3.1-4.9 s at its default
-//       --timeout 20000 (6 samples) and in 2.2-2.5 s at --timeout 5000 (3 samples),
-//       while --timeout 500 - the shape that was expected to shrink the window - takes
-//       36.4 s, because a sub-5 s flag sends every instrument down the curl fallback
-//       whose own floor is 5 s. The arm therefore KEEPS its default --timeout and the
-//       fixture's cap carries the margin (25 s, above the collector's bounded work);
-//       the fixture now also reports the child's elapsed time and any stderr it
-//       produced before the cap, and the failure message separates "never reached the
-//       guard" from "hung on the FIFO" instead of calling every timeout a hang.
+//       DE-FLAKED (fix round 9, AGAIN IN ROUND 38): the collect-markets arm's --out guard
+//       sits AFTER its live HTTP requests, so the fixture's cap used to clock the network
+//       instead of the guard, and a full-suite run reported a FIFO HANG THAT NEVER HAPPENED.
+//       Round 37's remedy was to widen the cap to 25 s, and that was NOT ENOUGH: the arm kept
+//       the collector's default --timeout 20000, whose own bound (node's 20 s abort plus the
+//       curl fallback's 20 s) is 40 s - inside the cap - so raw2 of the round-38 baseline
+//       still failed here. Round 38 fixes the ARM'S budget instead: it passes --timeout 5000,
+//       about a 10.5 s bound, and the 25 s cap is a watchdog over it. MEASURED at
+//       --timeout 5000: 972-1340 ms (5 samples) against the real network. The fixture still
+//       reports the child's elapsed time and any stderr produced before the cap, and the
+//       failure message separates "never reached the guard" from "hung on the FIFO" instead
+//       of calling every timeout a hang. (--timeout 500 remains the wrong shape: round 37
+//       measured 36.4 s for it, because a sub-5 s flag is raised to the 5 s floor.)
 //   R1 [Severe, regression] update-state's <state>.tmp accepted a CHARACTER DEVICE:
 //       with the temp name a link to /dev/null the command exited 0 and the STATE PATH
 //       was replaced by a link to /dev/null. The state and temp destinations now
@@ -321,34 +321,44 @@ test('R1: a character device at the state temp name is refused and the previous 
 // not left to a fallback open() that blocks for ever.
 // ===========================================================================
 test('F-21-3: a readerless FIFO at /dev/fd/3 and /proc/self/fd/3 is refused by all three collectors', { skip: !MKFIFO }, (t) => {
-  // ROUND 29 (S40-3): this row's fetch-page arm is killed by the fixture's cap on
-  // purpose, and a SIGKILLed child never runs fetch-page's own finally - so the
-  // scratch directory it made is swept here instead of being left in os.tmpdir().
+  // ROUND 29 (S40-3): a fetch-page child that dies before its own finally leaves its
+  // scratch directory behind. CORRECTED IN ROUND 38: the round-29 note said the cap KILLS
+  // this row's fetch-page arm "on purpose"; MEASURED on the current bytes it is NOT killed -
+  // it exits 2 in 48-49 ms (2 samples) under the 25 s cap - and it still leaves ONE
+  // fetch-page-* child in os.tmpdir() per run (2 runs measured, 2 children), because the
+  // scratch directory is made on the way to the write. The sweep is needed either way; what
+  // changed is that no cap decides when a child dies.
   return withOrphanSweep(t, 'F-21-3', () => {
   const dir = scratch('f213-fifo-descriptor');
   const fifo = join(dir, 'fifo3');
   execFileSync('mkfifo', [fifo]);
 
-  // WHY collect-markets IS THE ONE THAT FLAKED. Its --out guard is reached only
-  // AFTER its live HTTP requests (collect-markets.mjs:501 Promise.all, :528 the
-  // guard), so the fixture's cap decides its verdict rather than the guard's own
-  // answer: with the old 8 s cap, one of three full-suite runs failed with a FIFO
-  // HANG THAT NEVER HAPPENED, because the cap expired while the collector was
-  // fetching - not while it was blocked on a FIFO. Measured on this host with the
-  // same descriptor fixture: collect-markets at its documented default
-  // (--timeout 20000) reaches the guard in 3.1-4.9 s (6 samples, max 4922 ms) and
-  // at --timeout 5000 in 2.2-2.5 s (3 samples), while the fetch is bounded per URL
-  // by 8 x max(5 s, --timeout) (reference/output-contract.md:378) - so the cap is
-  // what has to have margin, and the arm's own default is the bound in force.
+  // ROUND 38 (SW49-F8): WHY collect-markets IS THE ONE THAT FLAKED - AND WHAT THE ROUND-37
+  // ANSWER GOT WRONG. Its --out guard is reached only AFTER its live quote requests
+  // (collect-markets.mjs:501 Promise.all, :528 the guard), so the fixture's cap decided this
+  // arm's verdict instead of the guard's own answer. MEASURED in the round-38 baseline: raw2
+  // failed HERE - 'collect-markets.mjs /dev/fd/3 ... did not answer within the 25000 ms
+  // fixture cap ... stderr ""' - a cap expiring over a live fetch, reported as the FIFO-hang
+  // shape.
   //
-  // MEASURED, AND THE REASON THIS ARM KEEPS ITS DEFAULT --timeout: passing
-  // --timeout 500 (the mandate's suggested shape, since the other two arms use it
-  // and it was expected to shrink the window) makes collect-markets SLOWER, not
-  // faster - 36.4 s for the same invocation against the same dead hosts, because
-  // the sub-5 s flag sends every instrument down the curl fallback, whose own
-  // bound is raised to the 5 s floor. The window here is widened by the CAP, not
-  // narrowed by the flag.
-  const fixtureCapMs = 25_000; // the collector's worst-case work, with margin
+  // Round 37's remedy was to WIDEN the cap to 25 s while leaving the arm at the collector's
+  // default --timeout 20000, and the citation beside it did not apply: the
+  // '8 x max(5 s, --timeout)' bound at reference/output-contract.md:378 is FETCH-PAGE's
+  // eight-attempt bound. collect-markets issues ONE request per instrument (getJson), then
+  // falls back to curl at `-m max(5, ceil(ms/1000))`, so its own bound is about 2 x --timeout:
+  // 40 s at the 20 s default - INSIDE a 25 s cap. The row was clocking the network.
+  //
+  // THE FIX IS THE ARM'S OWN BUDGET, NOT THE CAP. The arm now passes --timeout 5000, so its
+  // bound is node's 5 s abort plus curl's 5 s fallback - about 10.5 s - and the 25 s cap is a
+  // WATCHDOG (2.4x the bound) instead of the thing that decides the verdict. MEASURED on this
+  // host at --timeout 5000: 972-1340 ms (5 samples) against the real network, and round 37
+  // measured 2.2-2.5 s (3 samples) with this same descriptor fixture; the baseline failure
+  // needed the 20 s default. `--timeout 500` is NOT a smaller budget: round 37 MEASURED
+  // 36.4 s for it, because every transport raises a sub-5 s value to its 5 s floor.
+  //
+  // The fixture still reports the child's elapsed time and any stderr it produced before the
+  // cap, so a real regression still separates "never reached the guard" from "hung on the FIFO".
+  const fixtureCapMs = 25_000; // a watchdog: 2.4x the arm's own bounded fetch
 
   // The fixture: a helper holds a READ end (so a BLOCKING open would not wedge on
   // open(2)) and a WRITE end on fd 3 with NO READER. fd 3 survives exec, so the
@@ -384,9 +394,10 @@ test('F-21-3: a readerless FIFO at /dev/fd/3 and /proc/self/fd/3 is refused by a
   ].join(String.fromCharCode(10)) + String.fromCharCode(10));
 
   const collectors = [
-    // Its default, 20 000 ms, is left in place: see the note above - a small flag
-    // makes this arm slower and changes nothing about the guard under test.
-    ['collect-markets.mjs', []],
+    // ROUND 38 (SW49-F8): 5 s instead of the collector's 20 s default, so its own bound (about
+    // 2 x --timeout: node's abort plus the curl fallback) is ~10.5 s and the cap is a watchdog
+    // again - see the note above. The guard under test is the same either way.
+    ['collect-markets.mjs', ['--timeout', '5000']],
     ['fetch-feeds.mjs', ['--only', '--feeds', 'http://127.0.0.1:1/rss', '--timeout', '500']],
     ['fetch-page.mjs', ['http://127.0.0.1:1/x', '--retries', '1', '--timeout', '500']],
   ];

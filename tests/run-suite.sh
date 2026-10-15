@@ -99,29 +99,71 @@
 # one-reporter/one-destination forgery off stdout - MEASURED in round 36, the real TAP
 # reaches the runner and its counters refuse the run.
 #
-# THIS IS AN EVIDENCE INSTRUMENT AGAINST AN UNTRUSTED TEST SUITE, NOT A SECURITY
-# BOUNDARY AGAINST ITS CALLER (round 37, V36-F2b / SW48-F3). It binds the caller's
-# ARGUMENTS and it sanitises the two environment variables that reach node's own
-# process; it does not and cannot defend against a caller who owns its environment,
-# PATH, shell and working tree. THE CALLER-OWNED BOUNDARY AFTER ROUND 37:
+# WHAT THIS RUNNER IS, EXACTLY (round 38, SW49-F1/F2 - the round-37 claim was FALSE as
+# written and is NARROWED here). It is an evidence instrument against an HONEST BUT
+# FALLIBLE suite, and against the suite's own VERDICT TEXT: every fail-open attempt
+# through this script's ARGUMENTS or its two environment channels was REFUSED in round
+# 38, and a suite that merely reports its own result wrongly cannot pass it.
+#
+# IT IS NOT A BOUNDARY AGAINST THE SUITE'S OWN CODE. Round 37 said "against an UNTRUSTED
+# TEST SUITE" while C4 said every tests/*.test.mjs is CALLER-SUPPLIED; those two cannot
+# both hold, and the SUITE's reading is the one that fails. MEASURED (sweep 49, 3/3,
+# DETERMINISTIC): a test file reads THIS runner's TAP path - fs.readlinkSync('/proc/'
+# + process.ppid + '/fd/1'), or readdirSync($TMPDIR) for 'dnb-suite-*.tap' - writes a
+# forged summary to <tap>.takeover and rename()s it over the TAP. node keeps writing
+# the OLD inode, so there is NO race to lose, and the round-37 runner printed
+# "run-suite.sh OK" / exit 0 for a run with ZERO test rows and ZERO "# Subtest:"
+# headers (control: the same tree without the takeover is exit 1). A test file runs
+# with THIS RUNNER'S PRIVILEGES - it is not an outsider - so no in-process check can
+# close that class. Round 38 adds the TAP-IDENTITY HOLD below as an EXTRA BARRIER (it
+# DETECTS the inode swap and refuses to parse); a suite with these privileges can still
+# rewrite the TAP in place, or shadow `builtin`, and defeat it. The claim this runner
+# can support rests on the NARROWING above, NOT on that barrier.
+#
+# THE CALLER-OWNED BOUNDARY AFTER ROUND 38 (caller-owned = NOT closed, by construction):
 #   C1 a PATH-replaced `node` (and a direct `node --test`, which bypasses this script);
-#   C2 a PATH-replaced runner-side tool - `tee`, `awk`, `mktemp`, `grep`, `sed`,
-#      `cut`, `cat` - any of which can rewrite the TAP this runner parses;
-#   C3 shell-level shadowing through `BASH_ENV` or a SOURCED environment; the two
-#      FUNCTION routes (a `BASH_ENV`-defined `node()`) and an EXPORTED bash function
-#      `node` are the one part of C3 this script now closes - see the `unset -f` line
-#      below - but `BASH_ENV` can still rewrite this file's environment before its
-#      body runs;
-#   C4 a doctored working tree (any `tests/*.test.mjs` file is caller-supplied);
+#   C2 a PATH-replaced runner-side tool - the commands THIS revision invokes are `node`,
+#      `dirname`, `mktemp`, `awk`, `grep`, `cat` and `rm`; the scrub list is a
+#      SUPERSET (it also names `tee`, `sed` and `cut`, which this revision does not
+#      invoke, so a future edit that reintroduces them is already covered) - any of them
+#      can rewrite the TAP this runner parses;
+#   C3 shell-level shadowing through `BASH_ENV` or a SOURCED environment. THIS SCRIPT
+#      CLOSES ONLY ONE NARROW CASE: a function that shadows a scrub-list name is removed
+#      with `builtin unset -f` and then CHECKED (see the scrub below), which is what
+#      MEASURED (round 38) defeats the pair sweep 49 / round-37's verifier used - a
+#      `node()` TOGETHER WITH `unset() { :; }`. It does NOT close `BASH_ENV`: a
+#      BASH_ENV that shadows `builtin` (MEASURED: `builtin() { :; }` leaves `node()`
+#      in place and makes the post-scrub check read nothing) disarms the scrub AND its
+#      check, and a BASH_ENV that CALLS `node()` pre-empts this body entirely. Caller-owned;
+#      NOT closed;
+#   C4 a doctored working tree: every `tests/*.test.mjs` file is caller-supplied and RUNS
+#      WITH THIS RUNNER'S PRIVILEGES, so it can read fd 1, replace the TAP file, or edit
+#      this script between runs. SW49-F1's takeover is this row. NOT closed (the identity
+#      hold is a barrier, not a fix);
 #   C5 a `TMPDIR`-chosen TAP path plus a concurrent writer: the TAP is `mktemp`-created
-#      (O_EXCL), so it cannot be pre-created, but an adversary in that directory could
-#      race the file between node's write and the parse. REASONED, NOT MEASURED - say so.
-# CLOSED IN-REPO BY THIS ROUND, so they are NOT part of the boundary: the
+#      (O_EXCL), so its CONTENT cannot be pre-created - but its NAME is guessable, and a
+#      `rename()` over the path replaces the directory entry while node holds the old
+#      inode. MEASURED by sweep 49 (deterministic, 3/3): the round-37 note "REASONED, NOT
+#      MEASURED" was wrong about both the mechanism (a rename, not a race) and the actor
+#      (the suite itself, not an outsider in that directory). The TAP-IDENTITY HOLD below
+#      refuses the parse when the path no longer resolves to the inode this script created.
+#      It is an EXTRA BARRIER, not a closure: content rewritten in place (same inode) and a
+#      post-check swap are outside it.
+# CLOSED IN-REPO BY ROUND 37/38, so they are NOT part of the boundary: the
 # NODE_OPTIONS channel (the drop is verified, not announced - see below), the ambient
 # NODE_TEST_CONTEXT stand-down (`unset` below turns it green instead of refuse-red),
 # every argument except `--test-name-pattern` (allowlist), and the pattern VALUE as a
 # write channel into the parsed TAP (SW48-F1: the value is control-character-refused
 # AND only node's STDOUT is parsed).
+#
+# HOW TO READ THIS RUNNER'S OUTPUT: use the EXIT STATUS and the `run-suite.sh OK` /
+# `run-suite.sh FAIL` verdict line. Do NOT grep combined stdout+stderr for a summary
+# line: node's stderr and this script's own diagnostics are REPLAYED on stderr and are
+# NEVER column-0 TAP (round 38, F4 - every replayed stderr line is prefixed with
+# `[stderr] `, and the refused pattern value is printed with printf %q, so it cannot
+# carry a raw newline at all). Before round 38 a consumer doing
+# `... 2>&1 | grep '^# tests 692$'` got one hit from this script's OWN replay of the
+# caller's value while the runner was correctly refusing the run.
 #
 # USAGE: `bash tests/run-suite.sh` (from any cwd - it cd's to the repository root).
 # `--test-name-pattern=<value>` is the only argument it accepts, and that is how the
@@ -134,19 +176,61 @@ if [ -z "${BASH_VERSION:-}" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# SHELL-FUNCTION SCRUB (round 37, V36-F2b / SW48-F3 + its "ADDITION 1").
-# A caller can shadow a binary with a shell FUNCTION without touching PATH at all: an
-# EXPORTED function (BASH_FUNC_node%%) is inherited by every bash child, and BASH_ENV
-# is sourced before this body runs, so a `node()` from either one wins over the
-# real binary. MEASURED by sweep 48 on the round-36 bytes: each route made this
-# runner print OK / exit 0 for an invocation that executed ZERO test rows. The names
-# below are every external command this script invokes; `unset -f` removes the
-# function definitions, so each call resolves through PATH to the real binary.
-# THIS CLOSES ONLY THE FUNCTION ROUTES OF C3. It cannot close BASH_ENV itself (the
-# file is sourced before this line runs) and it cannot close C1/C2 - a replaced
-# BINARY on PATH is caller-owned by construction.
+# SHELL-FUNCTION SCRUB (round 37, V36-F2b / SW48-F3 + its "ADDITION 1"; REBUILT in
+# round 38, F1 + SW49-F5). A caller can shadow a binary with a shell FUNCTION without
+# touching PATH at all: an EXPORTED function (BASH_FUNC_node%%) is inherited by every
+# bash child, and BASH_ENV is sourced before this body runs, so a `node()` from either
+# one wins over the real binary. MEASURED by sweep 48 on the round-36 bytes: each route
+# made this runner print OK / exit 0 for an invocation that executed ZERO test rows.
+#
+# ROUND 38'S TWO DEFECTS, BOTH MEASURED:
+#   * round 37 scrubbed with a bare `unset -f`, and a shell FUNCTION outranks the
+#     `unset` BUILTIN - so a BASH_ENV that also defined `unset() { :; }` made the whole
+#     line a no-op and the shipped runner printed OK / exit 0 with 0 rows and 4 forged
+#     evidence lines (round-37 verifier F1). `builtin unset -f` bypasses a shadowed
+#     `unset`: MEASURED on bash 5.3.9, `builtin unset -f node` leaves
+#     `builtin type -t node` = file where a bare `unset -f node` leaves it = function;
+#   * the round-37 list was described as "every external command this script invokes"
+#     and omitted `dirname` and `rm`, both of which it DOES invoke. An EXPORTED
+#     `dirname()` survives that scrub and re-points ROOT, so the runner measured the
+#     attacker's tree and printed OK for the attacker's 692 rows (sweep 49, SW49-F5).
+#
+# THE LIST is every external command THIS revision invokes - node, dirname, mktemp,
+# awk, grep, cat, rm - PLUS tee, sed and cut, which this revision does NOT invoke but
+# the round-37 list carried: a deliberate SUPERSET, so a future edit that reintroduces
+# one of them is already covered.
+#
+# THE POST-SCRUB CHECK is the second half: the scrub itself is a builtin call that a
+# function can disarm, and a scrub that silently did nothing is exactly the round-37
+# defect. Every name is re-typed after the scrub, and a survivor REFUSES the run before
+# node is invoked.
+#
+# THIS STILL CLOSES ONLY ONE NARROW CASE OF C3. It cannot close BASH_ENV itself (the
+# file is sourced before this line runs), and it cannot close a BASH_ENV that shadows
+# `builtin` or `type`: MEASURED on bash 5.3.9, with `builtin() { :; }` in BASH_ENV the
+# scrub is a no-op AND the check reads nothing, so a `node()` shadow survives and both
+# barriers are gone. That is caller-owned and NOT closed. A replaced BINARY on PATH
+# (C1/C2) is caller-owned by construction.
 # ---------------------------------------------------------------------------
-unset -f node tee awk mktemp grep sed cut cat 2>/dev/null || true
+# R38-FUNCTION-SCRUB-BEGIN
+SCRUBBED_FUNCS=(node dirname tee awk mktemp grep sed cut cat rm)
+SURVIVING_FUNCS=()
+for fn in "${SCRUBBED_FUNCS[@]}"; do
+  builtin unset -f "$fn" 2>/dev/null || true
+done
+for fn in "${SCRUBBED_FUNCS[@]}"; do
+  if [ "$(builtin type -t "$fn" 2>/dev/null)" = function ]; then
+    SURVIVING_FUNCS+=("$fn")
+  fi
+done
+if [ "${#SURVIVING_FUNCS[@]}" -ne 0 ]; then
+  echo "run-suite.sh REFUSED: a shell FUNCTION shadowing a tool this runner invokes SURVIVED the" >&2
+  echo "  scrub (round 38, F1): ${SURVIVING_FUNCS[*]}. The function would answer the call instead of" >&2
+  echo "  the real binary, so this run would measure the caller's function and not the suite. node is" >&2
+  echo "  NOT invoked. Run the suite from a shell whose BASH_ENV does not define these functions." >&2
+  exit 1
+fi
+# R38-FUNCTION-SCRUB-END
 
 EXPECTED_TESTS=692
 # The suite-level mirror of f24's `trees` witness list (see the docblock above).
@@ -221,13 +305,27 @@ fi
 # lines and EVERY summary/counter/evidence check passed - only requirement 8 (node's
 # exit status, a property this runner does not own) refused the run.
 #
-# RULE IMPLEMENTED: a `--test-name-pattern` value must not contain ANY control
-# character - NUL, TAB, LF, CR, any C0 control (0x01-0x1F), DEL (0x7F) or any C1
-# control (0x80-0x9F in Latin-1). No legitimate TEST-NAME pattern needs one: node
-# patterns match the strings in `test('...')` calls. The value is refused BY NAME
-# BEFORE node is invoked, exactly like a bad argument. CR is included deliberately,
-# even though a bare CR cannot start a line this parser matches, because it is the
-# other way an argv word can carry a line break into a diagnostic.
+# RULE IMPLEMENTED: `[[ "$value" =~ [[:cntrl:]] ]]` - what BASH's LOCALE-DECODED
+# character classes match, NOT a byte rule. MEASURED on bash 5.3.9 (round 38):
+#   * REFUSED in every locale tested: the C0 controls 0x01-0x1F (including TAB 0x09,
+#     LF 0x0A and CR 0x0D) and DEL 0x7F;
+#   * REFUSED only when the locale DECODES the encoding as a control: U+0085, U+2028
+#     and U+2029 as UTF-8 MATCH under LC_ALL=C.UTF-8 and NOMATCH under LC_ALL=C;
+#   * NEVER refused, in any locale: RAW C1 bytes 0x80-0x9F (0x85 and 0x9B measured);
+#   * NUL cannot appear in this value at all - bash drops it and execve forbids it - so
+#     naming the class does not mean the byte is reachable.
+# The round-37 text called this "any C1 control (0x80-0x9F in Latin-1)", which the
+# measurements above falsify in BOTH directions (SW49-F4 / F5). The overreach is INERT
+# against this parser and is stated rather than papered over: only LF (0x0A) can start a
+# record, it is refused in every locale, the surviving bytes are not record separators
+# for awk or grep, and the parse below reads node's STDOUT ONLY - so no accepted byte can
+# write a column-0 line into the parsed TAP (sweep 49 tried 22 encoding shapes; all were
+# refused or inert).
+# No legitimate TEST-NAME pattern needs a control character: node patterns match the
+# strings in `test('...')` calls. The value is refused BY NAME BEFORE node is invoked,
+# exactly like a bad argument. CR is included deliberately, even though a bare CR cannot
+# start a line this parser matches, because it is the other way an argv word can carry a
+# line break into a diagnostic.
 #
 # The pattern is handled in ONE place only, so the rule cannot be bypassed by the
 # separate-value spelling: more than one pattern is refused (they would union on node
@@ -251,11 +349,16 @@ if [ "${#FORWARDED[@]}" -eq 1 ]; then
   PATTERN_VALUE="${FORWARDED[0]}"
   if [[ "$PATTERN_VALUE" =~ [[:cntrl:]] ]]; then
     echo "run-suite.sh REFUSED: the --test-name-pattern value contains a CONTROL CHARACTER (round" >&2
-    echo "  37, SW48-F1): a newline, carriage return, tab, NUL, any other C0 control, DEL or any C1" >&2
-    echo "  control. No legitimate TEST-NAME pattern needs one - the value matches the strings in" >&2
-    echo "  test('...') calls - and node ECHOES such a value verbatim in its own error message on" >&2
-    echo "  stderr, where a newline becomes a column-0 TAP line. Refused BEFORE node is invoked:" >&2
-    echo "  - $PATTERN_VALUE" >&2
+    echo "  37, SW48-F1; corrected in round 38, SW49-F4): a C0 control (0x01-0x1F, including LF, CR" >&2
+    echo "  and TAB), DEL (0x7F), or a C1 code point THIS LOCALE decodes as a control (U+0085, U+2028" >&2
+    echo "  and U+2029 as UTF-8 match under a UTF-8 locale and PASS under LC_ALL=C; raw bytes" >&2
+    echo "  0x80-0x9F always pass). That is exactly what the predicate matches. It is inert against" >&2
+    echo "  this parser: only LF starts a record and it is refused in every locale. No legitimate" >&2
+    echo "  TEST-NAME pattern needs one - the value matches the strings in test('...') calls - and node" >&2
+    echo "  ECHOES such a value verbatim in its own error message on stderr, where a newline becomes a" >&2
+    echo "  column-0 TAP line. Refused BEFORE node is invoked. The value below is printed with printf" >&2
+    echo "  %q, so THIS message cannot carry a raw control byte either:" >&2
+    printf '  - %q\n' "$PATTERN_VALUE" >&2
     exit 1
   fi
 fi
@@ -322,6 +425,42 @@ if [ -d "$TAP" ]; then
   echo "  refusing rather than parsing something this runner did not capture." >&2
   exit 1
 fi
+# ---------------------------------------------------------------------------
+# THE TAP-IDENTITY HOLD (round 38, SW49-F1b) - AN EXTRA BARRIER, NOT A CLOSURE.
+# Why it exists: a test file can rename a FORGED TAP over this path (see the docblock);
+# a rename replaces the directory ENTRY while node keeps writing the inode it opened, so
+# the path-based parse below would read the forgery. This runner therefore opens the TAP
+# it just created and KEEPS that descriptor: the descriptor pins the INODE node writes
+# into, and after node returns the path must still resolve to the same device+inode
+# (`-ef`), or the runner REFUSES to parse and reads NOTHING.
+# MEASURED (bash 5.3.9, round 38): with the takeover in place the path no longer matches
+# the held descriptor and the run is refused; with the same tree and no takeover the two
+# match and the run is green. The check reads through the held descriptor too, so the
+# parse cannot follow a swap that lands after the check.
+# WHAT IT DOES NOT CLOSE: a suite that runs with THIS RUNNER'S PRIVILEGES can rewrite the
+# TAP content IN PLACE (same inode - undetected), or shadow `builtin`/`type` and disarm
+# both the check and the scrub. The claim this runner can support rests on the narrowing
+# in the docblock, NOT on this barrier. On a host with neither /proc/self/fd nor /dev/fd
+# the hold cannot be taken, and the runner says so in its own output rather than pretending.
+# ---------------------------------------------------------------------------
+FD_DIR=/proc/self/fd
+[ -d "$FD_DIR" ] || FD_DIR=/dev/fd
+TAP_ID_HOLD=0
+if [ -d "$FD_DIR" ]; then
+  # The braces matter: `exec` with redirections and NO command applies them to THIS shell
+  # PERMANENTLY, so a bare `exec {TAP_FD}<>... 2>/dev/null` would send this script's own
+  # stderr to /dev/null for the rest of the run (MEASURED on bash 5.3.9 - the FAIL notes and
+  # the whole stderr replay vanished, and rows that assert on them went red). The compound
+  # scopes the suppression to the open.
+  if { exec {TAP_FD}<>"$TAP"; } 2>/dev/null; then
+    TAP_ID_HOLD=1
+  fi
+fi
+if [ "$TAP_ID_HOLD" != 1 ]; then
+  echo "run-suite.sh: NOTE - this host has no usable $FD_DIR, so the TAP-identity hold (round" >&2
+  echo "  38, SW49-F1b) could NOT be taken and this run has NO barrier against a rename() over the" >&2
+  echo "  TAP. The rest of the run is unchanged." >&2
+fi
 STDERR=$(mktemp "${TMPDIR:-/tmp}/dnb-suite-XXXXXX.stderr") || exit 1
 trap 'rm -f "$TAP" "$STDERR"' EXIT
 # The built-in reporter KEEPS index 0 of both flag arrays (round 35, V1b), and the
@@ -332,25 +471,60 @@ trap 'rm -f "$TAP" "$STDERR"' EXIT
 node --test --test-concurrency=1 --test-reporter=tap --test-reporter-destination=stdout \
   ${FORWARDED[@]+"${FORWARDED[@]}"} "${FILES[@]}" > "$TAP" 2> "$STDERR"
 NODE_EXIT=$?
+# THE TAP-IDENTITY CHECK (round 38, SW49-F1b): run BEFORE anything is read, printed or
+# parsed. `$TAP` must still resolve to the inode this script created; if it does not, a
+# writer replaced the TAP after node's redirection was set up, and NOTHING below may run.
+# TAP_PARSE is set BEFORE the marker so the mutation control (delete this block) leaves a
+# path-based parse in place - which is exactly what the takeover defeats.
+TAP_PARSE="$TAP"
+# R38-TAP-IDENTITY-HOLD-BEGIN
+if [ "$TAP_ID_HOLD" = 1 ]; then
+  if [ ! "$TAP" -ef "$FD_DIR/$TAP_FD" ]; then
+    echo "run-suite.sh REFUSED: the TAP path ($TAP) no longer resolves to the file THIS runner" >&2
+    echo "  created (round 38, SW49-F1b). A rename() replaced the directory entry - node kept writing" >&2
+    echo "  the inode this runner holds open, so the path now names SOMETHING ELSE, and parsing it" >&2
+    echo "  would be evidence about that writer and not about the suite. Nothing was parsed and this" >&2
+    echo "  is NOT a verdict on the suite. (This barrier DETECTS the swap; a suite with this runner's" >&2
+    echo "  privileges can still rewrite the TAP in place, or shadow `builtin`, and defeat it.)" >&2
+    exit 1
+  fi
+  # Read through the HELD DESCRIPTOR, not the path: a swap that lands after this check
+  # cannot change what the parse and the replay below see.
+  TAP_PARSE="$FD_DIR/$TAP_FD"
+fi
+# R38-TAP-IDENTITY-HOLD-END
 # SYNC + ORDER ONLY: print what node wrote, on the stream it wrote it. The TAP file is
 # fed back to stdout (so the suite's own output is not swallowed) and stderr is fed back
 # AFTER it. Nothing below reads these files for a verdict except the parse functions
-# above, which were handed "$TAP" - node's STDOUT only.
-cat "$TAP"
+# above, which were handed "$TAP_PARSE" - node's STDOUT only.
+cat "$TAP_PARSE"
 if [ -s "$STDERR" ]; then
-  echo "--- run-suite.sh: node STDERR (not parsed as TAP; read for the stand-down check) ---" >&2
-  cat "$STDERR" >&2
+  # ROUND 38 (F4): THE REPLAY IS PREFIXED. Before this, node's stderr was echoed at
+  # COLUMN 0, so a consumer that merged the streams and grepped for an anchored summary
+  # line (`2>&1 | grep '^# tests 692$'`) got a hit from this script's own replay of the
+  # caller's refused value while the runner was correctly refusing the run - the runner's
+  # verdict was right and what a naive consumer would conclude was not.
+  # MEASURED on the round-37 bytes with the sweep-48 payload: 0 column-0 "`# tests 692`"
+  # hits on stdout and 1 on stderr, i.e. 1 hit in the merged stream. Every replayed line
+  # now starts with `[stderr] `, and the refused value is printed with printf %q, so no
+  # byte this script replays can be a column-0 TAP line. The verdict is the EXIT STATUS
+  # and the OK/FAIL line below; NEVER grep the combined streams of this script.
+  echo "--- run-suite.sh: node STDERR, REPLAYED AND PREFIXED (round 38, F4) ---" >&2
+  echo "--- it is NOT parsed as TAP (only node's STDOUT is). Every line below starts with" >&2
+  echo "--- '[stderr] ', so none of it can look like a column-0 TAP line. Read the EXIT STATUS" >&2
+  echo "--- and the OK/FAIL verdict; never grep combined stdout+stderr for a summary. ---" >&2
+  awk '{ print "[stderr] " $0 }' "$STDERR" >&2
 fi
 
 FAILURES=()
 note() { FAILURES+=("$1"); }
-summary_count() { awk -v k="$1" '$0 ~ "^# " k " [0-9]+$" { n++ } END { print n+0 }' "$TAP"; }
+summary_count() { awk -v k="$1" '$0 ~ "^# " k " [0-9]+$" { n++ } END { print n+0 }' "$TAP_PARSE"; }
 summary_value() {
   awk -v k="$1" '$0 ~ "^# " k " [0-9]+$" { v=$3; n++ } END {
     if (n == 0) print "<absent>";
     else if (n > 1) print "<" n " lines>";
     else print v;
-  }' "$TAP"
+  }' "$TAP_PARSE"
 }
 check_summary() {
   local key="$1" want="$2" n got
@@ -372,14 +546,14 @@ check_summary skipped 0
 check_summary cancelled 0
 check_summary todo 0
 
-n_not_ok=$(grep -c '^not ok ' "$TAP")
-n_skip_rows=$(grep -cE '^# SKIP|^ok [0-9]+ - .*# SKIP' "$TAP")
+n_not_ok=$(grep -c '^not ok ' "$TAP_PARSE")
+n_skip_rows=$(grep -cE '^# SKIP|^ok [0-9]+ - .*# SKIP' "$TAP_PARSE")
 # THIS CHECK IS ABOUT STDERR, so it reads the stderr file, not the TAP (round 37,
 # SW48-F1b). Node prints its recursion stand-down diagnostic on stderr; the round-36
 # runner therefore had to merge the streams to see it, which is what opened the
 # forged-TAP channel. Both are now measured separately.
 n_standdown=$(grep -c 'not re-run inside a child harness' "$STDERR")
-n_evidence=$(grep -cE 'R31-NO-SKIP \[' "$TAP")
+n_evidence=$(grep -cE 'R31-NO-SKIP \[' "$TAP_PARSE")
 
 if [ "$n_not_ok" -ne 0 ]; then
   note "the summary and the ROWS disagree: $n_not_ok 'not ok' row(s) are present."
@@ -401,7 +575,8 @@ fi
 # and the stdout-only parse means an echoed stderr value cannot reach the summary at all
 # - so a forged summary no longer depends on node's exit status to be refused. The
 # message still points the reader at node's own stderr, which is where the reason lives
-# ($STDERR is replayed above, unprefixed by this script).
+# ($STDERR is replayed above, EVERY line prefixed with `[stderr] ` since round 38, F4, so no
+# replayed byte can look like a column-0 TAP line).
 if [ "$NODE_EXIT" -ne 0 ]; then
   note "node exited $NODE_EXIT; requirement 8 requires exit status 0, so a run whose TAP carries the required summary line still FAILED (node's own stderr is replayed above)."
 fi
@@ -415,6 +590,9 @@ if [ "${#FAILURES[@]}" -ne 0 ]; then
     echo "  - $f" >&2
   done
   echo "THE SUITE IS NOT EVIDENCE: exit code $NODE_EXIT alone is not a verdict." >&2
+  echo "AND DO NOT GREP THIS SCRIPT'S COMBINED STREAMS for a summary line (round 38, F4): read the" >&2
+  echo "exit status and this FAIL/OK line. node's stderr is replayed above with a '[stderr] ' prefix" >&2
+  echo "precisely so that no replayed byte can be mistaken for a column-0 TAP line." >&2
   exit 1
 fi
 echo "run-suite.sh OK: the suite printed the summary this runner requires (# tests $EXPECTED_TESTS, # pass $EXPECTED_TESTS, # fail 0, # skipped 0) and exit 0."

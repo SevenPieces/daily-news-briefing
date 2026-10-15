@@ -196,25 +196,41 @@ with the drop VERIFIED - a variable that cannot be dropped (a readonly one) make
 runner refuse the run instead of announcing a drop that did not happen, which is what
 the round-36 message did.
 
-**The runner is an EVIDENCE instrument against an untrusted SUITE, not a security
-boundary against its caller.** It binds the caller's arguments and sanitises the two
-environment variables that reach node's own process; it cannot defend against a caller
-who owns its environment, PATH, shell and working tree. THE CALLER-OWNED BOUNDARY AFTER
-this round: (1) a PATH-replaced `node`, and a direct `node --test` that bypasses the
-script; (2) a PATH-replaced runner-side tool - `tee`, `awk`, `mktemp`, `grep`, `sed`,
-`cut`, `cat` - any of which can rewrite the TAP; (3) `BASH_ENV` or a sourced
-environment: the two shell-FUNCTION routes (a `BASH_ENV`-defined `node()` and an
-EXPORTED bash function) are closed by the runner's own `unset -f`, but `BASH_ENV` can
-still rewrite the runner's environment before its body runs (a `BASH_ENV` that CALLS
-`node()` pre-empts the script entirely); (4) a doctored working tree, since every
-`tests/*.test.mjs` file is the caller's; (5) a `TMPDIR`-chosen TAP path plus a
-concurrent writer - the TAP is `mktemp`-created (O_EXCL), so it cannot be pre-created,
-but an adversary in that directory could race it between node's write and the parse
-(REASONED, not measured). Not caller-owned, because this round closes them: the
-`NODE_OPTIONS` channel (verified drop), the ambient `NODE_TEST_CONTEXT` stand-down
-(the runner unsets it, so the documented command SUBSUMES the ambient value instead of
-being refused by it), every argument except `--test-name-pattern`, and the pattern
-VALUE as a write channel into the parsed TAP.
+**The runner is an EVIDENCE instrument against an HONEST BUT FALLIBLE suite - not a
+security boundary against its caller, and NOT a boundary against the suite's own code**
+(round 38, SW49-F1/F2: the round-37 sentence here said "an untrusted SUITE", which cannot
+hold while every `tests/*.test.mjs` file is the caller's). It binds the caller's arguments
+and sanitises the two environment variables that reach node's own process; it cannot defend
+against a caller who owns its environment, PATH, shell and working tree, and it cannot
+defend against the suite itself, which RUNS WITH THE RUNNER'S PRIVILEGES: MEASURED (3/3,
+deterministic), a test file reads this runner's TAP path from its parent's fd 1, writes a
+forged summary beside it and `rename()`s it over the TAP - node keeps writing the inode it
+opened, so there is no race to lose - and the round-37 runner printed "run-suite.sh OK" for
+a run with zero test rows. Round 38 narrows the claim and adds a TAP-IDENTITY HOLD as an
+EXTRA BARRIER, not a closure: the runner keeps an fd on the TAP it created and refuses to
+parse when the path no longer resolves to that inode, but a suite with these privileges can
+still rewrite the TAP in place or shadow a builtin. The claim this runner can support rests
+on the narrowing, not on the barrier. THE CALLER-OWNED BOUNDARY AFTER ROUND 38: (1) a
+PATH-replaced `node`, and a direct `node --test` that bypasses the script; (2) a
+PATH-replaced runner-side tool - the commands this revision invokes are `node`, `dirname`,
+`mktemp`, `awk`, `grep`, `cat` and `rm`, and the scrub list is a superset that also names
+`tee`, `sed` and `cut` - any of which can rewrite the TAP; (3) `BASH_ENV` or a sourced
+environment: a function that shadows a scrub-list name is removed with `builtin unset -f`
+and then CHECKED (MEASURED: round 37's plain `unset -f` was defeated by a `BASH_ENV` that
+also defined `unset(){ :; }`, and that pair is refused now), but a `BASH_ENV` that shadows
+`builtin` or `type` disarms both the scrub and its check, and one that CALLS `node()`
+pre-empts the script entirely; (4) a doctored working tree, since every `tests/*.test.mjs`
+file is the caller's and runs with the runner's privileges - SW49-F1's rename takeover is
+this row, and the identity hold is a barrier against it, not a fix; (5) a `TMPDIR`-chosen
+TAP path plus a writer that `rename()`s over it - the TAP is `mktemp`-created (O_EXCL), so
+its CONTENT cannot be pre-created, but its NAME is guessable; MEASURED in round 38
+(deterministic, 3/3), so the round-37 note "REASONED, not measured" was wrong about both the
+mechanism (a rename, not a race) and the actor (the suite itself, not an outsider in that
+directory). Not caller-owned, because rounds 37-38 close them: the `NODE_OPTIONS` channel
+(verified drop), the ambient `NODE_TEST_CONTEXT` stand-down (the runner unsets it, so the
+documented command SUBSUMES the ambient value instead of being refused by it), every
+argument except `--test-name-pattern`, and the pattern VALUE as a write channel into the
+parsed TAP.
 
 **An exit code is not evidence**, which is why the runner exists.
 `NODE_TEST_CONTEXT=1 node --test tests/*.test.mjs` - or any other value node's own

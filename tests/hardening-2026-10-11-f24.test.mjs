@@ -4782,27 +4782,74 @@ test('R31-SKIP-WITNESS [HIGH, harness integrity]: the skip count every decision 
   assert.equal(self.split(helperCrossCheck).length - 1, 1, "and the helper must be the ONE place"
     + " that obtains node's summary, so no call site can skip the cross-check");
   assert.ok(!self.includes(oldSignature), 'the summary-taking signature must not come back');
-  // (4b) ROUND 37 (verify-529a3b1 F5): THE PIN ALSO BINDS THE CALL SHAPE, so a respelling of
-  // the helper cannot restore a caller-supplied number. The round-36 verifier MEASURED two
-  // respellings that satisfied the needles above: a whitespace/comment decoy around the real
-  // declaration (127/127/0/0 green), and a PARALLEL helper returning a caller's 7 (128/128/0/0
-  // green). The needles are built from parts so this block is not counted as a third call site.
-  const callNeedle = "const run = " + "r31NodeCountedResult(";
-  assert.equal(self.split(callNeedle).length - 1, 2, "EXACTLY TWO call sites may bind " + callNeedle
-    + " - a THIRD call site is a parallel helper in disguise, and it reddens here. Observed "
-    + (self.split(callNeedle).length - 1));
-  // The call sites must be the ARGUMENT-SHAPE the round-36 fix introduced: the child run passes
-  // (r.status, out, <label string>), and the spawn helper passes (r.status, out, label). A call
-  // site that hands the helper a NUMBER takes a different shape and reddens below.
-  for (const start of [self.indexOf(callNeedle), self.indexOf(callNeedle, self.indexOf(callNeedle) + 1)]) {
-    assert.ok(start > 0, "both call sites must be locatable for the shape check");
-    const call = self.slice(start, self.indexOf(";", start));
-    const thirdArg = call.slice(call.indexOf("r.status, out,") + "r.status, out,".length).trim();
-    assert.ok(thirdArg.startsWith("\"") || thirdArg.startsWith("'")
-      || /^[A-Za-z0-9_$]*[Ll]abel/.test(thirdArg), "both call sites must pass a LABEL (or a variable"
-      + " named label) as the third argument, never a number or a summary object - that shape is"
-      + " what F3 removed. Observed " + JSON.stringify(thirdArg.slice(0, 120)));
+  // (4b) ROUND 37 (verify-529a3b1 F5), REBOUND IN ROUND 38 (SW49-F6 / F3): THE PIN MUST BIND
+  // THE CALL, NOT ITS SPELLING. Round 37 read the raw bytes, and MEASURED (sweep 49 reproduced
+  // the verifier's construction, 128/128/0/0 GREEN): respell the two REAL call sites with an
+  // extra space, put the old needle twice in COMMENTS and once in a STRING, and add a
+  // differently-named helper that returns a caller-supplied number - the real spawn paths then
+  // use THAT helper while the raw-text needles are satisfied by text nobody executes.
+  //
+  // The binding below cannot be answered by text: comments and string literals are stripped
+  // first, the match is whitespace-tolerant, and the count is taken on what is left. A call
+  // site re-pointed at another helper is simply not this call; a needle in a comment or a
+  // string is not a call site at all. The mutation control under it RUNS the verifier's exact
+  // construction through this same function and requires it to be RED, so the pin is shown to
+  // fail rather than asserted to.
+  //
+  // WHAT IT STILL IS: a source-shape pin, not a runtime one. It binds the TEXT of the call, so
+  // a spawn path that keeps this call and derives its numbers from a second, reachable helper
+  // would not be caught here. That residual is stated rather than papered over - the round-38
+  // sweep did not construct it.
+  const r31CodeOnly = (src) => String(src)
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/(^|[^:])\/\/[^\n]*/g, '$1 ')
+    .replace(/'[^'\n]*'/g, "''")
+    .replace(/"[^"\n]*"/g, '""');
+  const r31CallRe = new RegExp('const\\s+run\\s*=\\s*r31NodeCountedResult\\s*\\(', 'g');
+  function r31CallBindingErrors(src) {
+    const errors = [];
+    const found = [...r31CodeOnly(src).matchAll(r31CallRe)];
+    if (found.length !== 2) {
+      errors.push('EXACTLY TWO CODE call sites must bind \`const run = ' + 'r31NodeCountedResult(\`;'
+        + ' observed ' + found.length + ' in code (comments and strings do not count). A call site'
+        + ' re-pointed at a parallel helper is exactly the construction this row exists to refuse.');
+      return errors;
+    }
+    for (const m of found) {
+      const body = r31CodeOnly(src);
+      const call = body.slice(m.index, body.indexOf(';', m.index));
+      const thirdArg = call.slice(call.indexOf('r.status, out,') + 'r.status, out,'.length).trim();
+      if (!(thirdArg.startsWith('"') || thirdArg.startsWith("'")
+        || /^[A-Za-z0-9_$]*[Ll]abel/.test(thirdArg))) {
+        errors.push('both call sites must pass a LABEL (or a variable named label) as the third'
+          + ' argument, never a number or a summary object - that shape is what F3 removed.'
+          + ' Observed ' + JSON.stringify(thirdArg.slice(0, 120)));
+      }
+    }
+    return errors;
   }
+  assert.deepEqual(r31CallBindingErrors(self), [], 'the SHIPPED bytes must bind the call in CODE: '
+    + JSON.stringify(r31CallBindingErrors(self)));
+  const construction = self
+    .split(throughHelper).join('const run =  r31NodeCountedResultFromCaller(')
+    + String.fromCharCode(10)
+    + '// decoy 1: const run = ' + 'r31NodeCountedResult(r.status, out, "label")'
+    + String.fromCharCode(10)
+    + '// decoy 2: const run = ' + 'r31NodeCountedResult(r.status, out, label)'
+    + String.fromCharCode(10)
+    + "const r31Decoy = 'const run = " + 'r31NodeCountedResult(r.status, out, \'label\')' + "';"
+    + String.fromCharCode(10)
+    + 'function r31NodeCountedResultFromCaller(status, out, numbers) {'
+    + String.fromCharCode(10)
+    + '  return { status, out, notOk: numbers.notOk, skipped: numbers.skipped };'
+    + String.fromCharCode(10) + '}' + String.fromCharCode(10);
+  assert.notEqual(construction, self, 'the mutation premise: the construction must differ');
+  const constructionErrors = r31CallBindingErrors(construction);
+  assert.ok(constructionErrors.length > 0, 'MEASURED: the sweep-49/verifier construction - two real'
+    + ' call sites re-pointed at a parallel helper plus the old needle twice in comments and once in'
+    + ' a string - must be RED. On the round-37 bytes it was GREEN (128/128/0/0).');
+  assert.ok(constructionErrors.some((e) => e.includes('TWO CODE call sites')), 'and it must be RED for'
+    + ' the CALL, not for a spelling: ' + JSON.stringify(constructionErrors));
 
 });
 // ===========================================================================

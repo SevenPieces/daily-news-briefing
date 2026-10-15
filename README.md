@@ -209,9 +209,12 @@ opened, so there is no race to lose - and the round-37 runner printed "run-suite
 a run with zero test rows. Round 38 narrows the claim and adds a TAP-IDENTITY HOLD as an
 EXTRA BARRIER, not a closure: the runner keeps an fd on the TAP it created and refuses to
 parse when the path no longer resolves to that inode, but a suite with these privileges can
-still rewrite the TAP in place or shadow a builtin. The claim this runner can support rests
-on the narrowing, not on the barrier. THE CALLER-OWNED BOUNDARY AFTER ROUND 38: (1) a
-PATH-replaced `node`, and a direct `node --test` that bypasses the script; (2) a
+still rewrite the TAP in place - a change the hold does NOT detect - or shadow a builtin.
+MEASURED (sweep 50, 7 in-place constructions), the summary-shape check refused every one of
+them, so defeating the run also takes a race against the runner's parse. The claim this
+runner can support rests on the narrowing, not on the barrier. THE CALLER-OWNED BOUNDARY
+AFTER ROUND 38: (1) a PATH-replaced `node`, and a direct `node --test` that bypasses the
+script; (2) a
 PATH-replaced runner-side tool - the commands this revision invokes are `node`, `dirname`,
 `mktemp`, `awk`, `grep`, `cat` and `rm`, and the scrub list is a superset that also names
 `tee`, `sed` and `cut` - any of which can rewrite the TAP; (3) `BASH_ENV` or a sourced

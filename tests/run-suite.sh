@@ -117,8 +117,12 @@
 # with THIS RUNNER'S PRIVILEGES - it is not an outsider - so no in-process check can
 # close that class. Round 38 adds the TAP-IDENTITY HOLD below as an EXTRA BARRIER (it
 # DETECTS the inode swap and refuses to parse); a suite with these privileges can still
-# rewrite the TAP in place, or shadow `builtin`, and defeat it. The claim this runner
-# can support rests on the NARROWING above, NOT on that barrier.
+# rewrite the TAP in place (the hold does NOT detect that) or shadow `builtin`. MEASURED
+# (sweep 50, 7 constructions): every in-place rewrite was REFUSED by the summary-shape check
+# below, which requires EXACTLY ONE column-0 `# <key> N` line per key and sees node's OWN
+# summary written by the parent after the child's write survive in the same inode - so
+# defeating the RUN takes a writer that ALSO races the runner's parse, not in-place rewriting
+# alone. The claim this runner can support rests on the NARROWING above, NOT on that barrier.
 #
 # THE CALLER-OWNED BOUNDARY AFTER ROUND 38 (caller-owned = NOT closed, by construction):
 #   C1 a PATH-replaced `node` (and a direct `node --test`, which bypasses this script);
@@ -147,8 +151,9 @@
 #      MEASURED" was wrong about both the mechanism (a rename, not a race) and the actor
 #      (the suite itself, not an outsider in that directory). The TAP-IDENTITY HOLD below
 #      refuses the parse when the path no longer resolves to the inode this script created.
-#      It is an EXTRA BARRIER, not a closure: content rewritten in place (same inode) and a
-#      post-check swap are outside it.
+#      It is an EXTRA BARRIER, not a closure: content rewritten in place (same inode - the
+#      hold does NOT detect it, though the summary-shape check refused all 7 in-place
+#      constructions sweep 50 built) and a post-check swap are outside it.
 # CLOSED IN-REPO BY ROUND 37/38, so they are NOT part of the boundary: the
 # NODE_OPTIONS channel (the drop is verified, not announced - see below), the ambient
 # NODE_TEST_CONTEXT stand-down (`unset` below turns it green instead of refuse-red),
@@ -438,8 +443,12 @@ fi
 # match and the run is green. The check reads through the held descriptor too, so the
 # parse cannot follow a swap that lands after the check.
 # WHAT IT DOES NOT CLOSE: a suite that runs with THIS RUNNER'S PRIVILEGES can rewrite the
-# TAP content IN PLACE (same inode - undetected), or shadow `builtin`/`type` and disarm
-# both the check and the scrub. The claim this runner can support rests on the narrowing
+# TAP content IN PLACE (same inode - undetected here), or shadow `builtin`/`type` and disarm
+# both the check and the scrub. MEASURED against the in-place leg (sweep 50, 7 constructions):
+# every one was REFUSED by the summary-shape check below - exactly one column-0 `# <key> N`
+# line per key, and node's OWN summary is written by the PARENT after the child's write and
+# survives in the same inode - so what stays outside is a writer that ALSO races the parse,
+# not the in-place rewrite by itself. The claim this runner can support rests on the narrowing
 # in the docblock, NOT on this barrier. On a host with neither /proc/self/fd nor /dev/fd
 # the hold cannot be taken, and the runner says so in its own output rather than pretending.
 # ---------------------------------------------------------------------------
@@ -485,7 +494,8 @@ if [ "$TAP_ID_HOLD" = 1 ]; then
     echo "  the inode this runner holds open, so the path now names SOMETHING ELSE, and parsing it" >&2
     echo "  would be evidence about that writer and not about the suite. Nothing was parsed and this" >&2
     echo "  is NOT a verdict on the suite. (This barrier DETECTS the swap; a suite with this runner's" >&2
-    echo "  privileges can still rewrite the TAP in place, or shadow `builtin`, and defeat it.)" >&2
+    echo "  privileges can rewrite the TAP in place (undetected HERE); the summary-shape check" >&2
+    echo "  refused every in-place construction measured, so defeating the RUN also takes a race.)" >&2
     exit 1
   fi
   # Read through the HELD DESCRIPTOR, not the path: a swap that lands after this check

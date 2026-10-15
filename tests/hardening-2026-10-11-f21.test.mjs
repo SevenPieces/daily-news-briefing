@@ -25,12 +25,21 @@
 //       the collector's default --timeout 20000, whose own bound (node's 20 s abort plus the
 //       curl fallback's 20 s) is 40 s - inside the cap - so raw2 of the round-38 baseline
 //       still failed here. Round 38 fixes the ARM'S budget instead: it passes --timeout 5000,
-//       about a 10.5 s bound, and the 25 s cap is a watchdog over it. MEASURED at
-//       --timeout 5000: 972-1340 ms (5 samples) against the real network. The fixture still
-//       reports the child's elapsed time and any stderr produced before the cap, and the
-//       failure message separates "never reached the guard" from "hung on the FIFO" instead
-//       of calling every timeout a hang. (--timeout 500 remains the wrong shape: round 37
-//       measured 36.4 s for it, because a sub-5 s flag is raised to the 5 s floor.)
+//       about a 10.5 s bound, and the 25 s cap is a watchdog over it. MEASURED AS THIS ARM
+//       RUNS (NO --instruments, so the FULL default instrument set): 3.0-8.0 s (12 samples,
+//       worst 7983 ms; 3010-7983 ms across 6 idle samples, 3085-4254 ms across 6 under one
+//       spinner per core). Round 38's sentence here quoted 972-1340 ms (5 samples), which is
+//       the --instruments sp500 arm from the g20 batch - a DIFFERENT invocation - and is
+//       corrected. The fixture still reports the child's elapsed time and any stderr produced
+//       before the cap, and the failure message separates "never reached the guard" from "hung
+//       on the FIFO" instead of calling every timeout a hang. (--timeout 500 remains the wrong
+//       shape: round 37 measured 36.4 s for it, because a sub-5 s flag is raised to the 5 s
+//       floor.)
+//       RECORDED FOR THE GATE (round 39, SW50-F6): the baseline flake this arm produced was NOT
+//       reproduced even in a full-suite 28-spinner run of the PARENT bytes - it needs a SLOW LIVE
+//       FETCH, not CPU load - and this is the ONE remaining row in the suite still clocked by the
+//       live network, so the Gate must RE-MEASURE its margin on the Gate host rather than carry
+//       the numbers here forward.
 //   R1 [Severe, regression] update-state's <state>.tmp accepted a CHARACTER DEVICE:
 //       with the temp name a link to /dev/null the command exited 0 and the STATE PATH
 //       was replaced by a link to /dev/null. The state and temp destinations now
@@ -351,13 +360,21 @@ test('F-21-3: a readerless FIFO at /dev/fd/3 and /proc/self/fd/3 is refused by a
   // THE FIX IS THE ARM'S OWN BUDGET, NOT THE CAP. The arm now passes --timeout 5000, so its
   // bound is node's 5 s abort plus curl's 5 s fallback - about 10.5 s - and the 25 s cap is a
   // WATCHDOG (2.4x the bound) instead of the thing that decides the verdict. MEASURED on this
-  // host at --timeout 5000: 972-1340 ms (5 samples) against the real network, and round 37
-  // measured 2.2-2.5 s (3 samples) with this same descriptor fixture; the baseline failure
-  // needed the 20 s default. `--timeout 500` is NOT a smaller budget: round 37 MEASURED
+  // host with THIS fixture and the arm AS IT RUNS (no --instruments, the full default set):
+  // 3.0-8.0 s (12 samples, worst 7983 ms), and round 37 measured 2.2-2.5 s (3 samples) with
+  // this same descriptor fixture; the baseline failure needed the 20 s default. Round 38's
+  // 972-1340 ms figure in this sentence was the --instruments sp500 arm from g20, a different
+  // invocation, and is corrected. `--timeout 500` is NOT a smaller budget: round 37 MEASURED
   // 36.4 s for it, because every transport raises a sub-5 s value to its 5 s floor.
   //
   // The fixture still reports the child's elapsed time and any stderr it produced before the
   // cap, so a real regression still separates "never reached the guard" from "hung on the FIFO".
+  //
+  // SW50-F6 (round 39, RECORDED FOR THE GATE): the baseline flake this arm produced was NOT
+  // reproduced by the sweep, even in a full-suite 28-spinner run of the PARENT bytes - it needs a
+  // SLOW LIVE FETCH, not CPU load. This is the ONE remaining row in the suite clocked by the live
+  // network, so the Gate must RE-MEASURE its margin on the Gate host rather than carry the
+  // numbers above forward.
   const fixtureCapMs = 25_000; // a watchdog: 2.4x the arm's own bounded fetch
 
   // The fixture: a helper holds a READ end (so a BLOCKING open would not wedge on

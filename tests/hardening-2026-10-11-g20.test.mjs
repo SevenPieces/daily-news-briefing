@@ -219,24 +219,34 @@ const PAGE = '<!doctype html><html><head><title>Origin page</title>'
  * FETCHLESS_ENV takes the network OUT of that measurement instead of budgeting for it: a
  * dead proxy on 127.0.0.1:1 for node's fetch (NODE_USE_ENV_PROXY) and for curl's fallback,
  * so both fail in ~0 ms and the guard is reached in milliseconds. MEASURED with it: all
- * three writers exit 2 in 52-73 ms (6 samples) with the SAME FIFO diagnostic, so the row
- * still measures the guard's own answer. NO_PROXY is cleared because a host that exempts
- * 127.0.0.1 would send the request straight out again.
+ * three writers exit 2 in 39-67 ms (6 samples each, 18 total, idle host) and in 80-194 ms
+ * under one CPU spinner per core (5 samples each, 15 total), with the SAME FIFO diagnostic,
+ * so the row still measures the guard's own answer. It is a LOAD-SENSITIVE timing, not a
+ * bound (round 38 measured 52-73 ms on an idle host; the sweep measured 116-165 ms under
+ * light load). NO_PROXY is cleared because a host that exempts 127.0.0.1 would send the
+ * request straight out again.
  */
 const FETCHLESS_ENV = { ...process.env,
   HTTPS_PROXY: "http://127.0.0.1:1", HTTP_PROXY: "http://127.0.0.1:1",
   https_proxy: "http://127.0.0.1:1", http_proxy: "http://127.0.0.1:1",
   NO_PROXY: "", no_proxy: "", NODE_USE_ENV_PROXY: "1" };
-const WRITERS = [
-  ["fetch-feeds.mjs", (out) => ["--only", "--feeds", "http://127.0.0.1:1/rss", "--timeout", "3000", "--out", out], null],
-  ["collect-markets.mjs", (out) => ["--instruments", "sp500", "--timeout", "5000", "--out", out], FETCHLESS_ENV],
-  ["fetch-page.mjs", (out) => ["http://127.0.0.1:1/", "--retries", "1", "--timeout", "1000", "--out", out], null],
-];
-/** The watchdog for a --out arm. It is a WATCHDOG, not a budget: with FETCHLESS_ENV the arm
- *  answers in ~70 ms. 30 s is the collector's no-proxy fallback bound (node's 5 s abort plus
- *  curl's `-m 5`) times three, so even a host where the proxy channel does not take effect
- *  cannot turn slowness into a FIFO verdict. */
+/** The watchdog for a --out arm of the two writers whose fetch cannot clock the network:
+ *  fetch-feeds and fetch-page both answer the dead loopback port in ~50 ms, so the baseline
+ *  8 s is the whole timing bound they need (round 39, SW50-F2 - raising it to 30 s for every
+ *  writer made a ~20 s blocking regression GREEN for these two, whose row has no other
+ *  timing bound). */
+const FIFO_ARM_BASELINE = 8_000;
+/** The watchdog for COLLECT-MARKETS' --out arms, the one writer that needs more than the
+ *  baseline. It is a WATCHDOG, not a budget: with FETCHLESS_ENV the arm answers in ~70 ms.
+ *  30 s is the collector's no-proxy fallback bound (node's 5 s abort plus curl's `-m 5`)
+ *  times three, so even a host where the proxy channel does not take effect cannot turn
+ *  slowness into a FIFO verdict. */
 const FIFO_ARM_TIMEOUT = 30_000;
+const WRITERS = [
+  ["fetch-feeds.mjs", (out) => ["--only", "--feeds", "http://127.0.0.1:1/rss", "--timeout", "3000", "--out", out], null, FIFO_ARM_BASELINE],
+  ["collect-markets.mjs", (out) => ["--instruments", "sp500", "--timeout", "5000", "--out", out], FETCHLESS_ENV, FIFO_ARM_TIMEOUT],
+  ["fetch-page.mjs", (out) => ["http://127.0.0.1:1/", "--retries", "1", "--timeout", "1000", "--out", out], null, FIFO_ARM_BASELINE],
+];
 
 /** The verdict every FIFO destination must get: a bounded exit 2, and the pipe still a pipe. */
 function assertFifoRefused(r, fifo, what) {
@@ -306,10 +316,10 @@ test("F-1: a FIFO at --out is refused by every documented writer instead of bloc
   // when a child dies.
   return withOrphanSweep(t, "F-1 FIFO", () => {
   const dir = scratchDir("g20-f1-fifo");
-  for (const [script, argsOf, env] of WRITERS) {
+  for (const [script, argsOf, env, armTimeout] of WRITERS) {
     const fifo = join(dir, script + ".fifo");
     execFileSync("mkfifo", [fifo]);
-    assertFifoRefused(spawnCli(script, argsOf(fifo), { timeout: FIFO_ARM_TIMEOUT, env }), fifo,
+    assertFifoRefused(spawnCli(script, argsOf(fifo), { timeout: armTimeout, env }), fifo,
       script + " --out <fifo>");
   }
   });
@@ -363,10 +373,20 @@ test("F-1: a regular --out still exits 0 and writes the byte count the baseline 
 
 test("F-1: creating a new target and following a symlink to a regular file still work", { skip: !MKFIFO }, () => {
   const dir = scratchDir("g20-f1-preserve");
-  for (const [script, argsOf, env] of WRITERS) {
+  // SW50-F4 (round 39) - A RECORDED COVERAGE CHANGE, not a narrowed assertion. Passing
+  // FETCHLESS_ENV to these arms (round 38) means collect-markets reaches the create and symlink
+  // routes with EVERY INSTRUMENT UNAVAILABLE: it exits 1 and writes the all-unavailable payload
+  // where it used to exit 0 with live quotes. The asserted properties are unchanged (status
+  // !== 2, size > 0, the link is still a link), but a SUCCESSFUL collection no longer exercises
+  // these two routes for this writer. Restoring one is not cheap and was not attempted: the
+  // collector has no env override for its quote hosts (scripts/collect-markets.mjs reads no
+  // process.env at all) and no fixture in tests/ speaks the quote API - the byte-count control
+  // above uses a loopback origin for fetch-feeds/fetch-page only. So the outage payload is what
+  // this row exercises, and it is recorded here rather than left implicit.
+  for (const [script, argsOf, env, armTimeout] of WRITERS) {
     // (a) A destination that does not exist yet: the create route, unchanged.
     const fresh = join(dir, script + ".fresh.json");
-    const created = spawnCli(script, argsOf(fresh), { timeout: FIFO_ARM_TIMEOUT, env });
+    const created = spawnCli(script, argsOf(fresh), { timeout: armTimeout, env });
     assert.notEqual(created.status, 2, script + ": creating a nonexistent --out target must keep its old route;"
       + " the guard returns on ENOENT and writeFileSync creates the file. exit " + created.status
       + ", stderr " + JSON.stringify(created.stderr.slice(0, 300)));
@@ -378,7 +398,7 @@ test("F-1: creating a new target and following a symlink to a regular file still
     writeFileSync(target, "");
     const link = join(dir, script + ".link.json");
     symlinkSync(target, link);
-    const through = spawnCli(script, argsOf(link), { timeout: FIFO_ARM_TIMEOUT, env });
+    const through = spawnCli(script, argsOf(link), { timeout: armTimeout, env });
     assert.notEqual(through.status, 2, script + ": a --out that is a symbolic link to a REGULAR file must still be"
       + " written - the test is statSync(), which follows the link. exit " + through.status + ", stderr "
       + JSON.stringify(through.stderr.slice(0, 300)));
@@ -390,7 +410,7 @@ test("F-1: creating a new target and following a symlink to a regular file still
     execFileSync("mkfifo", [fifoTarget]);
     const fifoLink = join(dir, script + ".fifo-link");
     symlinkSync(fifoTarget, fifoLink);
-    assertFifoRefused(spawnCli(script, argsOf(fifoLink), { timeout: FIFO_ARM_TIMEOUT, env }), fifoLink,
+    assertFifoRefused(spawnCli(script, argsOf(fifoLink), { timeout: armTimeout, env }), fifoLink,
       script + " --out <link-to-fifo>");
   }
 });
@@ -479,7 +499,10 @@ test("F-3: a character device destination is accepted, and the refusal names the
   // never measured. A FIFO is still refused: that is the F-1 rule, unchanged.
   const fifo = join(dir, "collector.fifo");
   execFileSync("mkfifo", [fifo]);
-  const refused = spawnCli(collector[0], collector[1](fifo), { timeout: 8_000 });
+  // ROUND 39 (F38-V1): FETCHLESS_ENV, exactly as the F-1 row passes it (collector[2]). Without
+  // it this call is byte-identical to the F-1 arm that measured 8085 ms in the round-38 baseline
+  // under this same 8 000 ms cap - a red on unmodified bytes, fail-closed but not deterministic.
+  const refused = spawnCli(collector[0], collector[1](fifo), { timeout: 8_000, env: collector[2] });
   assertFifoRefused(refused, fifo, "collect-markets --out <fifo>, after the F-3 narrowing");
   assert.match(refused.stderr, /pipe \(FIFO\)|FIFO|socket|directory/,
     "the diagnostic must name the shape it refused (a pipe, a socket or a directory) instead of the false"
@@ -492,7 +515,7 @@ test("F-3: a character device destination is accepted, and the refusal names the
   // name the destination's real defect).
   const asDir = join(dir, "adir");
   mkdirSync(asDir, { recursive: true });
-  const dirRefused = spawnCli(collector[0], collector[1](asDir), { timeout: 8_000 });
+  const dirRefused = spawnCli(collector[0], collector[1](asDir), { timeout: 8_000, env: collector[2] });
   assert.equal(dirRefused.status, 2, "a directory destination must still be refused with exit 2. exit "
     + dirRefused.status + ", stderr " + JSON.stringify(dirRefused.stderr.slice(0, 300)));
 });

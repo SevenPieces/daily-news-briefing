@@ -219,12 +219,16 @@ const PAGE = '<!doctype html><html><head><title>Origin page</title>'
  * FETCHLESS_ENV takes the network OUT of that measurement instead of budgeting for it: a
  * dead proxy on 127.0.0.1:1 for node's fetch (NODE_USE_ENV_PROXY) and for curl's fallback,
  * so both fail in ~0 ms and the guard is reached in milliseconds. MEASURED with it: all
- * three writers exit 2 in 39-67 ms (6 samples each, 18 total, idle host) and in 80-194 ms
- * under one CPU spinner per core (5 samples each, 15 total), with the SAME FIFO diagnostic,
- * so the row still measures the guard's own answer. It is a LOAD-SENSITIVE timing, not a
- * bound (round 38 measured 52-73 ms on an idle host; the sweep measured 116-165 ms under
- * light load). NO_PROXY is cleared because a host that exempts 127.0.0.1 would send the
- * request straight out again.
+ * three writers exit 2 in 40-59 ms (6 samples each, 18 total, idle host, load 0.55) and in
+ * 59-218 ms under one CPU spinner per core (8 samples each, 24 total, 14 spinners on 14
+ * cores, /proc/loadavg 8.21-8.83 with 15-16 tasks runnable) with the SAME FIFO diagnostic,
+ * so the row still measures the guard's own answer. Round 39's loaded envelope (80-194 ms,
+ * 15 samples) did NOT reproduce at its lower bound - round 40 measured 59 ms under load - so
+ * it is replaced by the range above; the round-39 verifier's two independent loaded repeats
+ * (45-119 ms, 18 samples, load 6.42-8.18; 46-116 ms, 15 samples, load 4.44) fall inside it.
+ * It is a LOAD-SENSITIVE timing, not a bound (round 38 measured 52-73 ms on an idle host;
+ * the sweep measured 116-165 ms under light load). NO_PROXY is cleared because a host that
+ * exempts 127.0.0.1 would send the request straight out again.
  */
 const FETCHLESS_ENV = { ...process.env,
   HTTPS_PROXY: "http://127.0.0.1:1", HTTP_PROXY: "http://127.0.0.1:1",
@@ -481,6 +485,16 @@ test("F-3: a character device destination is accepted, and the refusal names the
   }
   // The positive half, on a real file: bash redirects the child's stdout, so
   // /dev/stdout resolves to that file and the payload must land in it.
+  //
+  // ROUND 40 (V39-F2): THIS HALF IS CLOCKED BY THE LIVE NETWORK TOO - these are the ambient
+  // fetches, and the assertion below requires exit 0, which only a successful quote fetch
+  // produces. The FETCHLESS_ENV the refusal arms use cannot be passed here: with it every
+  // instrument is unavailable, so the collector exits 1 with the 793-byte all-unavailable
+  // payload (MEASURED 3/3, 55-58 ms). That variant does preserve the two properties this half
+  // tests (no "cannot write", the payload with "instruments" in it, the bytes in the redirect
+  // target), but it cannot hold status 0, and dropping that assertion would weaken the row. So
+  // the dependency is RECORDED, not removed: under a quote outage this row reds at
+  // `1 !== 0` and the Gate must read that red as environmental.
   const stdoutPath = join(dir, "via-dev-stdout.json");
   writeFileSync(stdoutPath, "");
   const realStdout = spawnSync("bash",

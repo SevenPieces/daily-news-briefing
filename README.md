@@ -211,7 +211,8 @@ EXTRA BARRIER, not a closure: the runner keeps an fd on the TAP it created and r
 parse when the path no longer resolves to that inode, but a suite with these privileges can
 still rewrite the TAP in place - a change the hold does NOT detect - or shadow a builtin.
 MEASURED (sweep 50, 7 in-place constructions), the summary-shape check refused every one of
-them, so defeating the run also takes a race against the runner's parse. The claim this
+them, so defeating the run also takes a race against the runner's parse - and that race is
+winnable: a DETACHED in-place poller won it 5/5 (item (5) below). The claim this
 runner can support rests on the narrowing, not on the barrier. THE CALLER-OWNED BOUNDARY
 AFTER ROUND 38: (1) a PATH-replaced `node`, and a direct `node --test` that bypasses the
 script; (2) a
@@ -229,7 +230,13 @@ TAP path plus a writer that `rename()`s over it - the TAP is `mktemp`-created (O
 its CONTENT cannot be pre-created, but its NAME is guessable; MEASURED in round 38
 (deterministic, 3/3), so the round-37 note "REASONED, not measured" was wrong about both the
 mechanism (a rename, not a race) and the actor (the suite itself, not an outsider in that
-directory). Not caller-owned, because rounds 37-38 close them: the `NODE_OPTIONS` channel
+directory). The same guessable NAME also admits the IN-PLACE leg: a concurrent writer that
+truncates and rewrites the TAP needs no `rename()`, and the identity hold does not see it
+(above). That leg has to race the runner's parse, but the race is LOSABLE by the runner:
+a9d9bca's own verification MEASURED a DETACHED in-place poller winning it 5/5 (exit 0,
+"run-suite.sh OK", 0 rows, tests=692 pass=692, takeover evidence in every run). What stands
+against it is the summary-shape narrowing, not the hold. Not caller-owned, because rounds
+37-38 close them: the `NODE_OPTIONS` channel
 (verified drop), the ambient `NODE_TEST_CONTEXT` stand-down (the runner unsets it, so the
 documented command SUBSUMES the ambient value instead of being refused by it), every
 argument except `--test-name-pattern`, and the pattern VALUE as a write channel into the

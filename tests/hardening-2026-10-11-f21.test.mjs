@@ -18,28 +18,41 @@
 //       FIFO passed as --out /dev/fd/3 or /proc/self/fd/3 hung all three collectors
 //       (killed at 4 s, zero stderr) where 7297425 REFUSED /proc/self/fd/3 with exit 2.
 //       The ENXIO branch now classifies the path with statSync() and refuses a FIFO.
-//       DE-FLAKED (fix round 9, AGAIN IN ROUND 38): the collect-markets arm's --out guard
-//       sits AFTER its live HTTP requests, so the fixture's cap used to clock the network
-//       instead of the guard, and a full-suite run reported a FIFO HANG THAT NEVER HAPPENED.
-//       Round 37's remedy was to widen the cap to 25 s, and that was NOT ENOUGH: the arm kept
-//       the collector's default --timeout 20000, whose own bound (node's 20 s abort plus the
-//       curl fallback's 20 s) is 40 s - inside the cap - so raw2 of the round-38 baseline
-//       still failed here. Round 38 fixes the ARM'S budget instead: it passes --timeout 5000,
-//       about a 10.5 s bound, and the 25 s cap is a watchdog over it. MEASURED AS THIS ARM
-//       RUNS (NO --instruments, so the FULL default instrument set): 3.0-8.0 s (12 samples,
-//       worst 7983 ms; 3010-7983 ms across 6 idle samples, 3085-4254 ms across 6 under one
-//       spinner per core). Round 38's sentence here quoted 972-1340 ms (5 samples), which is
-//       the --instruments sp500 arm from the g20 batch - a DIFFERENT invocation - and is
-//       corrected. The fixture still reports the child's elapsed time and any stderr produced
-//       before the cap, and the failure message separates "never reached the guard" from "hung
-//       on the FIFO" instead of calling every timeout a hang. (--timeout 500 remains the wrong
-//       shape: round 37 measured 36.4 s for it, because a sub-5 s flag is raised to the 5 s
-//       floor.)
-//       RECORDED FOR THE GATE (round 39, SW50-F6): the baseline flake this arm produced was NOT
-//       reproduced even in a full-suite 28-spinner run of the PARENT bytes - it needs a SLOW LIVE
-//       FETCH, not CPU load - and this is the ONE remaining row in the suite still clocked by the
-//       live network, so the Gate must RE-MEASURE its margin on the Gate host rather than carry
-//       the numbers here forward.
+//       DE-FLAKED (fix round 9, AGAIN IN ROUNDS 38-39; THE BOUND MADE ARITHMETICALLY TRUE IN
+//       ROUND 40): the collect-markets arm's --out guard sits AFTER its live HTTP requests, so
+//       the fixture's cap used to clock the network instead of the guard, and a full-suite run
+//       reported a FIFO HANG THAT NEVER HAPPENED. Round 37's remedy was to widen the cap to 25 s,
+//       and that was NOT ENOUGH: the arm kept the collector's default --timeout 20000, whose own
+//       bound is 2 x --timeout PER INSTRUMENT, so raw2 of the round-38 baseline still failed here.
+//       Round 38 fixed the ARM'S budget (--timeout 5000) and round 39 re-measured the timing - but
+//       both left the arm on the collector's FULL default instrument set (23: 22 Yahoo + 1
+//       Eastmoney) while quoting a bound that holds for ONE instrument. curlJson is execFileSync
+//       (scripts/collect-markets.mjs:100), so the 23 curl fallbacks are SERIAL while only node's
+//       5 s aborts run concurrently: the real bound was 5 s + 23 x 5 s = 120 s, i.e. the 25 s cap
+//       was 0.21x OF the bound, not a watchdog over it. MEASURED on this host by black-holing the
+//       quote route: the full-set arm completed in 120 319 ms and was killed at 25 009 ms under
+//       this row's own cap - it FAILS on unmodified bytes (round 40, V39-F1; the round-39
+//       verifier measured the same at the row level, 25 008 ms).
+//       ROUND 40 PINS THE ARM TO ONE INSTRUMENT (--instruments sp500), so its own bound is node's
+//       5 s abort plus curl's 5 s fallback - about 10.5 s - and the 25 s cap IS the watchdog that
+//       sentence claimed: on the same black-holed route, 4 samples at this cap all exit 2 in
+//       10 053-10 059 ms (worst 10 059 ms = 2.48x under the cap) and 2 samples at a 60 s cap
+//       finished in 10 056/10 059 ms, so the cap is NOT what ends them. The pin narrows nothing
+//       the row asserts - the FIFO refusal and both descriptor spellings are untouched - and the
+//       FULL default set is still exercised by the F-21-2 payload arm below. MEASURED as this arm
+//       now runs, on a live network: 6 samples, 1019-2932 ms, exit 2 every time, no curl fallback.
+//       Round 38's sentence here quoted 972-1340 ms (5 samples) for the g20 batch's
+//       --instruments sp500 arm - the invocation this arm has now become. The fixture still
+//       reports the child's elapsed time and any stderr produced before the cap, and the failure
+//       message separates "never reached the guard" from "hung on the FIFO" instead of calling
+//       every timeout a hang. (--timeout 500 remains the wrong shape: round 37 measured 36.4 s
+//       for it, because a sub-5 s flag is raised to the 5 s floor.)
+//       RECORDED FOR THE GATE (round 39, SW50-F6; CORRECTED IN ROUND 40): the baseline flake this
+//       arm produced was NOT reproduced even in a full-suite 28-spinner run of the PARENT bytes -
+//       it needs a SLOW LIVE FETCH, not CPU load. This is ONE OF TWO rows still clocked by the
+//       live network, not "the ONE remaining row": g20's F-3 /dev/stdout positive half asserts
+//       exit 0 on the same ambient fetch and reds under an outage (round 40, V39-F2). The Gate
+//       must RE-MEASURE BOTH margins on the Gate host rather than carry the numbers here forward.
 //   R1 [Severe, regression] update-state's <state>.tmp accepted a CHARACTER DEVICE:
 //       with the temp name a link to /dev/null the command exited 0 and the STATE PATH
 //       was replaced by a link to /dev/null. The state and temp destinations now
@@ -210,6 +223,14 @@ test('F-21-2: under a 4096-byte cap every write site fails loudly and leaves the
     'the index must never be left as invalid JSON by a short write; it was ' + JSON.stringify(after.slice(0, 80)));
 
   // (e) collect-markets: the payload is the biggest of the six, so the cap bites.
+  // ROUND 40 (V39-F4, RECORDED FOR THE GATE - no code change). This leg runs only when the LIVE
+  // collection produced more than 4096 bytes. On a quote outage the payload is the 793-byte
+  // all-unavailable snapshot, so the leg is SKIPPED with no diagnostic: the F-21-2 coverage for
+  // this writer is silently ABSENT on a bad-network Gate run. Pre-existing and fail-safe (nothing
+  // false passes, and the guard's own rows still run), and not cheaply restorable: a payload over
+  // the cap needs a successful quote fetch, which no fixture in tests/ can serve
+  // (scripts/collect-markets.mjs reads no process.env, and no test server speaks the quote API -
+  // see the g20 batch's SW50-F4 record). The Gate carries it as a coverage note, not a red.
   const mdir = scratch('f212-markets');
   const payload = join(mdir, 'markets.json');
   run('collect-markets.mjs', ['--timeout', '8000', '--out', payload], { timeout: 60_000 });
@@ -354,27 +375,36 @@ test('F-21-3: a readerless FIFO at /dev/fd/3 and /proc/self/fd/3 is refused by a
   // default --timeout 20000, and the citation beside it did not apply: the
   // '8 x max(5 s, --timeout)' bound at reference/output-contract.md:378 is FETCH-PAGE's
   // eight-attempt bound. collect-markets issues ONE request per instrument (getJson), then
-  // falls back to curl at `-m max(5, ceil(ms/1000))`, so its own bound is about 2 x --timeout:
-  // 40 s at the 20 s default - INSIDE a 25 s cap. The row was clocking the network.
+  // falls back to curl at `-m max(5, ceil(ms/1000))`, so its own bound is about 2 x --timeout
+  // PER INSTRUMENT: 40 s each at the 20 s default, over a 23-instrument set. The row was
+  // clocking the network.
   //
-  // THE FIX IS THE ARM'S OWN BUDGET, NOT THE CAP. The arm now passes --timeout 5000, so its
-  // bound is node's 5 s abort plus curl's 5 s fallback - about 10.5 s - and the 25 s cap is a
-  // WATCHDOG (2.4x the bound) instead of the thing that decides the verdict. MEASURED on this
-  // host with THIS fixture and the arm AS IT RUNS (no --instruments, the full default set):
-  // 3.0-8.0 s (12 samples, worst 7983 ms), and round 37 measured 2.2-2.5 s (3 samples) with
-  // this same descriptor fixture; the baseline failure needed the 20 s default. Round 38's
-  // 972-1340 ms figure in this sentence was the --instruments sp500 arm from g20, a different
-  // invocation, and is corrected. `--timeout 500` is NOT a smaller budget: round 37 MEASURED
-  // 36.4 s for it, because every transport raises a sub-5 s value to its 5 s floor.
+  // THE FIX IS THE ARM'S OWN BUDGET, NOT THE CAP - AND, IN ROUND 40, ITS INSTRUMENT COUNT.
+  // The arm passes --timeout 5000 and (round 40) --instruments sp500, so its bound is node's 5 s
+  // abort plus curl's 5 s fallback - about 10.5 s - and the 25 s cap is a WATCHDOG (2.4x the
+  // bound; 2.48x against the worst black-holed sample). Rounds 38-39 left the arm on
+  // the collector's FULL default set (23 instruments), where that sentence was false by ~11x:
+  // curlJson is execFileSync (serial) while only node's aborts run concurrently, so the bound was
+  // 5 s + 23 x 5 s = 120 s - MEASURED on a black-holed quote route: the arm ran 120 319 ms and was
+  // killed at 25 009 ms under this very cap (V39-F1). Round 40 pins the arm with
+  // --instruments sp500, which makes the 10.5 s bound ITS OWN and the cap a true watchdog: on the
+  // same black-holed route, 4 samples at this cap all exit 2 in 10 053-10 059 ms (worst
+  // 10 059 ms, 2.48x under the cap) and 2 samples at a 60 s cap finished in 10 056/10 059 ms.
+  // The pin narrows nothing this row asserts (the FIFO refusal and both descriptor spellings are
+  // untouched) and the full default set is still exercised by the F-21-2 payload arm.
+  // MEASURED on a live network as this arm now runs: 6 samples, 1019-2932 ms, exit 2 every time,
+  // no curl fallback. `--timeout 500` is NOT a smaller budget: round 37 MEASURED 36.4 s for it,
+  // because every transport raises a sub-5 s value to the 5 s floor.
   //
   // The fixture still reports the child's elapsed time and any stderr it produced before the
   // cap, so a real regression still separates "never reached the guard" from "hung on the FIFO".
   //
-  // SW50-F6 (round 39, RECORDED FOR THE GATE): the baseline flake this arm produced was NOT
-  // reproduced by the sweep, even in a full-suite 28-spinner run of the PARENT bytes - it needs a
-  // SLOW LIVE FETCH, not CPU load. This is the ONE remaining row in the suite clocked by the live
-  // network, so the Gate must RE-MEASURE its margin on the Gate host rather than carry the
-  // numbers above forward.
+  // SW50-F6 (round 39, RECORDED FOR THE GATE; CORRECTED IN ROUND 40): the baseline flake this arm
+  // produced was NOT reproduced by the sweep, even in a full-suite 28-spinner run of the PARENT
+  // bytes - it needs a SLOW LIVE FETCH, not CPU load. This is ONE OF TWO rows in the suite clocked
+  // by the live network, not "the ONE remaining row": g20's F-3 /dev/stdout positive half asserts
+  // exit 0 on the same ambient fetch and reds under an outage (round 40, V39-F2). The Gate must
+  // RE-MEASURE BOTH margins on the Gate host rather than carry the numbers above forward.
   const fixtureCapMs = 25_000; // a watchdog: 2.4x the arm's own bounded fetch
 
   // The fixture: a helper holds a READ end (so a BLOCKING open would not wedge on
@@ -411,10 +441,12 @@ test('F-21-3: a readerless FIFO at /dev/fd/3 and /proc/self/fd/3 is refused by a
   ].join(String.fromCharCode(10)) + String.fromCharCode(10));
 
   const collectors = [
-    // ROUND 38 (SW49-F8): 5 s instead of the collector's 20 s default, so its own bound (about
-    // 2 x --timeout: node's abort plus the curl fallback) is ~10.5 s and the cap is a watchdog
-    // again - see the note above. The guard under test is the same either way.
-    ['collect-markets.mjs', ['--timeout', '5000']],
+    // ROUND 38 (SW49-F8) + ROUND 40 (V39-F1): 5 s instead of the collector's 20 s default AND a
+    // ONE-INSTRUMENT set, so the arm's own bound (node's abort plus the curl fallback, serialised
+    // by execFileSync in curlJson) is ~10.5 s and the 25 s cap is a watchdog again - see the note
+    // above. The guard under test is the same for 1 or 23 instruments; the full default set is
+    // still exercised by the F-21-2 payload arm.
+    ['collect-markets.mjs', ['--instruments', 'sp500', '--timeout', '5000']],
     ['fetch-feeds.mjs', ['--only', '--feeds', 'http://127.0.0.1:1/rss', '--timeout', '500']],
     ['fetch-page.mjs', ['http://127.0.0.1:1/x', '--retries', '1', '--timeout', '500']],
   ];

@@ -93,7 +93,7 @@ test('storyLines equals the number of story lines in the fixture markdown', (t) 
     .filter((line) => line.startsWith('- ') && line.includes('[src:'))
     .length;
 
-  assert.equal(expectedStoryLines, 10, 'the default fixture has 10 story lines');
+  assert.equal(expectedStoryLines, 12, 'the default fixture has 12 story lines (2 Top stories with aspect copies)');
   // Regression: the counter used to tick on any bullet, so non-story bullets
   // (coverage note, sources) inflated it past the real story count.
   assert.equal(payload.storyLines, expectedStoryLines);
@@ -176,8 +176,8 @@ test('a non-bold bullet in a story section is a plain list item, not a story car
   // Regression: the renderer used to treat any bullet as a story, so this note
   // became a story card and inflated storyLines past the real count.
   assert.match(text, /<ul class="plain">\s*<li>Note: two rows are stale/, 'the note must be a plain list item');
-  assert.equal((text.match(/<li class="story"/g) || []).length, 10, 'only the fixture stories may be story cards');
-  assert.equal(payload.storyLines, 10, 'the reported story count must exclude the note');
+  assert.equal((text.match(/<li class="story"/g) || []).length, 12, 'only the fixture stories may be story cards');
+  assert.equal(payload.storyLines, 12, 'the reported story count must exclude the note');
   // Positive controls: the note is still published, and the fixture's real
   // story lines still are counted - so the count above is not simply broken.
   assert.ok(text.includes('two rows are stale'), 'the note must still be rendered');
@@ -213,7 +213,7 @@ test('the renderer and check-provenance agree on the story count of the standard
   const m = /^story lines: (\d+) \|/m.exec(gate.stdout);
   assert.ok(m, 'expected the provenance summary line, got:\n' + gate.stdout);
   // Guard the premise: the fixture really has ten story lines.
-  assert.equal(Number(m[1]), 10);
+  assert.equal(Number(m[1]), 12);
   // Regression: the two tools used to count different things, so the HTML could
   // claim a different number of stories than the gate had just verified.
   assert.equal(payload.storyLines, Number(m[1]));

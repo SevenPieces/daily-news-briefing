@@ -154,7 +154,7 @@ the two item counts differ for the same briefing.
 the skill root or any directory - it resolves the root itself). It runs the whole
 `tests/*.test.mjs` suite (needs Node 20.11+) through the TAP reporter, one file at
 a time, and then asserts the summary that reporter prints rather than the exit
-code: exactly one `# tests 709` and one `# pass 709` line, `# fail 0`,
+code: exactly one `# tests 719` and one `# pass 719` line, `# fail 0`,
 `# skipped 0`, `# cancelled 0` and `# todo 0`, zero `not ok` rows and zero
 skip-shaped rows (so the counters are cross-checked against the rows themselves),
 no `not re-run inside a child harness` stand-down diagnostic - and that detection is
@@ -234,7 +234,7 @@ directory). The same guessable NAME also admits the IN-PLACE leg: a concurrent w
 truncates and rewrites the TAP needs no `rename()`, and the identity hold does not see it
 (above). That leg has to race the runner's parse, but the race is LOSABLE by the runner:
 a9d9bca's own verification MEASURED a DETACHED in-place poller winning it 5/5 (exit 0,
-"run-suite.sh OK", 0 rows, tests=709 pass=709, takeover evidence in every run). What stands
+"run-suite.sh OK", 0 rows, tests=719 pass=719, takeover evidence in every run). What stands
 against it is the summary-shape narrowing, not the hold. Not caller-owned, because rounds
 37-38 close them: the `NODE_OPTIONS` channel
 (verified drop), the ambient `NODE_TEST_CONTEXT` stand-down (the runner unsets it, so the
@@ -249,7 +249,7 @@ filtered to nothing reports one test per file and exits 0. The runner rejects bo
 and for the ambient stand-down it does better: `bash tests/run-suite.sh` unsets
 `NODE_TEST_CONTEXT` before node starts, so the variable that used to be refused now
 simply cannot take effect through the runner (MEASURED: `NODE_TEST_CONTEXT=1 bash
-tests/run-suite.sh` is a green 709/709/0/0 run, where round 36 refused it) - and this
+tests/run-suite.sh` is a green 719/719/0/0 run, where round 36 refused it) - and this
 is why the R2 disclosure that called the stand-down "unclosable in-repo" was false. The
 raw invocation asserts nothing. `node --test` alone discovers and runs the same
 suite; `node --test tests/*.test.mjs` names those files explicitly. Passing the
@@ -261,16 +261,16 @@ into a directory argument.
 prerequisite, not a code defect.** `briefings/` is this skill's own output
 directory and is gitignored, so a bare checkout - a fresh `git clone`, or
 `git archive HEAD | tar -x` - does not carry it. **Twenty cases fail without
-it** (re-measured in round 37 on the 709-row suite: `# fail 20`, with 689 of
-the 709 passing); `tests/hardening-2026-10-11-site.test.mjs` binds the
+it** (re-measured in round 37 on the 719-row suite: `# fail 20`, with 699 of
+the 719 passing); `tests/hardening-2026-10-11-site.test.mjs` binds the
 production state by absolute path (`briefings/briefing-state.json`) and copies it
 into each scratch run, so without `briefings/` those cases fail with ENOENT - the
 first red case with `stat '.../briefings'`, and the `updateLeg` calls with
 `lstat '.../briefings/briefing-state.json'`.
-So on a clean tracked tree the suite is **709 tests / 689 pass / 20 fail, exit 1**
+So on a clean tracked tree the suite is **719 tests / 699 pass / 20 fail, exit 1**
 - and `tests/run-suite.sh` REFUSES it (five failed checks, re-measured in round 36),
 so a missing prerequisite cannot be mistaken for a green suite. With `briefings/`
-present it is **709 tests / 709 pass / 0 fail / 0 skip**, exit 0. Run it where the
+present it is **719 tests / 719 pass / 0 fail / 0 skip**, exit 0. Run it where the
 skill's output directory exists, or restore that directory first. No test skips,
 weakens or conditionally passes when `briefings/` is missing, and none should be
 made to: the failure is the honest signal that a data prerequisite is absent.

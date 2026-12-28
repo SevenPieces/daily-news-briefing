@@ -183,6 +183,13 @@ run's own artifacts - `.markets.json`, `.feeds.json`, `.items.json`,
 `.fetch-ledger.json` - stay in `$OUT`; staging holds nothing the run keeps.
 The run's own process reporting has one permitted home, `$OUT/.run-report.md` - hidden, `0600`, **never a deliverable** - so it is written even when the run delivers only the HTML. Scratch goes in `$STAGE`, and the report goes nowhere else.
 
+**Every scratch file is namespaced by agent.** Two agents of one run share
+`$STAGE`, so the orchestrator assigns each agent a prefix (`global-`, `china-`,
+or `orch-`) or its own subdirectory (`$STAGE/global/`, `$STAGE/china/`) and the
+fan-out instruction says which one is the agent's and that it must not write a
+file outside it. A re-fetch caused by a name collision is recorded in the ledger
+as its own cost.
+
 Step 1 leaves two files of its own in `$STAGE`: `.run-start`, the mark Step 7
 measures the run against **and the instant this run's coverage window ends**, and
 `briefing-state.seed.json`, a copy of the state as it stood before `plan` or
@@ -302,7 +309,15 @@ summary comes from a corroborating primary or the headline alone - see
 do fan out, remember that a subagent is a fresh agent with no memory of this
 skill: give it the resolved absolute path (for example
 `/.../briefings/.staging/2026-09-29`) rather than the variable name `$STAGE`,
-which a fresh shell cannot resolve, and require every scratch file to live there.
+which a fresh shell cannot resolve, and require every scratch file to live there
+under the agent's assigned prefix (`global-`, `china-`) or subdirectory
+(`$STAGE/global/`, `$STAGE/china/`). A records file is final only after the
+agent has reported completion with its record count and
+`sha256sum records-<agent>.json`; once it reports, the file is frozen (a later
+correction is a message, not an edit). Re-read the records file and reconcile
+the reported hash and count immediately before writing the Markdown, and
+re-derive the indices from that fresh read - a size-stable file is not evidence
+that it is final.
 Run-level gate notes that the artifacts can check are computed from them, never
 recalled: at this point derive each from `$OUT/.feeds.json` and
 `$OUT/.markets.json`, and reconcile the note with them before writing it - a
@@ -342,7 +357,13 @@ at all, add a clearly-labelled search fallback instead of omitting the story:
 Drop aggregator-only items. Drop anything published outside the window. Merge
 duplicate coverage of one event into a single item and keep the strongest two
 outlets. Rank items by importance within each aspect. Select the 3-5 Top
-Stories by cross-source prominence. All Hong Kong, Taiwan and Macau stories
+Stories by cross-source prominence. Each `aspect: "top"` record carries its
+target `section` and `topAspect`; the full Top line is repeated character for
+character under that aspect heading, generated from the record - one distinct
+story, two story lines - and both gates refuse a Top story with no exact copy.
+One event has at most one Top line, written in the language of its own section
+(English Global, Chinese China); a China-scope lead runs as a Chinese Top line
+when it is among the top stories, otherwise under its own aspect. All Hong Kong, Taiwan and Macau stories
 belong in the China section, because they are parts of China; this holds even
 when a foreign power is involved, and it overrides the placement tie-break, so a
 story *about* Hong Kong, Taiwan or Macau is China's wherever the event happens.
@@ -545,6 +566,9 @@ so never leave a stray fence in the Markdown.
   cited as an `[alt:...]` link, not a Google News redirect.
 - Market rows cover every instrument the collector returned, in its order, each with an as-of time; yield rows use basis points (changeBp); unavailable instruments are labelled.
 - Top stories are the 3-5 most corroborated items.
+- Every Top story is repeated in full under its own aspect heading in Global or
+  China, character for character; both gates refuse a Top story with no exact
+  copy or a drifted copy. A Top story's aspect is never quiet.
 - `#new` and `#followup` are your own classification, made against the item
   titles the state holds for the last seven days; the state derives nothing, so
   the tags are only as good as that comparison.

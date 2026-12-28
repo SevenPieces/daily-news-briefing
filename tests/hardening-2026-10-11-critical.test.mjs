@@ -81,6 +81,7 @@ function singleOutletBriefing() {
   const swaps = [
     ["[alt:EXAMPLE POST](https://example.com/c)", "[alt:EXAMPLE WIRE](https://example.com/j)"],
     ["[src:EXAMPLE NEWS 2026-09-10 06:20](https://example.com/e)", "[src:EXAMPLE WIRE 2026-09-10 06:20](https://example.com/e)"],
+    ["[src:EXAMPLE NEWS 2026-09-10 07:10](https://example.com/b)", "[src:EXAMPLE WIRE 2026-09-10 07:10](https://example.com/b)"],
     ["[src:EXAMPLE TECH 2026-09-10 05:40](https://example.com/f)", "[src:EXAMPLE WIRE 2026-09-10 05:40](https://example.com/f)"],
   ];
   for (const [from, to] of swaps) {
@@ -93,11 +94,11 @@ function singleOutletBriefing() {
   return doc;
 }
 
-/** A briefing refused ONLY by check-provenance: one story line loses its [prov:*] marker. */
-const markerRemoved = () => BASE.replace(/\[prov:(full|feed|link)\]/, "");
+/** A briefing refused ONLY by check-provenance: the story lines lose their [prov:*] markers. */
+const markerRemoved = () => BASE.replace(/\[prov:(full|feed|link)\]/g, "");
 
-/** A briefing refused ONLY by check-provenance: one story line carries two markers. */
-const markerDuplicated = () => BASE.replace(/\[prov:(full|feed|link)\]/, "[prov:full][prov:feed]");
+/** A briefing refused ONLY by check-provenance: the story lines carry two markers. */
+const markerDuplicated = () => BASE.replace(/\[prov:(full|feed|link)\]/g, "[prov:full][prov:feed]");
 
 /** The same briefing, with its title line replaced by titleLine. */
 function withTitleLine(doc, titleLine) {

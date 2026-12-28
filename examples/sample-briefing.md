@@ -20,6 +20,8 @@ _Asia/Shanghai - generated 2026-09-10 17:30 - Last briefing 2026-09-05 - coverin
 ### Economy
 - **[EXAMPLE] Trade talks resume** - Negotiators returned to the table with a narrowed agenda. [src:EXAMPLE WIRE 2026-09-10 08:00](https://example.com/d) [alt:EXAMPLE POST](https://example.com/c) #developing [prov:link]
 - **[EXAMPLE] Inflation cools slightly** - The headline index eased for a second month. [src:EXAMPLE NEWS 2026-09-10 06:20](https://example.com/e) #followup [prov:feed]
+- **[EXAMPLE] Central bank holds rates steady** - Policymakers left the benchmark rate unchanged and signalled patience. [src:EXAMPLE WIRE 2026-09-10 09:30](https://example.com/a) [alt:EXAMPLE NEWS](https://example.com/b) #new [prov:link]
+- **[EXAMPLE] Port strike ends after a tentative deal** - Dockworkers and operators agreed a six-year contract, ending a three-day stoppage. [src:EXAMPLE WIRE 2026-09-10 10:05](https://example.com/j) [alt:EXAMPLE NEWS](https://example.com/b) #new [prov:full]
 
 ### Politics
 (quiet - no significant news today)
@@ -29,6 +31,7 @@ _Asia/Shanghai - generated 2026-09-10 17:30 - Last briefing 2026-09-05 - coverin
 
 ### Tech
 - **[EXAMPLE] Regulator opens AI review** - A consultation on model transparency closed for comment. [src:EXAMPLE TECH 2026-09-10 05:40](https://example.com/f) #new [prov:full]
+- **[EXAMPLE] Chip export rules tightened** - New licensing requirements target advanced packaging tools. [src:EXAMPLE NEWS 2026-09-10 07:10](https://example.com/b) [alt:EXAMPLE POST](https://example.com/c) #followup [prov:feed]
 
 ### Foreign affairs
 (quiet - no significant news today)
@@ -67,7 +70,7 @@ _Asia/Shanghai - generated 2026-09-10 17:30 - Last briefing 2026-09-05 - coverin
 
 ## Coverage note / 覆盖说明
 - Window: covering latest 72h (2026-09-07 17:00 -> 2026-09-10 17:00 Asia/Shanghai); the 48h before the window are not covered.
-- Provenance by story line: 4 full, 3 feed, 3 link - 10 story lines in all.
+- Provenance by story line: 5 full, 4 feed, 4 link - 13 story lines in all.
 - Fetch count: 24 distinct URL fetches, against a 20-30 target that stays guidance, not a gate.
 - Quiet aspects: Global Politics, Business, Foreign affairs, Military and Social (quiet - no significant news today); China 商业, 科技, 外交, 军事 and 社会 (无重大新闻).
 - Stale rows: the S&P 500 row carries 04:03, the previous US session's close, because the US cash market was still shut at collection; the China bond row is current.

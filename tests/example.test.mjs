@@ -80,17 +80,17 @@ test('the committed example HTML is exactly what the renderer produces today', (
   assert.equal(jsonOf(r.stdout).bytes, statSync(EXAMPLE_HTML).size, 'reported bytes must be the file size');
 });
 
-test('the example indexes as 10 story lines, matching both gates', (t) => {
+test('the example indexes as 13 story lines, matching both gates', (t) => {
   const dir = tempDir(t, 'dnb-example-');
   const out = join(dir, 'items.json');
   const r = runScript('md-to-items.mjs', [EXAMPLE_MD, '--out', out]);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const payload = jsonOf(r.stdout);
-  assert.equal(payload.items, 10);
+  assert.equal(payload.items, 13);
   const gate = runScript('check-provenance.mjs', [EXAMPLE_MD]);
-  assert.match(gate.stdout, /story lines: 10 /);
+  assert.match(gate.stdout, /story lines: 13 /);
   const rendered = runScript('render-html.mjs', [EXAMPLE_MD, '--out', join(dir, 'x.html')]);
-  assert.equal(jsonOf(rendered.stdout).storyLines, 10, 'the renderer counts the same 10 story lines');
+  assert.equal(jsonOf(rendered.stdout).storyLines, 13, 'the renderer counts the same 13 story lines');
 });
 
 test('the example is placeholder text, never real news', () => {

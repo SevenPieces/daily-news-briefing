@@ -84,7 +84,7 @@ test('the printed counts partition the fixture exactly', (t) => {
   // The fixture's own marker mix: 7 English-language [prov:full] stories, 1
   // China [prov:feed], and 2 China [prov:full]. Regression: a marker counted
   // twice, or a story silently left out of every bucket.
-  assert.deepEqual(c, { storyLines: 10, full: 9, feed: 1, link: 0 });
+  assert.deepEqual(c, { storyLines: 12, full: 11, feed: 1, link: 0 });
   // Every story line lands in exactly one marker bucket when there are no
   // failures; if a bucket ever lost a line this would no longer hold.
   assert.equal(c.full + c.feed + c.link, c.storyLines);
@@ -192,7 +192,7 @@ test('indented bullets are never counted as stories', (t) => {
   // Regression: counting an indented sub-bullet would both inflate the story
   // count and (for a marker-less sub-note) fail a valid briefing.
   assert.equal(res.status, 0, res.stdout + res.stderr);
-  assert.deepEqual(summary(res.stdout), { storyLines: 10, full: 9, feed: 1, link: 0 });
+  assert.deepEqual(summary(res.stdout), { storyLines: 12, full: 11, feed: 1, link: 0 });
   assert.match(res.stdout, /PROVENANCE: OK/);
 });
 
@@ -243,7 +243,7 @@ test('an unmapped "## " heading exits 2 with the contract message and prints no 
   // the absence asserted below is a property of the refused run, not of the tool.
   const good = runScript(SCRIPT, [writeText(join(dir, 'good.md'), briefing())]);
   assert.equal(good.status, 0, good.stderr);
-  assert.match(good.stdout, /^story lines: 10 \|/m);
+  assert.match(good.stdout, /^story lines: 12 \|/m);
 
   const fixture = briefing();
   assert.equal((fixture.match(/^## Global$/gm) || []).length, 1, 'fixture must have exactly one "## Global"');
@@ -285,7 +285,7 @@ test('the blessed Coverage-note sub-heading passes; any other one exits 2', (t) 
   // under the Coverage note must not itself be treated as a deviation.
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   assert.match(ok.stdout, /PROVENANCE: OK/);
-  assert.deepEqual(summary(ok.stdout), { storyLines: 10, full: 9, feed: 1, link: 0 });
+  assert.deepEqual(summary(ok.stdout), { storyLines: 12, full: 11, feed: 1, link: 0 });
 
   const other = runScript(SCRIPT, [writeText(join(dir, 'other.md'), blessed.replace('### Additional notes / 补充说明', '### Anything else'))]);
   assert.match(other.stderr, /does not match the output contract/i);
@@ -367,5 +367,5 @@ test('an indented bullet is never a story, in any bucket', (t) => {
   assert.equal(res.status, 0, res.stdout + res.stderr);
   assert.match(res.stdout, /PROVENANCE: OK/);
   assert.doesNotMatch(res.stdout, /malformed|unsourced|unmarked|misplaced|duplicated|FAIL/);
-  assert.deepEqual(summary(res.stdout), { storyLines: 10, full: 9, feed: 1, link: 0 });
+  assert.deepEqual(summary(res.stdout), { storyLines: 12, full: 11, feed: 1, link: 0 });
 });

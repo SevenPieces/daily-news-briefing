@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SKILL_ROOT, readJson, runScript, tempDir, writeJson, writeText } from './helpers.mjs';
 import { briefing, state } from './fixtures.mjs';
-import { gateVerdict } from '../scripts/lib/sections.mjs';
+import { distinctStoryTitles, gateVerdict } from '../scripts/lib/sections.mjs';
 
 const doc = (rel) => readFileSync(join(SKILL_ROOT, rel), 'utf8');
 const HOUR = 3600000;
@@ -265,4 +265,172 @@ test('F34: claim parsing ignores outlet names and reasons, and refuses an unread
       + '; China 军事 - no military story; China 社会 - no social story.');
   assert.equal(gateVerdict(multi).filter((p) => p.kind === 'coverage-note-quiet-claim').length, 0,
     'per-entry reasons in a multi-entry Quiet bullet must not drop later entries');
+});
+
+// ---------------------------------------------------------------------------
+// Batch 3 - research records and Top-story repeat contract
+// ---------------------------------------------------------------------------
+
+function researchRecord(over = {}) {
+  return {
+    section: 'global', aspect: 'Economy', headline: 'Synthetic headline one',
+    sourceTitle: 'Synthetic headline one', outlet: 'BBC', primaryUrl: 'https://example.com/one',
+    publishedAt: '2026-09-29 12:10', dateSource: 'datePublished', provenance: 'full',
+    textLength: 1234, flags: ['new'], keyFacts: ['Synthetic fact one'], ...over,
+  };
+}
+
+function runResearch(t, value) {
+  return runScript('check-research.mjs', [writeJson(join(tempDir(t), 'report.json'), value)]);
+}
+
+test('F9: SKILL.md requires per-agent staging prefixes or subdirectories', () => {
+  const skill = doc('SKILL.md');
+  assert.match(skill, /per-agent prefix|namespaced by agent|its own subdirectory/i,
+    'SKILL.md must require per-agent staging names');
+  assert.match(skill, /(global-|global\/)[\s\S]{0,120}(china-|china\/)|(global-|global\/)[\s\S]{0,200}orch-/i,
+    'SKILL.md must name the prefixes or subdirectories assigned to agents');
+});
+
+test('F11/F30: records files are final only after the report and are hash-frozen', () => {
+  const skill = doc('SKILL.md');
+  const research = doc('reference/research-input.md');
+  assert.match(skill, /final only after the\s+agent has reported|only after the agent reports/i,
+    'SKILL.md must say a records file is final only after the agent reports');
+  assert.match(skill, /re-read|re-reads/i, 'SKILL.md must require re-reading before assembly');
+  assert.match(research, /sha256/i, 'research-input.md must require a sha256 record hash');
+  assert.match(research, /frozen|read-only/i, 'research-input.md must freeze the file after reporting');
+  assert.match(research, /re-read|re-reads/i, 'research-input.md must require a re-read reconciliation');
+});
+
+test('F8: the contract and research schema define the exact Top-story aspect repeat', () => {
+  const contract = doc('reference/output-contract.md');
+  const research = doc('reference/research-input.md');
+  assert.match(research, /\|\s*topAspect\s*\|[^|]*\|\s*when aspect is top|topAspect[\s\S]{0,120}target aspect/i,
+    'research-input.md must document the topAspect field');
+  assert.match(research, /Top stories repeat in their aspects/i,
+    'research-input.md must state the repeat rule');
+  assert.match(contract, /Every `## Top stories` line is\s+repeated in full under its own aspect heading/i,
+    'the contract must state the exact repeat rule');
+  assert.match(contract, /character for character except position/i,
+    'the copy must match character for character except position');
+  assert.match(contract, /second story line and never a second\s+distinct story/i,
+    'the repeat is a story line, not a second distinct story');
+  assert.match(contract, /Both gates refuse a Top story with no exact copy|refuse a Top story with no exact copy/i,
+    'the gates must assert the repeat');
+  assert.match(contract, /Watchlist lines are unchanged and are not aspect repeats/i,
+    'Watchlist stays unchanged');
+});
+
+test('F8: gates refuse a Top story with no exact aspect copy or with a drifted copy', () => {
+  const good = briefing();
+  const topLine = good.split('\n').find((l) => l.startsWith('- **Synthetic top story number 1**'));
+  assert.ok(topLine, 'fixture premise: the Top story line is present');
+  assert.deepEqual(gateVerdict(good).filter((p) => p.kind.startsWith('top-story-')), [],
+    'the repeated fixture must pass the top-repeat rule');
+  const copyAt = good.indexOf(topLine, good.indexOf('## Global'));
+  assert.ok(copyAt > 0, 'fixture premise: the Top story copy sits under Global');
+  const missing = good.slice(0, copyAt) + good.slice(copyAt + topLine.length + 1);
+  const notRepeated = gateVerdict(missing).filter((p) => p.kind === 'top-story-not-repeated');
+  assert.equal(notRepeated.length, 1, 'a Top story with no aspect copy must be refused');
+  const drifted = good.slice(0, copyAt) + topLine.replace('Synthetic summary sentence', 'A different summary')
+    + good.slice(copyAt + topLine.length);
+  const mismatched = gateVerdict(drifted).filter((p) => p.kind === 'top-story-repeat-mismatch');
+  assert.equal(mismatched.length, 1, 'a same-headline copy whose text differs must be refused');
+  assert.equal(distinctStoryTitles(good).size, distinctStoryTitles(missing).size,
+    'the repeat must not change the distinct-stories figure');
+});
+
+test('F8: check-research requires and validates topAspect on aspect top records', (t) => {
+  const top = { aspect: 'top', headline: 'Top headline one', sourceTitle: 'Top headline one' };
+  const missing = runResearch(t, [researchRecord(top)]);
+  assert.equal(missing.status, 1, 'a top record without topAspect must be refused');
+  assert.match(missing.stdout, /topAspect: missing/);
+  const wrong = runResearch(t, [researchRecord({ ...top, topAspect: '经济' })]);
+  assert.equal(wrong.status, 1, 'a topAspect belonging to the other section must be refused');
+  assert.match(wrong.stdout, /topAspect/);
+  const good = runResearch(t, [researchRecord({ ...top, topAspect: 'Economy' })]);
+  assert.equal(good.status, 0, good.stdout + good.stderr);
+  assert.match(good.stdout, /RESEARCH: OK/);
+});
+
+test('F12/F33: Top-story language, China lead placement and one-line-per-event rule are stated', () => {
+  const contract = doc('reference/output-contract.md');
+  assert.match(contract, /Top story line is\s+written in the\s+language of its own section/i,
+    'the contract must declare the Top-story language rule');
+  assert.match(contract, /Global-scope line in English, a China-scope\s+line in Chinese/i,
+    'and name both languages');
+  assert.match(contract, /One event has at\s+most ONE Top line/i,
+    'the contract must allow at most one Top line per event');
+  assert.match(contract, /never\s+translated/i, 'a Top line is never translated');
+});
+
+test('F31/F24: the repeat resolves the dominant-story and quiet-marker contradictions', () => {
+  const contract = doc('reference/output-contract.md');
+  assert.match(contract, /a Top story's aspect is never quiet/i,
+    'the contract must say a Top story aspect is never quiet');
+  assert.match(contract, /one distinct story, two story lines/i,
+    'a dominant Top story is one distinct story across its two lines');
+  assert.match(contract, /quiet marker is only for an aspect with no story line at all/i,
+    'the quiet marker stays only for an aspect with no story line');
+});
+
+test('F17: republication origin is a record field validated by check-research', (t) => {
+  const research = doc('reference/research-input.md');
+  const contract = doc('reference/output-contract.md');
+  assert.match(research, /\|\s*originatingBody\s*\|/, 'research-input.md must define originatingBody');
+  assert.match(contract, /originatingBody/, 'the contract must name the originatingBody record field');
+  const same = runResearch(t, [researchRecord({ originatingBody: 'BBC' })]);
+  assert.equal(same.status, 1, 'originatingBody equal to the outlet must be refused');
+  assert.match(same.stdout, /originatingBody/);
+  const good = runResearch(t, [researchRecord({ originatingBody: '新华社' })]);
+  assert.equal(good.status, 0, good.stdout + good.stderr);
+});
+
+test('F4: alt same-event rule stated and cross-record alt title mismatch refused', (t) => {
+  const contract = doc('reference/output-contract.md');
+  const research = doc('reference/research-input.md');
+  assert.match(contract, /alternate's .*title must name the same event|alternate.s own title must name the same event/i,
+    'the contract must require the alt title to name the same event');
+  assert.match(research, /do not record the alt|drop .*alt|thematic/i,
+    'research-input.md must require dropping a thematic alt');
+  const second = researchRecord({
+    headline: 'Synthetic headline two', sourceTitle: 'Synthetic headline two',
+    primaryUrl: 'https://example.com/two',
+  });
+  const wrongAlt = researchRecord({
+    corroboratingOutlet: 'Al Jazeera', altUrl: 'https://example.com/two',
+    altTitle: 'Some different event title', gateNote: 'altTitle read from the fetched alternate page',
+  });
+  const bad = runResearch(t, [wrongAlt, second]);
+  assert.equal(bad.status, 1, 'an alt whose title disagrees with the page at that URL must be refused');
+  assert.match(bad.stdout, /record 1\s+altTitle:/);
+  const rightAlt = researchRecord({
+    corroboratingOutlet: 'Al Jazeera', altUrl: 'https://example.com/two',
+    altTitle: 'Synthetic headline two', gateNote: 'altTitle read from the fetched alternate page',
+  });
+  const ok = runResearch(t, [rightAlt, second]);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  // An altTitle carrying the alternate page's trailing outlet suffix still
+  // names the same page/event as the other record's bare sourceTitle.
+  const suffixAlt = { ...rightAlt, altTitle: 'Synthetic headline two - Example News' };
+  const okSuffix = runResearch(t, [suffixAlt, second]);
+  assert.equal(okSuffix.status, 0, okSuffix.stdout + okSuffix.stderr);
+});
+
+test('F20: check-research warns when two records share a primaryUrl or a headline', (t) => {
+  const a = researchRecord();
+  const sameUrl = researchRecord({
+    headline: 'Synthetic headline two', sourceTitle: 'Synthetic headline two',
+  });
+  const res = runResearch(t, [a, sameUrl]);
+  assert.equal(res.status, 0, 'duplicate records are a warning, not a violation: ' + res.stdout);
+  assert.match(res.stdout, /WARN[^\n]*share primaryUrl[^\n]*1[^\n]*2|WARN[^\n]*primaryUrl[^\n]*records 1 and 2/i,
+    'a shared primaryUrl must warn naming both indices');
+  assert.match(res.stdout, /WARN[^\n]*primaryUrl/i);
+  const sameHeadline = researchRecord({ primaryUrl: 'https://example.com/two' });
+  const dupHead = runResearch(t, [a, sameHeadline]);
+  assert.equal(dupHead.status, 0, dupHead.stdout);
+  assert.match(dupHead.stdout, /WARN[^\n]*headline/i,
+    'an identical headline across records must warn naming both indices');
 });

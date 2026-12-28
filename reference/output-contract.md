@@ -192,7 +192,10 @@ Every story is exactly one Markdown list item:
   is the primary URL.
 - alt is optional: use one whenever a credible second outlet corroborates the
   same event - check that page's own title, not a search snippet - at most
-  three, never padding.
+  three, never padding. The alternate's own title must name the same event as
+  the line; a thematic link is not an alternate and is dropped. A gate refuses
+  an `[alt:]` whose page title disagrees with the page another record cites at
+  that URL (see `reference/research-input.md`).
 - Tags are space separated at the end: #new, #followup, #developing,
   #paywalled, #unverified. `#developing` means the story is still unfolding,
   not that the run is tracking it. `#unverified` marks a wire cited without a
@@ -254,6 +257,32 @@ Every story is exactly one Markdown list item:
   entry about Greater China is not a placement exception. A Watchlist line
   uses the language of the story's own reporting - English for a Global outlet,
   Chinese for a Chinese one - while the section label stays bilingual.
+- **Top stories repeat in their aspects.** Every `## Top stories` line is
+  repeated in full under its own aspect heading in `## Global` or `## China`:
+  the same headline, summary, `[src:]` label/time/URL, alternate, tags and
+  provenance marker, character for character except position. The record's
+  `section` and `topAspect` name the target; the copy is generated from the
+  record, never retyped. The repeat is a second story line and never a second
+  distinct story, so the distinct-stories figure and the 20-25 band are
+  unchanged. Watchlist lines are unchanged and are not aspect repeats. Both
+  gates refuse a Top story with no exact copy under a Global or China `###`
+  heading, or a same-headline aspect line whose metadata differs.
+- **Top-stories language and scope.** A Top story line is written in the
+  language of its own section: a Global-scope line in English, a China-scope
+  line in Chinese. The slate may mix both languages, and a line is never
+  translated: the Chinese-language page supplies the Chinese line and the
+  English page the English one. A China-scope lead is a Chinese Top line (with
+  its target `topAspect` in China and its exact copy there) when it is among the
+  day's top stories; otherwise it stays under its own aspect. One event has at
+  most ONE Top line: when both sections file the same event, keep the line of
+  the section the placement tie-break assigns it and disclose the call with a
+  `Placement:` bullet; the other section's own-language line may run under its
+  own aspect if it adds its language's angle.
+- **Quiet aspects and a dominant Top story.** Because the exact copy of every
+  Top story sits under its own aspect, a Top story's aspect is never quiet: the
+  quiet marker is only for an aspect with no story line at all. A story that is
+  both the day's lead and its aspect's only story is published once in Top
+  stories plus its exact aspect copy - one distinct story, two story lines.
 
 ## Provenance and read-original
 
@@ -325,8 +354,8 @@ outlet, not two - because it corroborates nothing the page's own producer did
 not publish, and labelling it otherwise is the relabel the story grammar
 forbids. When a page's host and its source line name different publishers, the
 label names the outlet whose page carries the text, not the originating body;
-that origin is disclosed in the summary, and the republication rule above still
-makes it one outlet. This rule takes precedence over the placement tie-break below: a story **about** Hong Kong, Taiwan or Macau belongs to the China section wherever the event happens, so the place-of-event test decides only the cross-border stories this rule does not already assign (for example, US-China trade decided in Washington stays in Global).
+that origin is disclosed in the summary and carried in the record's
+`originatingBody` field, and the republication rule above still makes it one outlet. This rule takes precedence over the placement tie-break below: a story **about** Hong Kong, Taiwan or Macau belongs to the China section wherever the event happens, so the place-of-event test decides only the cross-border stories this rule does not already assign (for example, US-China trade decided in Washington stays in Global).
 
 **Placement tie-break.** The place the event happens decides the section. A
 Global outlet covering a China-subject policy story whose decision is made
@@ -339,8 +368,8 @@ see why a story sits where it does.
 
 The coverage note has a **fixed part** and a **variable part**. The fixed part
 must contain the items below, each stated as one short line - no explanation, no
-justification, no method note. Provenance counts are per story line, so they equal
-the number of story lines when no line is repeated.
+justification, no method note. Provenance counts are per story line, so a Top
+story and its exact aspect copy count as two story lines.
 
 - the header window **verbatim** - the parenthesised window in the metadata line
   is copied character for character, with the same dates, times and zone. That
@@ -366,8 +395,8 @@ the number of story lines when no line is repeated.
   is two story lines, and a Watchlist entry is a story line here even though it
   is an unresolved developing story. A Watchlist entry does not count toward the
   20-25 distinct stories: it is a story the run already counted, unresolved and
-  printed again - and repeating a story is the writer's choice, never a
-  requirement, so never duplicate a story to move the counts. If the note and the
+  printed again. Never duplicate a non-Top story to move the counts; the one
+  required repetition is the exact Top-story aspect copy above. If the note and the
   gate disagree, correct the note and re-run `md-to-items` and both gates - safe only
   while `update` has not run;
 - the fetch count - how many distinct URLs the run fetched (one per URL,

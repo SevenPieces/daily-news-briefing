@@ -1625,6 +1625,60 @@ export function noteClaimProblems(md) {
   return problems;
 }
 
+/**
+ * F8 (2026-10-18 finding 3, user-decided rule): every Top story is repeated in
+ * full under its own aspect heading in Global or China. The copy is the exact
+ * same line - headline, summary, [src:] label/time/URL, alt, tags and
+ * provenance marker - character for character except position; it is a second
+ * story line and never a second distinct story.
+ *
+ * @returns {{line: number, kind: string, text: string, aspectLine?: number}[]}
+ */
+export function topRepeatProblems(md) {
+  const top = [];
+  const aspectLines = [];
+  let sectionKey = null;
+  let inAspect = false;
+  const scan = fenceScan(md);
+  scan.lines.forEach((line, i) => {
+    if (scan.inert[i]) return;
+    const heading = readHeading(line);
+    if (heading && heading.level === 2) {
+      sectionKey = sectionOf(heading.text);
+      inAspect = false;
+      return;
+    }
+    if (heading && heading.level === 3) {
+      inAspect = sectionKey === 'global' || sectionKey === 'china';
+      return;
+    }
+    if (!isStoryLine(line) || !hasSourceRef(line)) return;
+    const entry = { line: i + 1, text: line.trim(), title: titleOf(line) };
+    if (sectionKey === 'top') top.push(entry);
+    else if (inAspect) aspectLines.push(entry);
+  });
+  const exact = new Set(aspectLines.map((a) => a.text));
+  const byTitle = new Map();
+  for (const a of aspectLines) {
+    if (a.title && !byTitle.has(a.title)) byTitle.set(a.title, a);
+  }
+  const problems = [];
+  for (const t of top) {
+    if (exact.has(t.text)) continue;
+    if (t.title && byTitle.has(t.title)) {
+      const a = byTitle.get(t.title);
+      problems.push({
+        line: t.line, kind: 'top-story-repeat-mismatch', text: t.title, aspectLine: a.line,
+      });
+    } else {
+      problems.push({
+        line: t.line, kind: 'top-story-not-repeated', text: t.title || t.text.slice(0, 72),
+      });
+    }
+  }
+  return problems;
+}
+
 /** One line per coverage-note shape problem, naming the line and its cause. */
 export function describeCoverageNoteProblems(problems) {
   return problems.map((p) => {
@@ -1748,6 +1802,7 @@ export function refusalProblems(md) {
     .concat(sectionOrderProblems(md))
     .concat(coverageNoteProblems(md))
     .concat(noteClaimProblems(md))
+    .concat(topRepeatProblems(md))
     .concat(coverageNoteHeadingProblems(md))
     .concat(aspectProblems(md))
     .concat(missingAspectProblems(md))
@@ -2073,6 +2128,8 @@ export function describeProblems(problems) {
     'no-story-lines': 'no story lines found: a briefing with nothing to count is not a briefing the gates can pass',
     'diversity-unusable-src': 'story line in Global or China carrying no usable [src:OUTLET YYYY-MM-DD HH:MM] reference',
     'diversity-single-outlet': 'section whose stories all come from a single outlet',
+    'top-story-not-repeated': 'Top story with no exact full-line copy under a Global or China aspect heading',
+    'top-story-repeat-mismatch': 'Top story whose same-headline aspect copy differs from the Top line',
   };
   return problems.map((p) => 'line ' + p.line + '  ' + (label[p.kind] || p.kind) + ': "' + p.text + '"');
 }

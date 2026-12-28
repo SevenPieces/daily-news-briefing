@@ -1319,7 +1319,7 @@ test("SA-29-1 [MEDIUM, coverage]: a TITLED, gate-refused document with exactly O
   // this exact shape carries 39 causes. The count is a property of the shipped
   // example, so this equality is the tripwire that fires if
   // examples/sample-briefing.md changes under the fixture.
-  assert.equal(causes.length, 39, "fixture premise: the one-contract-heading document must be heavily refused"
+  assert.equal(causes.length, 45, "fixture premise: the one-contract-heading document must be heavily refused"
     + " (measured 39 causes on the shipped revision). Kinds: "
     + [...new Set(causes.map((c) => c.kind))].sort().join(", "));
 
@@ -1517,20 +1517,20 @@ test("RATIFIED DEMOTION [boundary]: a title-less document whose seven \"## \" he
 // ===========================================================================
 
 const SA_30_1_CASES = [
-  { key: "top stories", heading: "Top stories / \u4eca\u65e5\u8981\u95fb", causes: 27 },
-  { key: "\u4eca\u65e5\u8981\u95fb", heading: "\u4eca\u65e5\u8981\u95fb", causes: 27 },
+  { key: "top stories", heading: "Top stories / \u4eca\u65e5\u8981\u95fb", causes: 40 },
+  { key: "\u4eca\u65e5\u8981\u95fb", heading: "\u4eca\u65e5\u8981\u95fb", causes: 40 },
   { key: "global", heading: "Global", causes: 20 },
   { key: "china", heading: "China / \u4e2d\u56fd", causes: 20 },
   { key: "\u4e2d\u56fd", heading: "\u4e2d\u56fd", causes: 20 },
   { key: "watchlist", heading: "Watchlist / \u6301\u7eed\u5173\u6ce8", causes: 27 },
   { key: "\u6301\u7eed\u5173\u6ce8", heading: "\u6301\u7eed\u5173\u6ce8", causes: 27 },
   { key: "\u89c2\u5bdf", heading: "\u89c2\u5bdf", causes: 27 },
-  { key: "market snapshot", heading: "Market snapshot / \u5e02\u573a\u5feb\u7167", causes: 38 },
-  { key: "\u5e02\u573a\u5feb\u7167", heading: "\u5e02\u573a\u5feb\u7167", causes: 38 },
-  { key: "coverage note", heading: "Coverage note / \u8986\u76d6\u8bf4\u660e", causes: 65 },
-  { key: "\u8986\u76d6\u8bf4\u660e", heading: "\u8986\u76d6\u8bf4\u660e", causes: 65 },
-  { key: "sources", heading: "Sources / \u6765\u6e90", causes: 39 },
-  { key: "\u6765\u6e90", heading: "\u6765\u6e90", causes: 39 },
+  { key: "market snapshot", heading: "Market snapshot / \u5e02\u573a\u5feb\u7167", causes: 41 },
+  { key: "\u5e02\u573a\u5feb\u7167", heading: "\u5e02\u573a\u5feb\u7167", causes: 41 },
+  { key: "coverage note", heading: "Coverage note / \u8986\u76d6\u8bf4\u660e", causes: 71 },
+  { key: "\u8986\u76d6\u8bf4\u660e", heading: "\u8986\u76d6\u8bf4\u660e", causes: 71 },
+  { key: "sources", heading: "Sources / \u6765\u6e90", causes: 45 },
+  { key: "\u6765\u6e90", heading: "\u6765\u6e90", causes: 45 },
 ];
 
 for (const c of SA_30_1_CASES) {

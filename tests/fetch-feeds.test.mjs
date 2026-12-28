@@ -38,6 +38,9 @@ function runFeeds(args, env) {
   });
 }
 
+/** Request headers seen by the most recent serve() origin. */
+let lastRequestHeaders = [];
+
 /**
  * An environment that cannot reach the public internet. The collector appends
  * its ~39 built-in feeds to every run, so the preload rejects any fetch whose
@@ -75,6 +78,7 @@ function guardEnv(t) {
 async function serve(t, build) {
   const routes = {};
   const server = createServer((req, res) => {
+    lastRequestHeaders.push({ url: req.url, headers: req.headers });
     const route = routes[req.url];
     if (!route) {
       res.writeHead(404, { 'content-type': 'text/plain' });
@@ -119,6 +123,7 @@ function gbkFeed(origin) {
 
 test('a local RSS 2.0 feed is parsed into the payload', async (t) => {
   const env = guardEnv(t);
+  lastRequestHeaders = [];
   const origin = await serve(t, (o) => ({
     '/rss': { body: rssDoc('Fixture Feed', rssItem(o + '/story/one', 'Fixture Item One', 'Tue, 29 Sep 2026 12:10:00 GMT')) },
   }));
@@ -138,6 +143,11 @@ test('a local RSS 2.0 feed is parsed into the payload', async (t) => {
   assert.equal(j.items[0].link, origin + '/story/one');
   assert.equal(j.items[0].publishedAt, 'Tue, 29 Sep 2026 12:10:00 GMT');
   assert.equal(j.items[0].summary, 'synthetic description');
+  const rssRequest = lastRequestHeaders.find((r) => r.url === '/rss');
+  assert.ok(rssRequest, 'the local /rss route must have been requested');
+  assert.match(String(rssRequest.headers['user-agent']),
+    /^curl\/\d/,
+    'the feed collector must send a curl-style UA the Guardian accepts, not a browser or product token');
 });
 
 test('a 404 whose body is a parseable feed is an error record, never content', async (t) => {

@@ -5,6 +5,7 @@
 // Prints JSON: { generatedAt, timezone, instruments: [...] }
 
 import { closeSync, constants as fsConstants, fstatSync, openSync, statSync, writeFileSync } from 'node:fs';
+import { sanitizeMarketChange } from './lib/markets.mjs';
 import { execFileSync } from 'node:child_process';
 
 // ---------------------------------------------------------------------------
@@ -211,14 +212,24 @@ async function fromYahoo(id, def, ms) {
       const previous = meta.regularMarketPrice / (1 + pct / 100);
       changeBp = Math.round((meta.regularMarketPrice - previous) * 100 * 100) / 100;
     }
-    return Object.assign(base, {
+    // F32 (2026-12-17 finding 1): a source can return a bad previous-close
+    // field; reject the bad tick rather than pass it into the deliverable.
+    const change = sanitizeMarketChange({
+      kind: def.kind, value: meta.regularMarketPrice, changePct: pct, changeBp,
+    });
+    const row = Object.assign(base, {
       value: meta.regularMarketPrice,
-      changePct: pct,
-      changeBp,
+      changePct: change.changePct,
+      changeBp: change.changeBp,
       currency: meta.currency || null,
       asOf,
       status: 'ok',
     });
+    if (change.changeRejected) {
+      row.changeRejected = true;
+      row.changeRejectedReason = change.changeRejectedReason;
+    }
+    return row;
   } catch (err) {
     return Object.assign(base, { value: null, changePct: null, changeBp: null, currency: null, asOf: null, status: 'unavailable', reason: String((err && err.message) || err) });
   }
@@ -237,15 +248,22 @@ async function fromEastmoney(id, def, ms) {
     // f3 is the relative change scaled by 100; f4 is the absolute move scaled by f1.
     const changePct = typeof row.f3 === 'number' ? row.f3 / 100 : null;
     const changeBp = typeof row.f4 === 'number' ? Math.round((row.f4 / scale) * 100 * 100) / 100 : null;
-    return Object.assign(base, {
-      value: row.f2 / scale,
-      changePct,
-      changeBp,
+    const value = row.f2 / scale;
+    const change = sanitizeMarketChange({ kind: 'yield', value, changePct, changeBp });
+    const out = Object.assign(base, {
+      value,
+      changePct: change.changePct,
+      changeBp: change.changeBp,
       currency: 'CNY',
       asOf: new Date().toISOString(),
       asOfNote: 'value read at fetch time',
       status: 'ok',
     });
+    if (change.changeRejected) {
+      out.changeRejected = true;
+      out.changeRejectedReason = change.changeRejectedReason;
+    }
+    return out;
   } catch (err) {
     return Object.assign(base, { value: null, changePct: null, changeBp: null, currency: null, asOf: null, status: 'unavailable', reason: String((err && err.message) || err) });
   }

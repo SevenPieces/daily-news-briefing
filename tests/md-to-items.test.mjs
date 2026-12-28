@@ -23,10 +23,12 @@ test('indexes exactly the fixture story lines, in document order, with section/a
   const items = readItems(out);
 
   // Exact count: catches a story line silently dropped (or double-indexed).
-  assert.equal(items.length, 10);
+  assert.equal(items.length, 12);
   // Exact order: catches a section being read out of document order, or two
   // sections being merged or split.
   assert.deepEqual(items.map((i) => i.title), [
+    'Synthetic top story number 1',
+    'Synthetic top story number 2',
     'Synthetic top story number 1',
     'Synthetic top story number 2',
     'Synthetic global economy story 1',
@@ -46,6 +48,8 @@ test('indexes exactly the fixture story lines, in document order, with section/a
     ['global', 'Economy', false],
     ['global', 'Economy', false],
     ['global', 'Economy', false],
+    ['global', 'Economy', false],
+    ['global', 'Economy', false],
     ['global', 'Politics', false],
     ['china', '经济', false],
     ['china', '经济', false],
@@ -54,7 +58,7 @@ test('indexes exactly the fixture story lines, in document order, with section/a
   ]);
 });
 
-test('a Chinese-only "## 中国" heading still yields the China items (9 lines, not 7)', (t) => {
+test('a Chinese-only "## 中国" heading still yields the China items (11 lines, not 9)', (t) => {
   const dir = tempDir(t);
   const md = briefing({ chinaStories: 1 }).replace('## China / 中国', '## 中国');
   assert.ok(md.includes('## 中国'), 'fixture injection did not apply');
@@ -65,9 +69,9 @@ test('a Chinese-only "## 中国" heading still yields the China items (9 lines, 
   assert.equal(res.status, 0, res.stderr);
   const items = readItems(out);
 
-  // Regression: this fixture is 9 story lines; before the shared section
-  // grammar an unmapped '## 中国' dropped its 2 China stories, giving 7.
-  assert.equal(items.length, 9);
+  // Regression: this fixture is 11 story lines; before the shared section
+  // grammar an unmapped '## 中国' dropped its 2 China stories, giving 9.
+  assert.equal(items.length, 11);
   assert.deepEqual(
     items.filter((i) => i.section === 'china').map((i) => i.title),
     ['合成中国经济新闻 1', '合成中国时政新闻 1'],
@@ -104,7 +108,7 @@ test('non-story bullets are not indexed: coverage note, sources, indented sub-bu
 
   // Regression: a bullet that merely looks like a story inside a non-story
   // section, or any indented bullet, must not inflate the index.
-  assert.equal(items.length, 10);
+  assert.equal(items.length, 12);
   for (const needle of ['Coverage note bullet shaped', 'Indented sub-note', 'Sources bullet shaped']) {
     assert.ok(!items.some((i) => i.title.includes(needle)), needle + ' must not be indexed');
   }
@@ -181,7 +185,7 @@ test('--out defaults to .items.json beside the input', (t) => {
   assert.ok(existsSync(out), 'default output beside the input is missing');
   const payload = jsonOf(res.stdout);
   assert.equal(payload.out, out);
-  assert.equal(payload.items, 10);
+  assert.equal(payload.items, 12);
 });
 
 test('a previous output file is removed before parsing', (t) => {
@@ -215,7 +219,7 @@ test('a non-bold bullet with a real [src:] reference is not indexed, while a bol
   // Regression: indexing only required a [src:] link, so this note became an
   // index entry whose title was the note text - a garbage "story" for
   // update-state.mjs to carry forward.
-  assert.equal(items.length, 11, 'ten fixture stories plus exactly one control');
+  assert.equal(items.length, 13, 'twelve fixture stories plus exactly one control');
   assert.deepEqual(
     items.filter((i) => i.title === 'Indexed bold control').map((i) => i.title),
     ['Indexed bold control'],

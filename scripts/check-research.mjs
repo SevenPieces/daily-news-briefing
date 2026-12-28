@@ -39,13 +39,20 @@
 //   keyFacts       the facts the summary will be written from
 //   corroboratingOutlet / altUrl / altTitle    optional together, never the
 //                  primary outlet
+//   topAspect      required when aspect is top: the target aspect heading under
+//                  the record's own section where its exact full-line copy sits
+//   originatingBody   when the page is a republication, the originating body
+//                  its own source line names (must differ from outlet)
 //
 // Records are numbered from 1 in report order, and every problem line names the
 // record and the field. Warnings are printed too and never change the exit code:
 // a dateSource that is neither datePublished nor dateModified (the label alone
-// cannot settle a reused-URL item), and an aspect of two or more records that all
-// come from one outlet. Aspect "top" is a selection rather than an aspect and is
-// left out of the single-outlet warning.
+// cannot settle a reused-URL item), an aspect of two or more records that all
+// come from one outlet, and two records that share a primaryUrl or a headline
+// (naming both indices). Aspect "top" is a selection rather than an aspect and
+// is left out of the single-outlet warning. An altTitle that disagrees with the
+// page title another record records at that altUrl is a problem (F4), not a
+// warning.
 //
 // Exit: 0 clean (warnings allowed), 1 a record violates a rule, 2 usage or
 // unreadable input.
@@ -279,6 +286,29 @@ function recordProblems(rec, window) {
       add('aspect', '"' + rec.aspect + '" is not an aspect of ' + rec.section);
     }
   }
+  // F8: an aspect: "top" record names its target aspect and section so the
+  // exact full-line copy is generated from the record rather than retyped.
+  if (rec.aspect === 'top') {
+    if (rec.section !== 'global' && rec.section !== 'china') {
+      add('section', 'a top record must name its target section, global or china: ' + JSON.stringify(rec.section));
+    }
+    if (!has('topAspect')) add('topAspect', 'missing - an aspect top record needs the target aspect heading');
+    else if (!isFilled(rec.topAspect)) add('topAspect', 'empty - name the target aspect heading');
+    else if ((rec.section === 'global' || rec.section === 'china')
+        && !SECTION_ASPECTS[rec.section].has(rec.topAspect)) {
+      add('topAspect', '"' + rec.topAspect + '" is not an aspect of ' + rec.section);
+    }
+  }
+  // F17: the originating body of a republication is data, not prose memory.
+  if (has('originatingBody')) {
+    if (!isFilled(rec.originatingBody)) {
+      add('originatingBody', 'empty - name the originating body or omit the field');
+    } else if (isFilled(rec.outlet)
+        && squash(rec.originatingBody).toLowerCase() === squash(rec.outlet).toLowerCase()) {
+      add('originatingBody', 'names the cited outlet "' + rec.outlet
+        + '" - record it only when the page names a different originating body');
+    }
+  }
 
   if (isFilled(rec.headline) && isFilled(rec.sourceTitle)) {
     const headline = headlineProblem(rec.headline, rec.sourceTitle);
@@ -429,6 +459,63 @@ function main() {
     }
     for (const p of recordProblems(rec, window)) problems.push({ index, field: p.field, detail: p.detail });
     for (const w of warningsFor(rec)) warnings.push({ index, detail: w });
+  });
+
+  // F20: the same page or the same headline under two aspects is one story
+  // silently doubled - surface it before selection.
+  const urlGroups = new Map();
+  const headGroups = new Map();
+  records.forEach((rec, i) => {
+    if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return;
+    if (isFilled(rec.primaryUrl)) {
+      const key = String(rec.primaryUrl).trim();
+      if (!urlGroups.has(key)) urlGroups.set(key, []);
+      urlGroups.get(key).push(i + 1);
+    }
+    if (isFilled(rec.headline)) {
+      const key = squash(rec.headline).toLowerCase();
+      if (!headGroups.has(key)) headGroups.set(key, []);
+      headGroups.get(key).push(i + 1);
+    }
+  });
+  for (const [url, indices] of urlGroups) {
+    if (indices.length < 2) continue;
+    warnings.push({ index: indices[0], detail: 'records share primaryUrl ' + url
+      + ' (records ' + indices.join(' and ') + ') - the same story under two aspects?' });
+  }
+  for (const indices of headGroups.values()) {
+    if (indices.length < 2) continue;
+    warnings.push({ index: indices[0], detail: 'records ' + indices.join(' and ')
+      + ' share the same headline - one story recorded twice?' });
+  }
+
+  // F4: an alternate whose URL is another record's primary page must carry that
+  // page's own title, not a different event's title.
+  const sourcesByUrl = new Map();
+  records.forEach((rec, i) => {
+    if (rec && typeof rec === 'object' && !Array.isArray(rec) && isFilled(rec.primaryUrl) && isFilled(rec.sourceTitle)) {
+      const key = String(rec.primaryUrl).trim();
+      if (!sourcesByUrl.has(key)) sourcesByUrl.set(key, []);
+      sourcesByUrl.get(key).push({ index: i + 1, sourceTitle: rec.sourceTitle });
+    }
+  });
+  records.forEach((rec, i) => {
+    if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return;
+    if (!isFilled(rec.altUrl) || !isFilled(rec.altTitle)) return;
+    const targets = (sourcesByUrl.get(String(rec.altUrl).trim()) || []).filter((t) => t.index !== i + 1);
+    if (!targets.length) return;
+    // The alternate's own <title> may carry a trailing outlet suffix while the
+    // record's sourceTitle is the feed title without one (or the reverse), so
+    // accept a match in either direction and against every record at that URL.
+    const compatible = targets.some((t) => headlineProblem(rec.altTitle, t.sourceTitle) === null
+      || headlineProblem(t.sourceTitle, rec.altTitle) === null);
+    if (!compatible) {
+      problems.push({
+        index: i + 1, field: 'altTitle',
+        detail: 'does not name the same event as the page at that URL (record '
+          + targets.map((t) => t.index + ' sourceTitle "' + squash(t.sourceTitle) + '"').join('; ') + ')',
+      });
+    }
   });
 
   // One outlet cannot corroborate itself: an aspect written from a single

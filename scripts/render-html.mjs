@@ -29,6 +29,15 @@ function esc(text) {
     .replaceAll('"', '&quot;');
 }
 
+// F14 (2026-10-22 finding 3): an Asia/Shanghai "YYYY-MM-DD HH:MM" write stamp.
+function shanghaiStamp(ms = Date.now()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(new Date(ms)).reduce((a, p) => (a[p.type] = p.value, a), {});
+  return parts.year + '-' + parts.month + '-' + parts.day + ' ' + parts.hour + ':' + parts.minute;
+}
+
 // Only an http(s) URL may become an href. esc() escapes the text but says
 // nothing about the scheme, so a javascript: or data: URL arriving from a
 // publisher feed's <link>, or pasted from a poisoned search result, would
@@ -200,11 +209,12 @@ try {
   }
 } catch { /* no such file: the read below owns that case, message and all */ }
 let md;
+let hadBom = false;
 try {
   md = readFileSync(mdPath, 'utf8');
   // A UTF-8 BOM is not content: it used to reach the title and the first heading
   // as U+FEFF, and a Markdown file saved by a Windows editor starts with one.
-  if (md.charCodeAt(0) === 0xFEFF) md = md.slice(1);
+  if (md.charCodeAt(0) === 0xFEFF) { hadBom = true; md = md.slice(1); }
 } catch (err) {
   console.error('render-html: cannot read ' + mdPath + ': ' + String((err && err.message) || err));
   process.exit(2);
@@ -239,6 +249,28 @@ if (/^briefing-\d{4}-\d{2}-\d{2}\.html$/.test(basename(outPath))) {
     process.exit(2);
   }
 }
+// F14: for the contract deliverable, re-cut the generated stamp to the final
+// write minute in both the Markdown metadata line and the HTML, so the stamp
+// cannot drift from the artifact while the step chain runs.
+if (/^briefing-\d{4}-\d{2}-\d{2}\.html$/.test(basename(outPath))) {
+  const stamp = shanghaiStamp();
+  const mdLines = md.split('\n');
+  const metaAt = mdLines.findIndex((line) => line.startsWith('_') && line.trim().endsWith('_'));
+  if (metaAt >= 0 && /generated \d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(mdLines[metaAt])) {
+    const recut = mdLines[metaAt].replace(/generated \d{4}-\d{2}-\d{2} \d{2}:\d{2}/, 'generated ' + stamp);
+    if (recut !== mdLines[metaAt]) {
+      mdLines[metaAt] = recut;
+      md = mdLines.join('\n');
+      try {
+        writeFileSync(mdPath, (hadBom ? '\uFEFF' : '') + md);
+      } catch (err) {
+        process.stderr.write('render-html: cannot re-cut the generated stamp in ' + mdPath + ': '
+          + String((err && err.message) || err) + '\n');
+        process.exit(2);
+      }
+    }
+  }
+}
 const lines = md.split('\n');
 
 let title = 'Daily Briefing';
@@ -268,7 +300,7 @@ let inList = false;
 let inPlain = false;
 let tableRows = [];
 let secIndex = -1;
-let aspIndex = -1;      // unique id and count key for every h3, aspects and notes alike
+let aspIndex = -1;      // unique id and count key for every aspect h3 (notes render plain)
 let aspectCount = 0;    // contract aspects only: h3 under Global or China
 let currentAspect = '';
 let currentSection = '';
@@ -367,11 +399,17 @@ for (const raw of lines) {
 
   if (head && head.level === 3) {
     closeDetails(); flushTable();
+    // F16: the Coverage note's one blessed Additional-notes heading is a plain
+    // sub-heading, not a collapsible aspect block: no count, no navigation.
+    if (sectionOf(currentSection) === 'coverage') {
+      html.push('<h3 class="note-heading">' + esc(head.text) + '</h3>');
+      currentAspect = null;
+      continue;
+    }
     aspIndex++;
-    // The Coverage note's one allowed '### Additional notes / 补充说明' renders as
-    // a collapsible block like an aspect, and counting it made the report print
-    // aspects: 15 for the contract's 14 (2026-10-01, 10-02, 10-04). The id
-    // counter still advances for every heading, so ids stay unique.
+    // Only a Global/China aspect heading is a collapsible block and advances the
+    // aspect count; the Coverage note's Additional notes heading was handled
+    // above as a plain sub-heading.
     if (sectionOf(currentSection) === 'global' || sectionOf(currentSection) === 'china') aspectCount++;
     // (A fragment with no Coverage note is still counted here: the figure is a
     // property of the document's own aspects, never of a rule about briefings.)
@@ -486,6 +524,7 @@ const css = [
   '.tablewrap{overflow-x:auto;} table{border-collapse:collapse;width:100%;font-size:14px;}',
   'th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;} th{background:var(--panel2);}',
   '.quiet{color:var(--dim);font-style:italic;padding:8px 12px;border-left:3px solid var(--line);background:var(--panel);}',
+  '.note-heading{font-size:16px;margin:16px 0 6px;font-weight:600;}',
   'pre.code{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;overflow-x:auto;font-size:13px;}',
   'pre.code code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre;}',
   'ul.plain{margin:6px 0 6px 18px;}',
@@ -658,10 +697,7 @@ try {
   process.exit(2);
 }
 // storyLines counts story lines in the rendered HTML, one per rendered story
-// list item. It equals the briefing's story count when no story line is
-// repeated, and is larger only when a story is deliberately printed twice - a
-// Top story also shown in its aspect - which is the writer's choice, never a
-// requirement.
+// list item (a Top story and its required aspect copy are two story lines).
 // bytes is the size of the file just written, in real UTF-8 bytes. It used to
 // be String#length, which counts UTF-16 code units: right for pure ASCII,
 // wrong by thousands on a bilingual briefing (44382 reported for 46970 bytes).

@@ -9,6 +9,12 @@
 // from those is discovery only and must be confirmed by a primary fetch.
 
 import { closeSync, constants as fsConstants, fstatSync, openSync, statSync, writeFileSync } from 'node:fs';
+
+// F27 (2026-12-04 finding 1): the Guardian answers 403 to the old
+// "daily-news-briefing" product-token User-Agent and also to browser UAs; it
+// accepts curl's UA (curl/8.5.0, the same as curl's default), so the collector
+// sends that UA on both transports.
+const FEED_USER_AGENT = 'curl/8.5.0';
 import { execFileSync } from 'node:child_process';
 
 const DIRECT_FEEDS = [
@@ -152,7 +158,7 @@ function curlBuffer(url, ms) {
   // "--" ends the option list, so a URL that begins with a dash can never be
   // read as a curl flag - the value names a URL or it is refused above; it is
   // never an option.
-  return execFileSync('curl', ['-sS', '-f', '-m', seconds, '-L', '-H', 'User-Agent: Mozilla/5.0 (X11; Linux x86_64) daily-news-briefing', '--', url], { maxBuffer: 16 * 1024 * 1024 });
+  return execFileSync('curl', ['-sS', '-f', '-m', seconds, '-L', '-H', 'User-Agent: ' + FEED_USER_AGENT, '--', url], { maxBuffer: 16 * 1024 * 1024 });
 }
 
 // The response's bytes, capped WHILE they are read. A declared content-length
@@ -215,7 +221,7 @@ async function fetchText(url, ms) {
       const res = await fetch(url, {
         signal: ctl.signal,
         redirect: 'follow',
-        headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) daily-news-briefing' },
+        headers: { 'User-Agent': FEED_USER_AGENT },
       });
       // A 404/500 body is not a feed. The status is authoritative, so it must
       // not reach the parser, nor be retried through curl as content.

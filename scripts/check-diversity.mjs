@@ -73,7 +73,12 @@ if (unparsed.length) {
 for (const [key, label] of [['global', 'Global'], ['china', 'China']]) {
   const s = stats[key];
   const distinct = [...s.outlets.keys()];
-  console.log(`${label}: ${s.items} items, ${distinct.length} distinct outlet(s): ${distinct.join(', ') || '(none)'}`);
+  const largest = [...s.outlets.entries()].sort((a, b) => b[1] - a[1]
+    || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))[0];
+  const share = s.items && largest
+    ? ` (largest ${largest[0]} ${largest[1]}/${s.items}, ${Math.round((largest[1] / s.items) * 100)}%)`
+    : '';
+  console.log(`${label}: ${s.items} items, ${distinct.length} distinct outlet(s): ${distinct.join(', ') || '(none)'}${share}`);
   if (s.items > 0 && distinct.length < 2) { console.log(`  FAIL: ${label} rests on a single outlet`); fail = true; }
   for (const [asp, a] of s.aspects) {
     const d = [...a.keys()];

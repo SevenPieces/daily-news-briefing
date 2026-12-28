@@ -622,7 +622,7 @@ test('the item index dedupes a repeated (date,title) and prints the neutral noti
 
   const first = run(dir, ['update', '--state', statePath, '--items', itemsPath, '--date', date]);
   assert.equal(first.status, 0, first.stderr);
-  assert.match(first.stderr, /1 of 2 curated entries are already in the index for 2026-09-30 with the same title, so they were kept once rather than appended again/);
+  assert.match(first.stderr, /1 of 2 curated entries are already held for 2026-09-30, or already appended from this batch, with the same title, so they were kept once rather than appended again/);
   let st = readJson(statePath);
   assert.deepEqual(st.items.map((i) => i.title).sort(), ['Brand New', 'Recurring']);
   assert.equal(st.items.length, 2, 'the held entry must not be appended a second time');
@@ -635,7 +635,7 @@ test('the item index dedupes a repeated (date,title) and prints the neutral noti
   assert.equal(second.status, 0, second.stderr);
   // Regression: a re-run used to append the same curated lines again, growing
   // the index every time the step was repeated.
-  assert.match(second.stderr, /2 of 2 curated entries are already in the index for 2026-09-30 with the same title/);
+  assert.match(second.stderr, /2 of 2 curated entries are already held for 2026-09-30, or already appended from this batch, with the same title/);
   st = readJson(statePath);
   assert.deepEqual(st.items.map((i) => i.title).sort(), ['Brand New', 'Recurring'], 'a re-run must not duplicate the index');
   assert.equal(st.items.length, 2);
@@ -649,7 +649,7 @@ test('the dedupe key is (date,title): the same title on another date is still ap
   const itemsPath = writeJson(join(dir, '.items.json'), [item('Recurring')]);
   const res = run(dir, ['update', '--state', statePath, '--items', itemsPath, '--date', '2026-09-30']);
   assert.equal(res.status, 0, res.stderr);
-  assert.ok(!/already in the index/.test(res.stderr), 'a different date is not the same entry: ' + res.stderr);
+  assert.ok(!/already held for/.test(res.stderr), 'a different date is not the same entry: ' + res.stderr);
   const st = readJson(statePath);
   assert.deepEqual(st.items.map((i) => i.date).sort(), ['2026-09-29', '2026-09-30'],
     'the key is the (date,title) pair, not the title alone');

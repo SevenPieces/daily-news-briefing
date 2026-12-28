@@ -49,19 +49,20 @@ the override is the parser's and not a second placement decision.
 
 ## Items
 
-`items` is an **array**, one entry per story line per run, so a Top story repeated
-in its aspect section is indexed twice: no story key and no derived state.
-`update` appends this run's curated items and stamps `date` and `lastSeen` itself
-- both are ignored if the input carries them.
+`items` is an **array**, one entry per distinct story per run: no story key and
+no derived state. `update` appends this run's curated items and stamps `date`
+and `lastSeen` itself - both are ignored if the input carries them.
 
 The append is **idempotent for a re-run**. An entry already held under the same
 `date` and `title` is already covered, not a new story, so it is kept once and
-not appended again. Those are the only two fields matched, and only entries
-already in the state are compared - the incoming batch is never compared with
-itself, so a line the Markdown repeats inside one run is still indexed as many
-times as it is written. Re-running Step 6 therefore cannot duplicate the index;
-it can still move the coverage baseline, which is why the re-run guard below
-refuses it.
+not appended again. Those are the only two fields matched, and an incoming entry
+is compared against BOTH the entries already in the state AND the entries this
+same batch has already appended: a line the Markdown repeats inside one run -
+the Top-story copy in its aspect, say - is indexed once for the run, not as many
+times as it is written. The duplicate notice names both cases: `already held for
+<date>, or already appended from this batch`. Re-running Step 6 therefore cannot
+duplicate the index; it can still move the coverage baseline, which is why the
+re-run guard below refuses it.
 
 Two briefings on the same calendar day share the `(date, title)` key, so a title
 the second briefing reports can already be held when it runs with nothing having

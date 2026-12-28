@@ -81,7 +81,8 @@ function fixtureMd(o = {}) {
   const globalAspects = o.globalAspects ?? GLOBAL_ASPECTS;
   const chinaAspects = o.chinaAspects ?? CHINA_ASPECTS;
   const stories = {};
-  stories.Economy = [G_ECON_A, G_ECON_B];
+  // F8: each Top story is repeated in full under its target aspect heading.
+  stories.Economy = [TOP_A, TOP_B, G_ECON_A, G_ECON_B];
   stories.Politics = [G_POL];
   stories[CHINA_ASPECTS[0]] = [CH_ECON];
   stories[CHINA_ASPECTS[1]] = [CH_POL];
@@ -182,13 +183,13 @@ test('the code-batch fixture is a correct briefing both gates accept (base)', (t
   const g = runGates(path, dir);
   assert.equal(g.provenance.status, 0, gateReason(g.provenance));
   assert.match(g.provenance.stdout, /PROVENANCE: OK/);
-  assert.match(g.provenance.stdout, /^story lines: 10 \| full: 7 \| feed: 3 \| link: 0/m,
-    'the fixture must count ten story lines');
+  assert.match(g.provenance.stdout, /^story lines: 12 \| full: 9 \| feed: 3 \| link: 0/m,
+    'the fixture must count twelve story lines');
   assert.equal(g.diversity.status, 0, gateReason(g.diversity));
   assert.match(g.diversity.stdout, /DIVERSITY: OK/);
   assert.equal(g.items.status, 0, gateReason(g.items));
   assert.equal(g.render.status, 0, gateReason(g.render));
-  assert.equal(jsonOf(g.render.stdout).storyLines, 10, 'ten story lines render');
+  assert.equal(jsonOf(g.render.stdout).storyLines, 12, 'twelve story lines render');
 });
 
 // ---------------------------------------------------------------------------
@@ -392,7 +393,7 @@ test('all fourteen declared headings, quiet or not, keep both gates green (F1b)'
   assert.equal(g.diversity.status, 0, gateReason(g.diversity));
   // The quiet aspects' headings are present with their marker and contribute no
   // story line, so this is the "quiet or not" half of the assertion.
-  assert.match(g.provenance.stdout, /^story lines: 10 /m);
+  assert.match(g.provenance.stdout, /^story lines: 12 /m);
 });
 
 // ---------------------------------------------------------------------------
@@ -1245,7 +1246,7 @@ test('the marker rule draws its boundary at the note, not at ordinary prose or a
     'a story line carrying [src:] and [prov:] is not the note: ' + gateReason(s.provenance));
   assert.equal(s.diversity.status, 0,
     'a story line carrying [src:] and [prov:] is not the note: ' + gateReason(s.diversity));
-  assert.match(s.provenance.stdout, /^story lines: 10 /m,
+  assert.match(s.provenance.stdout, /^story lines: 12 /m,
     'a widened note rule must not move the story-line count: ' + s.provenance.stdout);
 });
 
@@ -1490,7 +1491,7 @@ test('an indented sub-note with no summary and no marker is inert and stays acce
   assert.equal(g.provenance.status, 0,
     'an indented sub-note carrying no marker syntax is not the note quoting marker syntax: ' + gateReason(g.provenance));
   assert.equal(g.diversity.status, 0, gateReason(g.diversity));
-  assert.match(g.provenance.stdout, /^story lines: 10 /m,
+  assert.match(g.provenance.stdout, /^story lines: 12 /m,
     'the accepted sub-note must not move the story-line count: ' + g.provenance.stdout);
 });
 
@@ -3055,7 +3056,7 @@ for (const [headingLabel, heading] of OR2_STORY_HEADINGS) {
       'the control fixture must pass check-diversity: ' + gateReason(reference.g.diversity));
     assert.equal(reference.g.items.status, 0,
       'the control fixture must be indexed: ' + gateReason(reference.g.items));
-    assert.equal(reference.items.length, 10, 'the control fixture must index its ten story lines');
+    assert.equal(reference.items.length, 12, 'the control fixture must index its twelve story lines');
     assert.equal(reference.items.length, reference.storyLines,
       'the control index must carry one item per rendered story line');
     const expected = JSON.stringify(reference.items);
@@ -3191,7 +3192,7 @@ test('NEW-1 control: a contract-shaped briefing that carries all seven sections 
 // carriesUnclaimedContent() is true and is never consulted, the artifact ships
 // with three "## " sections (the market table and the Sources list absorbed into
 // the Coverage note, the Watchlist bullet into China) and md-to-items indexes 7
-// of the document's 10 story-shaped bullets.
+// of the document's 12 story-shaped bullets.
 //
 // D2: scripts/md-to-items.mjs rawLine = raw.replace(/\s+$/, '') (line 270) and
 // scripts/render-html.mjs line = raw.replace(/\s+$/, '') (line 315) strip trailing
@@ -3459,8 +3460,8 @@ test('D2 control: a heading with no trailing line terminator is read the same wa
   assert.equal(r.g.diversity.status, 0, 'the plain document must pass check-diversity; ' + dump);
   assert.equal(r.g.items.status, 0, 'the plain document must be indexed; ' + dump);
   assert.equal(r.g.render.status, 0, 'the plain document must render; ' + dump);
-  assert.equal(r.items && r.items.length, 10, 'the plain document indexes its ten story lines; ' + dump);
-  assert.equal(r.storyLines, 10, 'the plain document renders its ten story lines; ' + dump);
+  assert.equal(r.items && r.items.length, 12, 'the plain document indexes its twelve story lines; ' + dump);
+  assert.equal(r.storyLines, 12, 'the plain document renders its twelve story lines; ' + dump);
   assert.equal(r.h2 && r.h2.length, 7, 'the plain document publishes all seven sections; ' + dump);
 });
 
@@ -4353,4 +4354,3 @@ test('Option A drift: reference/output-contract.md states that a document declar
     + ' same change: Option A leaves no fragment, and a contract that still grants it contradicts the'
     + ' rule the gates now arm on the document. Current text:\n' + paragraph.slice(0, 600));
 });
-

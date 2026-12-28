@@ -77,6 +77,13 @@ import { SKILL_ROOT, trackTempDir, withOrphanSweep } from './helpers.mjs';
 
 const RUN_DATE = '2026-10-12';
 const SCRATCH_ROOT = join(SKILL_ROOT, '.hardening', 'fix5-scratch');
+// The production state's floor advances with every scheduled run; the fixture
+// copies it, so the expected unchanged date is read from it rather than frozen.
+// Read inside the tests, not at module load: without briefings/ the tests must
+// still register and fail individually, not the whole file at import.
+function prodDate() {
+  return JSON.parse(readFileSync(join(SKILL_ROOT, 'briefings', 'briefing-state.json'), 'utf8')).lastBriefingDate;
+}
 const SCRIPTS = join(SKILL_ROOT, 'scripts');
 const MKFIFO = (() => {
   try {
@@ -590,7 +597,7 @@ test('F-22-1: a refused Briefing-<runDate>.md outside the run is not the run doc
     chmodSync(join(rn.out, 'hidden'), 0o755);
     assert.equal(r.status, 2, 'a refused briefing-' + RUN_DATE + spelling + ' in a 0400 directory must still REFUSE'
       + ' (D-6 via the run-name arm). status ' + r.status + ', stderr ' + JSON.stringify(r.stderr.slice(0, 300)));
-    assert.equal(dateInState(rn.state), '2026-10-11', 'nothing may be recorded for ' + spelling);
+    assert.equal(dateInState(rn.state), prodDate(), 'nothing may be recorded for ' + spelling);
   }
 });
 
@@ -636,7 +643,7 @@ test('F-22-4: a refused briefing-<runDate>.MD one directory over (a sibling of $
     // at e9029c2 .MD exits 0 here, so BOTH assertions go red.
     assert.ok(r.stderr.includes(doc), 'the refusal must NAME the sibling document ' + spelling + '; a refusal that does not'
       + ' is not this arm. stderr ' + JSON.stringify(r.stderr.slice(0, 300)));
-    assert.equal(dateInState(rn.state), '2026-10-11', 'nothing may be recorded for ' + spelling);
+    assert.equal(dateInState(rn.state), prodDate(), 'nothing may be recorded for ' + spelling);
   }
   // The control: an unrelated name in the same sibling is not read, so the run records.
   const d = scratch('f224ctrl');
@@ -860,4 +867,3 @@ test('F-21-7-F11-3 [boundary]: a refused run-date document in a SIBLING of an ow
   assert.equal(dateInState(statePath), RUN_DATE, 'the recorded state must name the run date. Observed '
     + dateInState(statePath));
 });
-

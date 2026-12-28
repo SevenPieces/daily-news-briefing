@@ -23,7 +23,7 @@ trace to a real source. Nothing is invented, estimated, or padded.
 | Global scope | Major powers: US, EU/UK, Russia and Eastern Europe, China-world relations, Japan and the Koreas, Middle East, international institutions |
 | China scope | Mainland national, plus Hong Kong, Taiwan and Macau, and city-level stories when they are genuinely worth noting |
 | Volume | 20-25 distinct stories total; distinct stories are the unique story titles across Top stories, Global and China, so a Top story repeated in its section is one story but two story lines, and a Watchlist entry does not count; allocated by importance; a quiet aspect is never omitted: its heading is rendered even when the aspect is quiet, and the heading is followed by the quiet marker; a run outside the 20-25 band - above 25 or below 20 - states its distinct-story count and a one-line reason for it in the coverage note |
-| Budget | No fixed fetch count binds: coverage decides it, and a search-derived China section routinely runs past a band a feed-only run fits in; every article-page fetch is counted by URL in `.fetch-ledger.json` and stated in the coverage note |
+| Budget | No fixed fetch count binds: coverage decides it, and a search-derived China section routinely runs past a band a feed-only run fits in; every URL fetched is counted in `.fetch-ledger.json` (non-article pages included, listed in `nonArticlePageFetches`) and stated in the coverage note |
 
 ## 2. Coverage window (never ask)
 
@@ -183,6 +183,13 @@ run's own artifacts - `.markets.json`, `.feeds.json`, `.items.json`,
 `.fetch-ledger.json` - stay in `$OUT`; staging holds nothing the run keeps.
 The run's own process reporting has one permitted home, `$OUT/.run-report.md` - hidden, `0600`, **never a deliverable** - so it is written even when the run delivers only the HTML. Scratch goes in `$STAGE`, and the report goes nowhere else.
 
+**Every scratch file is namespaced by agent.** Two agents of one run share
+`$STAGE`, so the orchestrator assigns each agent a prefix (`global-`, `china-`,
+or `orch-`) or its own subdirectory (`$STAGE/global/`, `$STAGE/china/`) and the
+fan-out instruction says which one is the agent's and that it must not write a
+file outside it. A re-fetch caused by a name collision is recorded in the ledger
+as its own cost.
+
 Step 1 leaves two files of its own in `$STAGE`: `.run-start`, the mark Step 7
 measures the run against **and the instant this run's coverage window ends**, and
 `briefing-state.seed.json`, a copy of the state as it stood before `plan` or
@@ -237,6 +244,31 @@ failed, or no known instrument was requested - while a partial result stays exit
 coverage note, never a quiet news day, and the per-feed records in
 `.feeds.json` say which sources were lost.
 
+Check that both artifacts belong to this run and that the market rows are sane
+before building the digest:
+
+~~~sh
+node "$SKILL/scripts/check-collectors.mjs" --run-start "$STAGE/.run-start" --markets "$OUT/.markets.json" --feeds "$OUT/.feeds.json"
+~~~
+
+The check exits non-zero when an artifact is missing, its `generatedAt`
+predates the run-start mark, or a market row carries a bad tick; a stale or
+missing artifact is a collector failure to re-run, never data to build the
+digest from. Its `feeds: X/Y ok; missing: <outlets>` line is the source for the
+coverage note's `Sourcing gap:` bullet (the feed collector sends a curl-style
+User-Agent, `curl/8.5.0` - the old product token and browser UAs were
+403-blocked by theguardian.com),
+and its `stale market row:` lines are the source for the `Stale rows:` bullet.
+A market row carrying `changeRejected: true` (the collector nulled a bad tick)
+is reported in the `Checks:` bullet.
+
+When a collector fails, snapshot pass 1 before retrying
+(`cp "$OUT/.feeds.json" "$STAGE/feeds-pass1.json"`): after pass 2 keep the pass
+with more non-discovery items. A missing non-discovery outlet makes a pass worse
+even when its raw itemCount is higher; discovery-only Google News feeds are a
+tie, and pass 1 wins a tie. Never let a worse retry silently replace a better
+pass, and record the comparison in the run report.
+
 Markets come from Yahoo Finance (keyless), with Eastmoney as the
 cross-check for the China 10-year bond row. The feed collector returns publisher
 feeds (dated, with a description - usable as primaries) and Google News items
@@ -281,7 +313,7 @@ mandatory; the subagent fan-out is not. Validate the report with
 `node "$SKILL/scripts/check-research.mjs" <report-path>` before any Markdown is
 written: it exits 0 when the report satisfies the schema, 1 on violations and 2
 on usage or an unreadable report. Fetches are counted, never capped. Count
-article-page fetches by URL - the ledger is the union of every agent's fetches
+URLs fetched by URL - the ledger is the union of every agent's fetches
 plus the orchestrator's own, not a per-agent allowance - and state the resulting
 URL count in the coverage note. No fixed count binds, because coverage across two
 sections and seven aspects sets it: a search-derived China section routinely runs
@@ -302,7 +334,15 @@ summary comes from a corroborating primary or the headline alone - see
 do fan out, remember that a subagent is a fresh agent with no memory of this
 skill: give it the resolved absolute path (for example
 `/.../briefings/.staging/2026-09-29`) rather than the variable name `$STAGE`,
-which a fresh shell cannot resolve, and require every scratch file to live there.
+which a fresh shell cannot resolve, and require every scratch file to live there
+under the agent's assigned prefix (`global-`, `china-`) or subdirectory
+(`$STAGE/global/`, `$STAGE/china/`). A records file is final only after the
+agent has reported completion with its record count and
+`sha256sum records-<agent>.json`; once it reports, the file is frozen (a later
+correction is a message, not an edit). Re-read the records file and reconcile
+the reported hash and count immediately before writing the Markdown, and
+re-derive the indices from that fresh read - a size-stable file is not evidence
+that it is final.
 Run-level gate notes that the artifacts can check are computed from them, never
 recalled: at this point derive each from `$OUT/.feeds.json` and
 `$OUT/.markets.json`, and reconcile the note with them before writing it - a
@@ -342,7 +382,13 @@ at all, add a clearly-labelled search fallback instead of omitting the story:
 Drop aggregator-only items. Drop anything published outside the window. Merge
 duplicate coverage of one event into a single item and keep the strongest two
 outlets. Rank items by importance within each aspect. Select the 3-5 Top
-Stories by cross-source prominence. All Hong Kong, Taiwan and Macau stories
+Stories by cross-source prominence. Each `aspect: "top"` record carries its
+target `section` and `topAspect`; the full Top line is repeated character for
+character under that aspect heading, generated from the record - one distinct
+story, two story lines - and both gates refuse a Top story with no exact copy.
+One event has at most one Top line, written in the language of its own section
+(English Global, Chinese China); a China-scope lead runs as a Chinese Top line
+when it is among the top stories, otherwise under its own aspect. All Hong Kong, Taiwan and Macau stories
 belong in the China section, because they are parts of China; this holds even
 when a foreign power is involved, and it overrides the placement tie-break, so a
 story *about* Hong Kong, Taiwan or Macau is China's wherever the event happens.
@@ -435,7 +481,10 @@ hours figures widen by the minutes a replay took - 2026-10-06 recorded 24.1h).
 The hours figure, the parenthesised span and the `generated` stamp stay
 distinct: the first two describe coverage, the stamp describes the write. A
 replay re-cuts the `generated` stamp in the same pass, and any label it reports
-is the one on disk. `--force` excuses only
+is the one on disk. When `render-html.mjs` writes the contract deliverable
+(`briefing-YYYY-MM-DD.html`), it re-cuts the `generated` stamp in both the
+Markdown metadata line and the HTML to the final write minute; a preview path
+(any other `--out`) keeps the source stamp. `--force` excuses only
 a short but positive window: a window whose end sits behind the recorded baseline
 is refused even with `--force`, because the baseline would move backwards.
 
@@ -506,6 +555,10 @@ rm -f "${OUT:?}/.state-seed.json"
 
 **When the seed is already gone**, the sanctioned repair is the seed copy in `$OUT/.state-seed.json` (Step 1 writes it for exactly this). A fresh `plan` from the closed baseline is **not the sanctioned** path, because it measures from the moment the last `update` closed and excludes everything the run researched. If neither copy survives, say so in the coverage note rather than inventing a window.
 
+Step 7's delete ends the repair window: once the sweep has run and staging and
+both seed copies are gone, a defect found in an already-delivered file has no
+sanctioned replay - report it rather than re-planning from the closed baseline.
+
 ## 5. Output contract
 
 The full grammar is in `reference/output-contract.md`. In short: a title, a
@@ -541,6 +594,9 @@ so never leave a stray fence in the Markdown.
   cited as an `[alt:...]` link, not a Google News redirect.
 - Market rows cover every instrument the collector returned, in its order, each with an as-of time; yield rows use basis points (changeBp); unavailable instruments are labelled.
 - Top stories are the 3-5 most corroborated items.
+- Every Top story is repeated in full under its own aspect heading in Global or
+  China, character for character; both gates refuse a Top story with no exact
+  copy or a drifted copy. A Top story's aspect is never quiet.
 - `#new` and `#followup` are your own classification, made against the item
   titles the state holds for the last seven days; the state derives nothing, so
   the tags are only as good as that comparison.
@@ -556,7 +612,7 @@ so never leave a stray fence in the Markdown.
 - The `## Sources` list carries one line per distinct outlet label cited
   anywhere in the briefing as a `[src:]` or an `[alt:]`, in first-appearance
   order and with no repeats, each line the first URL cited for its label. Both
-  gates refuse an empty list, a cited outlet with no line, and a label listed
+  gates refuse an empty list, a cited outlet with no line, a misordered list, and a label listed
   twice, naming the outlet; fix the list, never the stories.
 - Source diversity: neither section may rest on a single outlet. Run
   `node "$SKILL/scripts/check-diversity.mjs" "$OUT/briefing-$DATE.md"` after
@@ -576,8 +632,9 @@ so never leave a stray fence in the Markdown.
 - The coverage note repeats the header window **verbatim** (same dates and times
   in Asia/Shanghai as the label in parentheses), so the header and the note can
   never disagree about the window.
-- The coverage note states the run's article-page fetch count by URL; the ledger
-  is the record it comes from.
+- The coverage note states the run's fetched-URL count by URL (the ledger's
+  `distinctUrlsFetched`, non-article pages included); the ledger is the record
+  it comes from.
 - Quiet aspects are noted with the canonical marker in the section's own
   language (see section 5); nothing is padded to hit the item count.
 - The HTML is self-contained: header and content flow as one page with no

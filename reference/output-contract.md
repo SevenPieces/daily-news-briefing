@@ -12,7 +12,7 @@
 | .items.json | run artifact: the parsed item index, written by md-to-items.mjs, kept in the output directory |
 | .run-report.md | run artifact: the run's own process reporting, hidden and written `0600` by the agent, kept in the output directory. It is never a deliverable and may be absent. It is the one permitted home for run mechanics - the per-URL and per-agent fetch bookkeeping, duplicate-count arithmetic, date-source label inventories, archive no-ops and tie-break reasoning the Coverage note may not carry |
 | .state-seed.json | run artifact: the hidden `0600` copy of the state as it stood before `plan` or `update` touched it, written by the agent at Step 1 and deleted at the end of Step 7, after the delivery is presented and the sweep has run. It keeps the post-`update` repair possible for the whole run |
-| .fetch-ledger.json | run artifact: every article-page URL the run fetched, with the per-agent split and the union, written by the agent (reference/research-input.md), kept in the output directory. It also records the blocked-wire resolutions and the archive attempts as `blockedWireResolutions` and `archiveAttempts`; an empty array is the shape when the run probed nothing - never omitted, never null |
+| .fetch-ledger.json | run artifact: every URL the run fetched, with the per-agent split and the union, written by the agent (reference/research-input.md), kept in the output directory. It also records the blocked-wire canonical URL resolutions and the archive attempts as `blockedWireResolutions` and `archiveAttempts`; an empty array is the shape when the run probed nothing - never omitted, never null. A publisher page blocked by 401/402/403 is not a blocked-wire resolution: it goes in the run-level `blockedPublisherPages` note and the coverage note's `Sourcing gap:` bullet |
 
 Deliver only the HTML. Keep the Markdown, the state and the run artifacts
 (`.markets.json`, `.feeds.json`, `.items.json`, `.fetch-ledger.json`) on disk.
@@ -21,6 +21,12 @@ Deliver only the HTML. Keep the Markdown, the state and the run artifacts
 
     # Daily Briefing / 每日简报 - 2026-09-10
     _Asia/Shanghai - generated 2026-09-10 17:30 - Last briefing 2026-09-05 - covering latest 72h (2026-09-07 17:00 -> 2026-09-10 17:00 Asia/Shanghai) - 48h not covered_
+
+The `generated` stamp is the final write minute: `render-html.mjs` re-cuts it in
+both the Markdown metadata line and the rendered deliverable HTML when writing
+the contract deliverable (`briefing-YYYY-MM-DD.html`), so it cannot drift from
+the artifact; a preview render (`--out` anything else) keeps the source stamp
+and writes no input.
 
     ## Top stories / 今日要闻
     - **Headline** - Summary. [src:BBC 2026-09-10 09:30](https://primary) #new [prov:feed]
@@ -82,14 +88,15 @@ spelling is never read as a garbage label, and a line that IS in the section
 never draws the missing-outlet refusal. The URL half of the clause above is
 enforced too: a line whose URL belongs to a site the briefing never cited that
 outlet on is refused, naming the section, the outlet and the URL, because that
-is a Sources list naming one site while the stories cite another. A different
-page under a site the briefing did cite for that outlet is accepted - the exact
-page, like the first-appearance order, stays the writer's obligation, since
-relocating a section's content is a legal edit (the quiet shape keeps every
-heading and empties a body) and moving it reorders the citations while the list
-stays as written. A comparison against the first URL in document order would
-refuse that accepted shape, so the rule compares against the set of URLs the
-briefing cites for the label.
+is a Sources list naming one site while the stories cite another. The list's
+order is enforced too: the declared lines appear in first-appearance order, and
+a misordered list is refused naming the first out-of-order label. Because
+relocating a section's content is a legal edit that changes which label is cited
+first (the quiet shape keeps every heading and empties a body), a relocation
+must carry its Sources list in the new order. The URL half stays set-based: a
+different page under a site the briefing did cite for that outlet is accepted,
+and the rule compares against the set of URLs the briefing cites for the label,
+so the exact page remains the writer's obligation.
 
 "Site" is the registrable domain, not the exact host: the comparison is
 suffix-aware, so `m.gmw.cn` and `www.gmw.cn`, `sc.news.gov.hk` and
@@ -192,7 +199,10 @@ Every story is exactly one Markdown list item:
   is the primary URL.
 - alt is optional: use one whenever a credible second outlet corroborates the
   same event - check that page's own title, not a search snippet - at most
-  three, never padding.
+  three, never padding. The alternate's own title must name the same event as
+  the line; a thematic link is not an alternate and is dropped. A gate refuses
+  an `[alt:]` whose page title disagrees with the page another record cites at
+  that URL (see `reference/research-input.md`).
 - Tags are space separated at the end: #new, #followup, #developing,
   #paywalled, #unverified. `#developing` means the story is still unfolding,
   not that the run is tracking it. `#unverified` marks a wire cited without a
@@ -254,6 +264,32 @@ Every story is exactly one Markdown list item:
   entry about Greater China is not a placement exception. A Watchlist line
   uses the language of the story's own reporting - English for a Global outlet,
   Chinese for a Chinese one - while the section label stays bilingual.
+- **Top stories repeat in their aspects.** Every `## Top stories` line is
+  repeated in full under its own aspect heading in `## Global` or `## China`:
+  the same headline, summary, `[src:]` label/time/URL, alternate, tags and
+  provenance marker, character for character except position. The record's
+  `section` and `topAspect` name the target; the copy is generated from the
+  record, never retyped. The repeat is a second story line and never a second
+  distinct story, so the distinct-stories figure and the 20-25 band are
+  unchanged. Watchlist lines are unchanged and are not aspect repeats. Both
+  gates refuse a Top story with no exact copy under a Global or China `###`
+  heading, or a same-headline aspect line whose metadata differs.
+- **Top-stories language and scope.** A Top story line is written in the
+  language of its own section: a Global-scope line in English, a China-scope
+  line in Chinese. The slate may mix both languages, and a line is never
+  translated: the Chinese-language page supplies the Chinese line and the
+  English page the English one. A China-scope lead is a Chinese Top line (with
+  its target `topAspect` in China and its exact copy there) when it is among the
+  day's top stories; otherwise it stays under its own aspect. One event has at
+  most ONE Top line: when both sections file the same event, keep the line of
+  the section the placement tie-break assigns it and disclose the call with a
+  `Placement:` bullet; the other section's own-language line may run under its
+  own aspect if it adds its language's angle.
+- **Quiet aspects and a dominant Top story.** Because the exact copy of every
+  Top story sits under its own aspect, a Top story's aspect is never quiet: the
+  quiet marker is only for an aspect with no story line at all. A story that is
+  both the day's lead and its aspect's only story is published once in Top
+  stories plus its exact aspect copy - one distinct story, two story lines.
 
 ## Provenance and read-original
 
@@ -278,9 +314,12 @@ those words did not come from the cited page's own body as read.
 The renderer makes every **headline a link** to its primary source and adds a
 "原文 / Original ↗" link to any item tagged #paywalled or #unverified. Never
 paraphrase locked body text: for #paywalled items use only the publisher's own
-feed title/description. When the feed carries no description for that item - a
-Bloomberg row on 2026-10-02 had none - the title alone is the summary: keep the
-tag, and disclose headline-only in the coverage note.
+feed title/description. When the feed carries no description for any cited item -
+a Bloomberg row on 2026-10-02 had none, and a free outlet's RSS row can carry
+none just the same - the title alone is the summary: keep any applicable tag,
+and disclose it with the coverage note's `Headline-only:` bullet. The rule is
+not only the paywalled case: it covers any cited feed row with no description
+and any `[prov:link]` row whose page returned no body, free and paywalled outlets alike.
 
 ## Market snapshot formatting
 
@@ -297,9 +336,18 @@ Close the table with this note, quoted verbatim:
     (Values from the collector APIs, each row with its own as-of time in Asia/Shanghai. Yields are quoted in basis points: changeBp is the move in percentage points x 100.)
 
 Stale as-of times are normal: a weekend or exchange-holiday close, or a pre-open
-value, carries the last published time rather than the current one. Explain each
-one in the coverage note. The table shape stays exactly as specified above - no
-row is dropped, re-timed or hand-picked.
+value, carries the last published time rather than the current one. A `Stale rows:`
+bullet in the coverage note explains them: when every row carries the same session (a weekend, or a whole-exchange holiday), one group bullet naming the session is the right shape; a per-row sentence only for a row that lags its peers. The table shape stays exactly as specified above - no row is
+dropped, re-timed or hand-picked.
+
+Before the digest is written, `scripts/check-collectors.mjs` checks that
+`.markets.json` and `.feeds.json` were generated after the run-start mark and
+that every market row's change is sane - a yield change implying a previous
+close more than 25% from the level, or any |changePct| over 20%, is a bad tick:
+the collector nulls the change (`changeRejected: true`), and the check fails any
+row that still carries one. A bad tick is reported in `Checks:`; a row the
+check prints as `stale market row:` is explained in `Stale rows:`; missing
+outlets from its `feeds: X/Y ok; missing:` line go in `Sourcing gap:`.
 
 ## Section rules
 
@@ -322,8 +370,8 @@ outlet, not two - because it corroborates nothing the page's own producer did
 not publish, and labelling it otherwise is the relabel the story grammar
 forbids. When a page's host and its source line name different publishers, the
 label names the outlet whose page carries the text, not the originating body;
-that origin is disclosed in the summary, and the republication rule above still
-makes it one outlet. This rule takes precedence over the placement tie-break below: a story **about** Hong Kong, Taiwan or Macau belongs to the China section wherever the event happens, so the place-of-event test decides only the cross-border stories this rule does not already assign (for example, US-China trade decided in Washington stays in Global).
+that origin is disclosed in the summary and carried in the record's
+`originatingBody` field, and the republication rule above still makes it one outlet. This rule takes precedence over the placement tie-break below: a story **about** Hong Kong, Taiwan or Macau belongs to the China section wherever the event happens, so the place-of-event test decides only the cross-border stories this rule does not already assign (for example, US-China trade decided in Washington stays in Global).
 
 **Placement tie-break.** The place the event happens decides the section. A
 Global outlet covering a China-subject policy story whose decision is made
@@ -336,8 +384,8 @@ see why a story sits where it does.
 
 The coverage note has a **fixed part** and a **variable part**. The fixed part
 must contain the items below, each stated as one short line - no explanation, no
-justification, no method note. Provenance counts are per story line, so they equal
-the number of story lines when no line is repeated.
+justification, no method note. Provenance counts are per story line, so a Top
+story and its exact aspect copy count as two story lines.
 
 - the header window **verbatim** - the parenthesised window in the metadata line
   is copied character for character, with the same dates, times and zone. That
@@ -363,15 +411,21 @@ the number of story lines when no line is repeated.
   is two story lines, and a Watchlist entry is a story line here even though it
   is an unresolved developing story. A Watchlist entry does not count toward the
   20-25 distinct stories: it is a story the run already counted, unresolved and
-  printed again - and repeating a story is the writer's choice, never a
-  requirement, so never duplicate a story to move the counts. If the note and the
+  printed again. Never duplicate a non-Top story to move the counts; the one
+  required repetition is the exact Top-story aspect copy above. If the note and the
   gate disagree, correct the note and re-run `md-to-items` and both gates - safe only
   while `update` has not run;
-- the fetch count - how many distinct **article-page** fetches the run made (one
-  per URL, however many HTTP requests the retries cost), against the 20-30
-  guidance band. The band never caps coverage: coverage decides, and the band is
-  what the note reports against. The count is by URL, never by request: a URL
-  that exhausted all eight attempts counts once. State it in the fixed part in
+- the fetch count - how many distinct URLs the run fetched (one per URL,
+  however many HTTP requests the retries cost), reported as guidance: the guidance never caps coverage, with no fixed numeric band; coverage decides, and the count is what the note reports. The count is by URL, never by request: a URL
+  that exhausted all eight attempts counts once. It is the ledger's
+  `distinctUrlsFetched` figure copied verbatim (see `reference/research-input.md`),
+  so the note and the ledger always agree: that figure is the union of every URL
+  the run fetched, including any non-article page listed under
+  `nonArticlePageFetches`. Discovery index and section pages are not article-page
+  fetches in provenance terms, but they are still fetched URLs and stay in the
+  ledger total; the deterministic collectors' polls are outside the ledger - the
+  feed URLs in `.feeds.json` and the market instruments in `.markets.json`.
+  State it in the fixed part in
   the uniform "N URLs / M requests" form, always both figures, so the URL count
   and the request cost recorded as `requests` in `.fetch-ledger.json` (see
   `reference/research-input.md`) are read together - one unresponsive URL can
@@ -382,36 +436,70 @@ the number of story lines when no line is repeated.
   JSON reports as `effectiveTimeoutMs` - so a `--timeout` under 5 s is raised to
   5 s and that floor, not the flag alone, sets the bound. The number alone is the
   disclosure: no justification is owed at any count, high or low, because the
-  count is what the band is reported against and never what decides coverage.
-  Discovery index and section pages are not article-page fetches, and neither
-  are the deterministic collectors' polls - the feed URLs in `.feeds.json` and
-  the market instruments in `.markets.json`;
-- the section-placement disclosure - any call made under the tie-break above;
-- the quiet aspects - every aspect with no significant news, named rather than
-  silently omitted;
-- the stale-data explanation - any market row whose as-of time is older than the
-  run, and why;
-- other disclosures - a paywalled item summarized from its headline alone because
-  its feed carried no description, the items dropped for a missing clock time, and
-  any archive attempt.
+  count is what the guidance is reported against and never what decides
+  coverage. Alongside the fetch count state the **corpus split** - the full /
+  feed / link story-line counts from the gate's first line (the same figures as
+  the story-lines line), so the share of lines resting on fetched bodies is
+  visible in the same line, e.g. `Fetches: 23 URLs / 23 requests; corpus: 15 full / 11 feed / 0 link (no fixed cap).` When feed lines exceed a third of
+  story lines, the split still states the share, and the `Headline-only:` and
+  `Sourcing gap:` bullets explain it;
+- the section-placement disclosure - any call made under the tie-break above, as a
+  `Placement:` bullet;
+- the quiet aspects - every aspect with no significant news, named with a `Quiet:`
+  bullet rather than silently dropped: `Quiet: none.` when no aspect is quiet, or
+  `<Section> <aspect>` entries with an optional ` - reason` (e.g. `Quiet: China
+  军事 - no in-window Chinese military story cleared the bar.`). The gates compute
+  the quiet aspects from the document and refuse a `Quiet:` bullet that disagrees;
+- the single-outlet disclosure - when the diversity gate prints a single-outlet
+  advisory, a `Single-outlet:` bullet naming every advisory aspect as `<Section>
+  <aspect> (both lines <Outlet>)` (e.g. `Single-outlet: China 时政 (both lines
+  新华网).`); omitted when the gate has no advisory, and when written it must
+  match the gate's output exactly - the gates refuse a `Single-outlet:` claim
+  that disagrees with the advisories they computed;
+- the per-section depth disclosure - when a section's story-line count falls
+  below its record band (12-16 records per section, see
+  `reference/research-input.md`), a `Section depth:` bullet naming the section, its count and its band (e.g. `Section depth: China filed 8 records against its 12-16 band (reason).`);
+- the sourcing-gap disclosure - any collector or outlet surface that failed or
+  was missing (a failed feed, a 403-blocked outlet such as The Guardian, a
+  discovery surface that errored), a `Sourcing gap:` bullet naming the gap;
+- the scope-coverage disclosure - a `Coverage:` bullet for a declared scope area with no in-window citable item (for example no Taiwan or Macau item), a section-level coverage gap, or a capped window's uncovered span;
+- the expected-story disclosure - a `Not covered:` bullet for an expected story the reader would miss because it had not been published in-window or was excluded by the page-versus-feed time rule;
+- the other-language citation disclosure - a China story whose only in-window
+  page is in another language, an `Other-language:` bullet in the variable part;
+- the stale-data explanation - a `Stale rows:` bullet (the group form above when
+  every row shares one session, a per-row sentence only for a row that lags its
+  peers);
+- the checks disclosure - failed article fetches, records dropped for space,
+  date-rejected candidates, and any market-row validation or staleness check, a
+  `Checks:` bullet;
+- other disclosures - any cited feed or link row summarized from its headline
+  alone because no description or body was obtained (the `Headline-only:`
+  bullet, free and paywalled outlets alike), the items dropped for a missing clock time, and any archive attempt.
 
 Every note line is a plain `- Label: value` bullet: the marker and the indent
 come from the list, never from the writer - never bold, never a flush paragraph,
 never prose. The marker and indent come from the list, so a note line is never
 re-dressed by hand. Countable items use the label-with-number shape, where the label
 and its number carry the meaning alone. No note line exceeds 200 characters - the bound counts Unicode code points - and
-the variable part is at most two sentences. A story-shaped bullet in the note stays refused, always - a bullet carrying a summary sentence and a [src:] reference is a story line wherever it sits, the note included, so the note never carries one. An indented sub-note under a bold label that carries only its own reference, with nothing between the label and the reference, is not a story line by this grammar: it stays inert, outside every count, and no gate refuses it. The note is bullets or it is not the note. The fixed part in that shape is:
+the variable part is one or two plain `- Label: value` bullets (the same shape as
+the fixed part), not prose sentences. When a holiday or weekend explanation needs more room than one line allows, keep the group form above (one `Stale rows:`
+bullet for a shared session) and split the explanation across the named
+labels or the `### Additional notes / 补充说明` block's separate bullets - never
+push a single bullet past the bound. A story-shaped bullet in the note stays refused, always - a bullet carrying a summary sentence and a [src:] reference is a story line wherever it sits, the note included, so the note never carries one. An indented sub-note under a bold label that carries only its own reference, with nothing between the label and the reference, is not a story line by this grammar: it stays inert, outside every count, and no gate refuses it. The note is bullets or it is not the note. The fixed part in that shape is:
 
     - story lines: 31 | full: 23 | feed: 8 | link: 0.
-    - Fetches: 42 URLs / 56 requests (guidance band 20-30, no cap).
+    - Fetches: 42 URLs / 56 requests; corpus: 23 full / 8 feed / 0 link (no fixed cap).
     - Quiet: China 科技 (无重大新闻).
     - Stale rows: CSI 300, Shanghai Composite, Shenzhen Component (2026-09-30 close, holiday).
-    - Blocked: Bloomberg pages 403, cited from its own RSS, two headline-only.
+    - Sourcing gap: Bloomberg pages 403, cited from its own RSS, two headline-only.
 
-The variable part is at most one or two short sentences - a capped window, a
-blocked wire whose canonical URL could not be resolved, a licence gate, two
-reports in conflict. An additional-notes block is allowed under the same rule,
-which is wording too: one short line, not a paragraph.
+The variable part is one or two plain `- Label: value` bullets - a capped window
+(`Coverage:`), a blocked wire whose canonical URL could not be resolved, a
+licence gate, two reports in conflict, an `Other-language:` citation, a
+`Sourcing gap:`, or any other short disclosure. Every disclosure uses one of the named labels
+above. Any other disclosure goes under the optional
+`### Additional notes / 补充说明` block as one `- Label: value` bullet (any note
+worth noting, one short line, not a paragraph).
 
 Run mechanics do not belong in the note: per-URL or per-agent fetch bookkeeping,
 duplicate-count arithmetic, date-source label inventories, archive no-ops and
@@ -438,6 +526,10 @@ ordinary CJK prose around one (`（alt：…）`, `【src：附录】`, `［find
 is accepted rather than refused.
 
 Two gates count different things, and their figures are not interchangeable.
+`check-diversity.mjs` also prints each section's largest-outlet share beside its
+outlet list - `(largest <outlet> <count>/<items>, <pct>%)` - so a section that
+passes the multi-outlet rule while leaning on one outlet is visible in the
+gate's own line.
 `scripts/check-diversity.mjs` counts only the `## Global` and `## China` story
 lines, so its per-section figures leave out the Top stories and the Watchlist -
 it asks whether each section draws on more than one outlet, and a Top story is
@@ -458,10 +550,13 @@ block, or a story-shaped bullet in a section that holds no stories. Every one of
 used to take whole sections out of the gates' scope in silence.
 
 The note is short labelled lines, not prose - the fixed part above states each
-item as one line, and the variable part is at most one or two sentences. Its one
+item as one line, and the variable part is one or two plain `- Label: value`
+bullets, not sentences. Its one
 optional sub-heading is `### Additional notes / 补充说明`, at most one, after the
 fixed part, for any note worth noting whatever language it reads best in, under
-the same rule: one short line, not a paragraph. Both gates refuse any other sub-heading there and refuse a
+the same rule: one short line, not a paragraph. The heading renders as a plain
+sub-heading (`<h3 class="note-heading">`), not a collapsible aspect block: no
+story count and no navigation entry. Both gates refuse any other sub-heading there and refuse a
 story-shaped bullet anywhere in the note. A run used
 `### Additional notes / 补充说明` on 2026-09-30, which nothing policed before.
 
@@ -721,7 +816,7 @@ with no network.
 |---|---|
 | h1 and the following italic line | title block and metadata |
 | h2 | top-level section heading |
-| h3 | collapsible aspect block (details/summary) |
+| h3 | collapsible aspect block (details/summary); the Coverage note's Additional notes heading renders as a plain sub-heading (`h3.note-heading`) with no count or navigation entry |
 | story list item | card with headline, summary, badges, tags |
 | pipe table | responsive table |
 | quiet marker | subdued note block |

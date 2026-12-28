@@ -849,12 +849,10 @@ export function missingSectionProblems(md) {
 // is read for the label it opens with rather than refused, because the refusal
 // this rule owes the reader is a missing outlet, not punctuation.
 //
-// The first-appearance ORDER clause is deliberately not enforced here. Relocating
-// a section's content is a legal edit (the quiet shape the contract accepts keeps
-// every heading and empties a body), and moving it changes the order in which the
-// labels are first cited while the Sources list stays as written, so an order
-// refusal would refuse a document the rest of the contract accepts. The clause
-// stays a writer's obligation, stated in reference/output-contract.md.
+// The first-appearance ORDER clause IS enforced (F13): the Sources lines must
+// appear in the order each label is first cited. A relocation of section content
+// is a legal edit that changes citation order, so a relocated briefing carries
+// its Sources list in the new order; the URL clause below stays set-based.
 // ---------------------------------------------------------------------------
 
 /**
@@ -1191,6 +1189,24 @@ export function sourcesProblems(md) {
   for (const [label, n] of counts) {
     if (n > 1) problems.push({ line: headingLine, kind: 'sources-duplicate-outlet', text: label, count: n, section });
   }
+  // F13 (2026-10-22 finding 2): the list is in first-appearance order. Compare
+  // the labels the briefing cites, in citation order, with the order they are
+  // declared in the Sources list; missing/duplicate labels are reported above,
+  // so this compares the labels present in both.
+  const listedOrder = [];
+  for (const e of entries) {
+    if (cited.includes(e.label) && !listedOrder.includes(e.label)) listedOrder.push(e.label);
+  }
+  const citedOrder = cited.filter((label) => listedOrder.includes(label));
+  for (let i = 0; i < Math.min(listedOrder.length, citedOrder.length); i++) {
+    if (listedOrder[i] !== citedOrder[i]) {
+      const line = (entries.find((e) => e.label === listedOrder[i]) || {}).line || headingLine;
+      problems.push({
+        line, kind: 'sources-order', text: listedOrder[i], expected: citedOrder[i], section,
+      });
+      break;
+    }
+  }
   // F10-1: the URL half of the same contract clause. The line must carry a URL
   // that outlet was cited with - its primary or one of its alt URLs - not an
   // arbitrary URL. The comparison is against the SET of URLs the briefing cites
@@ -1201,7 +1217,7 @@ export function sourcesProblems(md) {
   // carrying no URL at all is not read as the URL clause.
   //
   // The refusal is drawn at the OUTLET'S SITE, and the exact page stays the
-  // writer's obligation the way the first-appearance-order clause does: a line
+  // writer's obligation (the order clause is enforced separately): a line
   // pointing at a host the briefing never cited for that outlet is refused (the
   // F10-1 shape - a Sources list that names one site while the stories cite
   // another), while a different page under a site the briefing did cite for that
@@ -1248,6 +1264,11 @@ export function describeSourcesProblems(problems) {
     if (p.kind === 'sources-duplicate-outlet') {
       return 'the outlet label "' + p.text + '" appears ' + p.count + ' times in the "' + p.section
         + '" section - one line per distinct outlet label, with no repeats';
+    }
+    if (p.kind === 'sources-order') {
+      return 'the "' + p.section + '" section lists "' + p.text + '" before "' + p.expected
+        + '", out of first-appearance order - one line per label in the order each label is first cited'
+        + ' in the briefing';
     }
     return 'the "' + p.section + '" section carries a line this rule cannot read: "' + p.text + '"';
   });
@@ -1460,9 +1481,238 @@ export function coverageNoteProblems(md) {
   return problems;
 }
 
+/**
+ * F34 (2026-12-27 finding 1): the Coverage note's own "Quiet:" and
+ * "Single-outlet:" claims are compared with what the document actually carries
+ * and what the diversity reading computed. A briefing passed both gates while
+ * its note said "Quiet: no aspect is quiet" two lines after a quiet heading.
+ *
+ * Only the canonical labels are parsed ("Quiet:" / "Single-outlet:"); legacy
+ * shapes such as "Quiet aspects:" are not claims this rule reads, so older
+ * fixtures keep passing. The claims are matched on the contract's own aspect
+ * names: English names for Global and Chinese names for China.
+ */
+function aspectKeyOf(aspect) {
+  if (GLOBAL_ASPECTS.includes(aspect)) return 'global|' + aspect;
+  if (CHINA_ASPECTS.includes(aspect)) return 'china|' + aspect;
+  return null;
+}
+
+/**
+ * Parse the structured "<Section> <aspect>" claim tokens from a Quiet: or
+ * Single-outlet: bullet. Parentheticals (the outlet/count annotation, the
+ * Chinese quiet marker) and an explanation after " - " are not claim tokens,
+ * so an outlet name such as 中国经济网 or a reason mentioning another aspect is
+ * not misread as a claimed aspect. Section/aspect pairing is required: an
+ * English aspect (Global) must follow a Global token, and a Chinese aspect
+ * (China) a China token.
+ *
+ * @returns {{keys: Set<string>, unpaired: boolean}}
+ */
+function claimedAspectKeys(text) {
+  const keys = new Set();
+  const cleaned = String(text).replace(/[（(][^()（）]*[)）]/g, ' ');
+  const token = /(Global|China|Economy|Politics|Business|Tech|Foreign affairs|Military|Social|经济|时政|商业|科技|外交|军事|社会)/gi;
+  let section = null;
+  let unpaired = false;
+  // Each " - reason" belongs to the entries before it; a semicolon separates
+  // entries (each may carry its own reason), so the reason is stripped per
+  // clause while the section context carries across clauses.
+  for (const clause of cleaned.split(/[;；]/)) {
+    const head = clause.split(/\s+(?:-|–)\s+|—|–/)[0];
+    for (const m of head.matchAll(token)) {
+      const raw = m[1];
+      if (/^global$/i.test(raw)) { section = 'global'; continue; }
+      if (/^china$/i.test(raw)) { section = 'china'; continue; }
+      const english = GLOBAL_ASPECTS.find((a) => a.toLowerCase() === raw.toLowerCase());
+      const aspectSection = english ? 'global' : (CHINA_ASPECTS.includes(raw) ? 'china' : null);
+      if (!aspectSection) continue;
+      const aspect = english || raw;
+      if (section === aspectSection) keys.add(aspectSection + '|' + aspect);
+      else unpaired = true;
+    }
+  }
+  return { keys, unpaired };
+}
+
+/** The aspects the document leaves quiet: declared with no story line under them. */
+function quietAspectKeys(md) {
+  const hasStory = new Map();
+  let sectionKey = null;
+  let aspectKey = null;
+  const scan = fenceScan(md);
+  scan.lines.forEach((line, i) => {
+    if (scan.inert[i]) return;
+    const heading = readHeading(line);
+    if (heading && heading.level === 2) {
+      sectionKey = sectionOf(heading.text);
+      aspectKey = null;
+      return;
+    }
+    if (heading && heading.level === 3) {
+      if (sectionKey === 'global' || sectionKey === 'china') {
+        const key = aspectKeyOf(heading.text);
+        aspectKey = key;
+        if (key && !hasStory.has(key)) hasStory.set(key, false);
+      } else {
+        aspectKey = null;
+      }
+      return;
+    }
+    if (!aspectKey) return;
+    if (isStoryLine(line)) hasStory.set(aspectKey, true);
+  });
+  return new Set([...hasStory].filter(([, seen]) => !seen).map(([key]) => key));
+}
+
+/** The single-outlet advisory aspect keys check-diversity computes. */
+function advisoryAspectKeys(md) {
+  const { stats } = diversityReport(md);
+  const out = new Set();
+  for (const [section, label] of [['global', 'Global'], ['china', 'China']]) {
+    for (const [aspect, outlets] of stats[section].aspects) {
+      const key = aspectKeyOf(aspect);
+      if (!key) continue;
+      const total = [...outlets.values()].reduce((a, b) => a + b, 0);
+      if (total >= 2 && outlets.size === 1) out.add(key);
+    }
+  }
+  return out;
+}
+
+const NONE_CLAIM = /\bno aspect is quiet\b|\bno quiet aspect\b|\bnone\b/i;
+
+function sameKeySet(a, b) {
+  if (a.size !== b.size) return false;
+  for (const key of a) if (!b.has(key)) return false;
+  return true;
+}
+
+/**
+ * Cross-check the Coverage note's "Quiet:" and "Single-outlet:" claims against
+ * the document's quiet aspects and diversity advisories.
+ *
+ * @returns {{line: number, kind: string, text: string, found: string, expected: string}[]}
+ */
+export function noteClaimProblems(md) {
+  const problems = [];
+  const scan = fenceScan(md);
+  const bullets = [];
+  let inNote = false;
+  scan.lines.forEach((line, i) => {
+    if (scan.inert[i]) return;
+    const heading = readHeading(line);
+    if (heading && heading.level === 2) {
+      inNote = sectionOf(heading.text) === 'coverage';
+      return;
+    }
+    if (heading && heading.level === 3) return;
+    if (!inNote || !line.startsWith('- ')) return;
+    const m = /^-\s+([^:：]+?)\s*[:：]\s*(.*)$/.exec(line.trim());
+    if (m) bullets.push({ line: i + 1, label: m[1].trim(), value: m[2].trim() });
+  });
+
+  const quiet = quietAspectKeys(md);
+  const advisories = advisoryAspectKeys(md);
+  const fmt = (set) => [...set].sort().map((k) => k.replace('|', ' ')).join(', ') || 'none';
+
+  for (const b of bullets) {
+    if (/^quiet$/i.test(b.label)) {
+      const { keys: claimed, unpaired } = claimedAspectKeys(b.value);
+      const none = claimed.size === 0 && NONE_CLAIM.test(b.value);
+      const unreadable = !none && (claimed.size === 0 || unpaired);
+      const ok = unreadable ? false : (none ? quiet.size === 0 : sameKeySet(claimed, quiet));
+      if (!ok) {
+        problems.push({
+          line: b.line, kind: 'coverage-note-quiet-claim', text: b.value.slice(0, 72),
+          found: unreadable ? '(no readable "<Section> <aspect>" claim)' : (none ? 'none' : fmt(claimed)),
+          expected: fmt(quiet),
+        });
+      }
+    } else if (/^single[- ]outlet$/i.test(b.label)) {
+      const { keys: claimed, unpaired } = claimedAspectKeys(b.value);
+      const none = claimed.size === 0 && NONE_CLAIM.test(b.value);
+      const unreadable = !none && (claimed.size === 0 || unpaired);
+      const ok = unreadable ? false : (none ? advisories.size === 0 : sameKeySet(claimed, advisories));
+      if (!ok) {
+        problems.push({
+          line: b.line, kind: 'coverage-note-single-outlet-claim', text: b.value.slice(0, 72),
+          found: unreadable ? '(no readable "<Section> <aspect>" claim)' : (none ? 'none' : fmt(claimed)),
+          expected: fmt(advisories),
+        });
+      }
+    }
+  }
+  return problems;
+}
+
+/**
+ * F8 (2026-10-18 finding 3, user-decided rule): every Top story is repeated in
+ * full under its own aspect heading in Global or China. The copy is the exact
+ * same line - headline, summary, [src:] label/time/URL, alt, tags and
+ * provenance marker - character for character except position; it is a second
+ * story line and never a second distinct story.
+ *
+ * @returns {{line: number, kind: string, text: string, aspectLine?: number}[]}
+ */
+export function topRepeatProblems(md) {
+  const top = [];
+  const aspectLines = [];
+  let sectionKey = null;
+  let inAspect = false;
+  const scan = fenceScan(md);
+  scan.lines.forEach((line, i) => {
+    if (scan.inert[i]) return;
+    const heading = readHeading(line);
+    if (heading && heading.level === 2) {
+      sectionKey = sectionOf(heading.text);
+      inAspect = false;
+      return;
+    }
+    if (heading && heading.level === 3) {
+      inAspect = sectionKey === 'global' || sectionKey === 'china';
+      return;
+    }
+    if (!isStoryLine(line) || !hasSourceRef(line)) return;
+    const entry = { line: i + 1, text: line.trim(), title: titleOf(line) };
+    if (sectionKey === 'top') top.push(entry);
+    else if (inAspect) aspectLines.push(entry);
+  });
+  const exact = new Set(aspectLines.map((a) => a.text));
+  const byTitle = new Map();
+  for (const a of aspectLines) {
+    if (a.title && !byTitle.has(a.title)) byTitle.set(a.title, a);
+  }
+  const problems = [];
+  for (const t of top) {
+    if (exact.has(t.text)) continue;
+    if (t.title && byTitle.has(t.title)) {
+      const a = byTitle.get(t.title);
+      problems.push({
+        line: t.line, kind: 'top-story-repeat-mismatch', text: t.title, aspectLine: a.line,
+      });
+    } else {
+      problems.push({
+        line: t.line, kind: 'top-story-not-repeated', text: t.title || t.text.slice(0, 72),
+      });
+    }
+  }
+  return problems;
+}
+
 /** One line per coverage-note shape problem, naming the line and its cause. */
 export function describeCoverageNoteProblems(problems) {
   return problems.map((p) => {
+    if (p.kind === 'coverage-note-quiet-claim') {
+      return 'line ' + p.line + '  the Coverage note\'s "Quiet:" claim disagrees with the aspects the document'
+        + ' actually marks quiet: the bullet claims ' + p.found + '; the document leaves ' + p.expected + ' quiet'
+        + ' ("' + p.text + '")';
+    }
+    if (p.kind === 'coverage-note-single-outlet-claim') {
+      return 'line ' + p.line + '  the Coverage note\'s "Single-outlet:" claim disagrees with the advisories the'
+        + ' diversity gate computed: the bullet claims ' + p.found + '; the gate flagged ' + p.expected
+        + ' ("' + p.text + '")';
+    }
     if (p.kind === 'coverage-note-empty') {
       return 'line ' + p.line + '  the Coverage note carries no note line at all; the fixed part is mandatory:'
         + ' every note line is a "- Label: value" bullet';
@@ -1572,6 +1822,8 @@ export function refusalProblems(md) {
     .concat(structureProblems(md))
     .concat(sectionOrderProblems(md))
     .concat(coverageNoteProblems(md))
+    .concat(noteClaimProblems(md))
+    .concat(topRepeatProblems(md))
     .concat(coverageNoteHeadingProblems(md))
     .concat(aspectProblems(md))
     .concat(missingAspectProblems(md))
@@ -1897,6 +2149,8 @@ export function describeProblems(problems) {
     'no-story-lines': 'no story lines found: a briefing with nothing to count is not a briefing the gates can pass',
     'diversity-unusable-src': 'story line in Global or China carrying no usable [src:OUTLET YYYY-MM-DD HH:MM] reference',
     'diversity-single-outlet': 'section whose stories all come from a single outlet',
+    'top-story-not-repeated': 'Top story with no exact full-line copy under a Global or China aspect heading',
+    'top-story-repeat-mismatch': 'Top story whose same-headline aspect copy differs from the Top line',
   };
   return problems.map((p) => 'line ' + p.line + '  ' + (label[p.kind] || p.kind) + ': "' + p.text + '"');
 }

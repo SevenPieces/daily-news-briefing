@@ -2659,8 +2659,8 @@ function main() {
     items.push(entry);
   }
   if (alreadyHeld) {
-    process.stderr.write('update-state: ' + alreadyHeld + ' of ' + incoming.length + ' curated entries are already in the '
-      + 'index for ' + lastBriefingDate + ' with the same title, so they were kept once rather than appended again; the coverage '
+    process.stderr.write('update-state: ' + alreadyHeld + ' of ' + incoming.length + ' curated entries are already held for '
+      + lastBriefingDate + ', or already appended from this batch, with the same title, so they were kept once rather than appended again; the coverage '
       + 'baseline moved to ' + coverageEnd.toISOString() + ' all the same.\n');
   }
   const watchlist = buildWatchlist(items);

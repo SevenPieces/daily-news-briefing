@@ -55,7 +55,12 @@ export function briefing(o = {}) {
   lines.push(`_Asia/Shanghai - generated ${date} 08:30 - Last briefing 2026-09-29 - covering latest 23.8h (2026-09-29 08:39 -> ${date} 08:30 Asia/Shanghai)_`);
   lines.push('');
   lines.push('## Top stories / 今日要闻');
-  for (let i = 0; i < topStories; i++) lines.push(story.global(`Synthetic top story number ${i + 1}`, i));
+  const topLines = [];
+  for (let i = 0; i < topStories; i++) {
+    const line = story.global(`Synthetic top story number ${i + 1}`, i);
+    topLines.push(line);
+    lines.push(line);
+  }
   lines.push('');
   lines.push('## Market snapshot / 市场快照');
   lines.push('| Market | Level | Chg | As of |');
@@ -67,6 +72,8 @@ export function briefing(o = {}) {
   lines.push('');
   lines.push('## Global');
   lines.push('### Economy');
+  // F8: every Top story is repeated in full under its target aspect heading.
+  for (const line of topLines) lines.push(line);
   for (let i = 0; i < globalStories; i++) lines.push(story.global(`Synthetic global economy story ${i + 1}`, i));
   lines.push('### Politics');
   lines.push(story.global('Synthetic global politics story 1', 1));
@@ -95,7 +102,7 @@ export function briefing(o = {}) {
   // and the indent come from the list, never from the writer.
   lines.push('## Coverage note / 覆盖说明');
   lines.push(`- Window: Last briefing 2026-09-29 - covering latest 23.8h (2026-09-29 08:39 -> ${date} 08:30 Asia/Shanghai).`);
-  lines.push(`- story lines: ${topStories + globalStories + 1 + chinaStories + 1 + watchlist} | full: 4 | feed: 2 | link: 0.`);
+  lines.push(`- story lines: ${2 * topStories + globalStories + 1 + chinaStories + 1 + watchlist} | full: 4 | feed: 2 | link: 0.`);
   lines.push(o.quietLine ?? '- Quiet aspects: none.');
   if (o.coverageSubheading) {
     lines.push('### Additional notes / 补充说明');

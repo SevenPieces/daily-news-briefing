@@ -184,6 +184,33 @@ function deleteSections(text, headings) {
   return out.join("\n");
 }
 
+/** Put the Sources lines in the first-appearance order of the relocated doc (F13). */
+function reorderSources(md) {
+  const lines = md.split("\n");
+  const idx = lines.findIndex((l) => l.startsWith("## Sources"));
+  if (idx < 0) return md;
+  let end = idx + 1;
+  while (end < lines.length && !lines[end].startsWith("## ")) end++;
+  const cited = [];
+  const re = /\[(src|alt):([^\]]*)\]\(([^)]*)\)/g;
+  for (const m of lines.slice(0, idx).join("\n").matchAll(re)) {
+    let label = m[2].trim();
+    if (m[1] === "src") label = label.replace(/\s+\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?\s*$/, "").trim();
+    if (label && !cited.includes(label)) cited.push(label);
+  }
+  const entries = lines.slice(idx + 1, end).filter((l) => l.startsWith("- ")).map((line) => {
+    const m = /^- (.*?) - (\S+)/.exec(line);
+    return { line, label: m ? m[1].trim() : "", used: false };
+  });
+  const ordered = [];
+  for (const label of cited) {
+    const e = entries.find((x) => x.label === label && !x.used);
+    if (e) { e.used = true; ordered.push(e.line); }
+  }
+  for (const e of entries) if (!e.used) ordered.push(e.line);
+  return [...lines.slice(0, idx + 1), ...ordered, ...lines.slice(end)].join("\n");
+}
+
 /**
  * The F9-3 shape: the three story-section bodies are emptied and their content
  * is relocated to the end of ## Global, with every emptied heading still
@@ -209,7 +236,7 @@ function stubHeadingsDoc() {
     }
     out.push(line);
   }
-  return out.join("\n");
+  return reorderSources(out.join("\n"));
 }
 
 const STUB = stubHeadingsDoc();
@@ -441,12 +468,16 @@ test("F9-3 characterisation: emptied story-section bodies with the content reloc
     "no indexed item may still claim the emptied Top stories section: the content sits under Global now.\n" + dump);
   assert.equal(items.filter((i) => i.watch === true).length, 0,
     "no indexed item may still claim the emptied Watchlist: the relocated entry is not a watchlist item any more.\n" + dump);
-  for (const title of ["[EXAMPLE] Central bank holds rates steady", "[EXAMPLE] Chip export rules tightened", "[EXAMPLE] Port strike ends after a tentative deal"]) {
+  for (const title of ["[EXAMPLE] Central bank holds rates steady", "[EXAMPLE] Chip export rules tightened",
+    "[EXAMPLE] Port strike ends after a tentative deal", "[EXAMPLE] Trade talks resume"]) {
     const found = items.filter((i) => i.title === title);
-    assert.equal(found.length, 1, "the relocated story " + title + " must be indexed exactly once.\n" + dump);
-    assert.equal(found[0].section, "global", "the relocated story " + title + " must be filed under Global, where it now sits.\n" + dump);
+    assert.equal(found.length, 2, "the story " + title + " appears as its aspect copy and its relocated line.\n" + dump);
+    assert.ok(found.every((i) => i.section === "global"),
+      "the relocated story " + title + " must be filed under Global, where it now sits.\n" + dump);
+    assert.equal(found.filter((i) => i.aspect === "Social").length, 1,
+      "the relocated line " + title + " must sit under Social, where it now sits.\n" + dump);
   }
-  assert.equal(items.length, 10, "the index must lose nothing in the relocation.\n" + dump);
+  assert.equal(items.length, 13, "the index must lose nothing in the relocation.\n" + dump);
 });
 
 // ---------------------------------------------------------------------------
@@ -726,5 +757,3 @@ test("F9-V1: an off-contract Sources entry spelling is read for the outlet it na
   assert.deepEqual(failures, [], "each off-contract Sources spelling must be read for the outlet it names - accepted, or refused"
     + " for the line itself - never refused for an outlet whose line IS present. Failures:\n" + failures.join("\n"));
 });
-
-

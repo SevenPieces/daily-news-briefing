@@ -247,10 +247,13 @@ test('the aspects figure counts contract aspects, not Coverage-note sub-headings
   // The contract aspect count is the same either way...
   assert.equal(aspectsA, aspectsB);
   assert.equal(aspectsA, 14, 'the fixture carries all seven Global and seven China aspects');
-  // ...and the note still renders as a collapsible block, with its own unique id.
+  // ...and the note renders as a plain sub-heading, not a collapsible block.
   const html = readText(outA);
   assert.match(html, /Additional notes/);
+  assert.match(html, /<h3 class="note-heading">Additional notes \/ 补充说明<\/h3>/);
+  assert.doesNotMatch(html, /<summary><span class="ah">Additional notes/);
+  assert.doesNotMatch(html, /class="lvl3"[^>]*>Additional notes/);
   const ids = [...html.matchAll(/<details class="aspect" id="(a\d+)"/g)].map((m) => m[1]);
-  assert.equal(ids.length, 15, 'fourteen aspects plus the note block');
+  assert.equal(ids.length, 14, 'only the fourteen contract aspects are collapsible blocks');
   assert.equal(new Set(ids).size, ids.length, 'every block id is unique');
 });

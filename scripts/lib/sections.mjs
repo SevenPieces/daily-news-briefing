@@ -849,12 +849,10 @@ export function missingSectionProblems(md) {
 // is read for the label it opens with rather than refused, because the refusal
 // this rule owes the reader is a missing outlet, not punctuation.
 //
-// The first-appearance ORDER clause is deliberately not enforced here. Relocating
-// a section's content is a legal edit (the quiet shape the contract accepts keeps
-// every heading and empties a body), and moving it changes the order in which the
-// labels are first cited while the Sources list stays as written, so an order
-// refusal would refuse a document the rest of the contract accepts. The clause
-// stays a writer's obligation, stated in reference/output-contract.md.
+// The first-appearance ORDER clause IS enforced (F13): the Sources lines must
+// appear in the order each label is first cited. A relocation of section content
+// is a legal edit that changes citation order, so a relocated briefing carries
+// its Sources list in the new order; the URL clause below stays set-based.
 // ---------------------------------------------------------------------------
 
 /**
@@ -1191,6 +1189,24 @@ export function sourcesProblems(md) {
   for (const [label, n] of counts) {
     if (n > 1) problems.push({ line: headingLine, kind: 'sources-duplicate-outlet', text: label, count: n, section });
   }
+  // F13 (2026-10-22 finding 2): the list is in first-appearance order. Compare
+  // the labels the briefing cites, in citation order, with the order they are
+  // declared in the Sources list; missing/duplicate labels are reported above,
+  // so this compares the labels present in both.
+  const listedOrder = [];
+  for (const e of entries) {
+    if (cited.includes(e.label) && !listedOrder.includes(e.label)) listedOrder.push(e.label);
+  }
+  const citedOrder = cited.filter((label) => listedOrder.includes(label));
+  for (let i = 0; i < Math.min(listedOrder.length, citedOrder.length); i++) {
+    if (listedOrder[i] !== citedOrder[i]) {
+      const line = (entries.find((e) => e.label === listedOrder[i]) || {}).line || headingLine;
+      problems.push({
+        line, kind: 'sources-order', text: listedOrder[i], expected: citedOrder[i], section,
+      });
+      break;
+    }
+  }
   // F10-1: the URL half of the same contract clause. The line must carry a URL
   // that outlet was cited with - its primary or one of its alt URLs - not an
   // arbitrary URL. The comparison is against the SET of URLs the briefing cites
@@ -1201,7 +1217,7 @@ export function sourcesProblems(md) {
   // carrying no URL at all is not read as the URL clause.
   //
   // The refusal is drawn at the OUTLET'S SITE, and the exact page stays the
-  // writer's obligation the way the first-appearance-order clause does: a line
+  // writer's obligation (the order clause is enforced separately): a line
   // pointing at a host the briefing never cited for that outlet is refused (the
   // F10-1 shape - a Sources list that names one site while the stories cite
   // another), while a different page under a site the briefing did cite for that
@@ -1248,6 +1264,11 @@ export function describeSourcesProblems(problems) {
     if (p.kind === 'sources-duplicate-outlet') {
       return 'the outlet label "' + p.text + '" appears ' + p.count + ' times in the "' + p.section
         + '" section - one line per distinct outlet label, with no repeats';
+    }
+    if (p.kind === 'sources-order') {
+      return 'the "' + p.section + '" section lists "' + p.text + '" before "' + p.expected
+        + '", out of first-appearance order - one line per label in the order each label is first cited'
+        + ' in the briefing';
     }
     return 'the "' + p.section + '" section carries a line this rule cannot read: "' + p.text + '"';
   });

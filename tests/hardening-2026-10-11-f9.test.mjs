@@ -184,6 +184,33 @@ function deleteSections(text, headings) {
   return out.join("\n");
 }
 
+/** Put the Sources lines in the first-appearance order of the relocated doc (F13). */
+function reorderSources(md) {
+  const lines = md.split("\n");
+  const idx = lines.findIndex((l) => l.startsWith("## Sources"));
+  if (idx < 0) return md;
+  let end = idx + 1;
+  while (end < lines.length && !lines[end].startsWith("## ")) end++;
+  const cited = [];
+  const re = /\[(src|alt):([^\]]*)\]\(([^)]*)\)/g;
+  for (const m of lines.slice(0, idx).join("\n").matchAll(re)) {
+    let label = m[2].trim();
+    if (m[1] === "src") label = label.replace(/\s+\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?\s*$/, "").trim();
+    if (label && !cited.includes(label)) cited.push(label);
+  }
+  const entries = lines.slice(idx + 1, end).filter((l) => l.startsWith("- ")).map((line) => {
+    const m = /^- (.*?) - (\S+)/.exec(line);
+    return { line, label: m ? m[1].trim() : "", used: false };
+  });
+  const ordered = [];
+  for (const label of cited) {
+    const e = entries.find((x) => x.label === label && !x.used);
+    if (e) { e.used = true; ordered.push(e.line); }
+  }
+  for (const e of entries) if (!e.used) ordered.push(e.line);
+  return [...lines.slice(0, idx + 1), ...ordered, ...lines.slice(end)].join("\n");
+}
+
 /**
  * The F9-3 shape: the three story-section bodies are emptied and their content
  * is relocated to the end of ## Global, with every emptied heading still
@@ -209,7 +236,7 @@ function stubHeadingsDoc() {
     }
     out.push(line);
   }
-  return out.join("\n");
+  return reorderSources(out.join("\n"));
 }
 
 const STUB = stubHeadingsDoc();

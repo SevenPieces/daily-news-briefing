@@ -481,7 +481,10 @@ hours figures widen by the minutes a replay took - 2026-10-06 recorded 24.1h).
 The hours figure, the parenthesised span and the `generated` stamp stay
 distinct: the first two describe coverage, the stamp describes the write. A
 replay re-cuts the `generated` stamp in the same pass, and any label it reports
-is the one on disk. `--force` excuses only
+is the one on disk. When `render-html.mjs` writes the contract deliverable
+(`briefing-YYYY-MM-DD.html`), it re-cuts the `generated` stamp in both the
+Markdown metadata line and the HTML to the final write minute; a preview path
+(any other `--out`) keeps the source stamp. `--force` excuses only
 a short but positive window: a window whose end sits behind the recorded baseline
 is refused even with `--force`, because the baseline would move backwards.
 
@@ -609,7 +612,7 @@ so never leave a stray fence in the Markdown.
 - The `## Sources` list carries one line per distinct outlet label cited
   anywhere in the briefing as a `[src:]` or an `[alt:]`, in first-appearance
   order and with no repeats, each line the first URL cited for its label. Both
-  gates refuse an empty list, a cited outlet with no line, and a label listed
+  gates refuse an empty list, a cited outlet with no line, a misordered list, and a label listed
   twice, naming the outlet; fix the list, never the stories.
 - Source diversity: neither section may rest on a single outlet. Run
   `node "$SKILL/scripts/check-diversity.mjs" "$OUT/briefing-$DATE.md"` after

@@ -22,6 +22,12 @@ Deliver only the HTML. Keep the Markdown, the state and the run artifacts
     # Daily Briefing / 每日简报 - 2026-09-10
     _Asia/Shanghai - generated 2026-09-10 17:30 - Last briefing 2026-09-05 - covering latest 72h (2026-09-07 17:00 -> 2026-09-10 17:00 Asia/Shanghai) - 48h not covered_
 
+The `generated` stamp is the final write minute: `render-html.mjs` re-cuts it in
+both the Markdown metadata line and the rendered deliverable HTML when writing
+the contract deliverable (`briefing-YYYY-MM-DD.html`), so it cannot drift from
+the artifact; a preview render (`--out` anything else) keeps the source stamp
+and writes no input.
+
     ## Top stories / 今日要闻
     - **Headline** - Summary. [src:BBC 2026-09-10 09:30](https://primary) #new [prov:feed]
 
@@ -82,14 +88,15 @@ spelling is never read as a garbage label, and a line that IS in the section
 never draws the missing-outlet refusal. The URL half of the clause above is
 enforced too: a line whose URL belongs to a site the briefing never cited that
 outlet on is refused, naming the section, the outlet and the URL, because that
-is a Sources list naming one site while the stories cite another. A different
-page under a site the briefing did cite for that outlet is accepted - the exact
-page, like the first-appearance order, stays the writer's obligation, since
-relocating a section's content is a legal edit (the quiet shape keeps every
-heading and empties a body) and moving it reorders the citations while the list
-stays as written. A comparison against the first URL in document order would
-refuse that accepted shape, so the rule compares against the set of URLs the
-briefing cites for the label.
+is a Sources list naming one site while the stories cite another. The list's
+order is enforced too: the declared lines appear in first-appearance order, and
+a misordered list is refused naming the first out-of-order label. Because
+relocating a section's content is a legal edit that changes which label is cited
+first (the quiet shape keeps every heading and empties a body), a relocation
+must carry its Sources list in the new order. The URL half stays set-based: a
+different page under a site the briefing did cite for that outlet is accepted,
+and the rule compares against the set of URLs the briefing cites for the label,
+so the exact page remains the writer's obligation.
 
 "Site" is the registrable domain, not the exact host: the comparison is
 suffix-aware, so `m.gmw.cn` and `www.gmw.cn`, `sc.news.gov.hk` and
@@ -519,6 +526,10 @@ ordinary CJK prose around one (`（alt：…）`, `【src：附录】`, `［find
 is accepted rather than refused.
 
 Two gates count different things, and their figures are not interchangeable.
+`check-diversity.mjs` also prints each section's largest-outlet share beside its
+outlet list - `(largest <outlet> <count>/<items>, <pct>%)` - so a section that
+passes the multi-outlet rule while leaning on one outlet is visible in the
+gate's own line.
 `scripts/check-diversity.mjs` counts only the `## Global` and `## China` story
 lines, so its per-section figures leave out the Top stories and the Watchlist -
 it asks whether each section draws on more than one outlet, and a Top story is
@@ -543,7 +554,9 @@ item as one line, and the variable part is one or two plain `- Label: value`
 bullets, not sentences. Its one
 optional sub-heading is `### Additional notes / 补充说明`, at most one, after the
 fixed part, for any note worth noting whatever language it reads best in, under
-the same rule: one short line, not a paragraph. Both gates refuse any other sub-heading there and refuse a
+the same rule: one short line, not a paragraph. The heading renders as a plain
+sub-heading (`<h3 class="note-heading">`), not a collapsible aspect block: no
+story count and no navigation entry. Both gates refuse any other sub-heading there and refuse a
 story-shaped bullet anywhere in the note. A run used
 `### Additional notes / 补充说明` on 2026-09-30, which nothing policed before.
 
@@ -803,7 +816,7 @@ with no network.
 |---|---|
 | h1 and the following italic line | title block and metadata |
 | h2 | top-level section heading |
-| h3 | collapsible aspect block (details/summary) |
+| h3 | collapsible aspect block (details/summary); the Coverage note's Additional notes heading renders as a plain sub-heading (`h3.note-heading`) with no count or navigation entry |
 | story list item | card with headline, summary, badges, tags |
 | pipe table | responsive table |
 | quiet marker | subdued note block |

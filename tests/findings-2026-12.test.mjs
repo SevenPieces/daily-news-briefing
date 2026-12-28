@@ -563,3 +563,110 @@ test('F27: check-collectors reports feeds ok/missing so the gap is visible', (t)
   assert.match(res.stdout, /feeds: 1\/2 ok; missing: The Guardian/,
     'the collector check must name the missing outlet');
 });
+
+// ---------------------------------------------------------------------------
+// Batch 5 - gate and renderer gaps
+// ---------------------------------------------------------------------------
+
+test('F13: Sources first-appearance order is stated as enforced and refused by the gates', (t) => {
+  const contract = doc('reference/output-contract.md');
+  assert.match(contract, /first-appearance order[\s\S]{0,200}(refus|enforc)/i,
+    'the contract must state first-appearance order is enforced');
+  const base = briefing();
+  const lines = base.split('\n');
+  const iAj = lines.findIndex((l) => l.startsWith('- Al Jazeera - '));
+  const iGuardian = lines.findIndex((l) => l.startsWith('- The Guardian - '));
+  assert.ok(iAj > 0 && iGuardian > 0, 'fixture premise: both Sources lines are present');
+  [lines[iAj], lines[iGuardian]] = [lines[iGuardian], lines[iAj]];
+  const wrong = lines.join('\n');
+  const problems = gateVerdict(wrong).filter((p) => p.kind === 'sources-order');
+  assert.equal(problems.length, 1, 'a misordered Sources list must be refused');
+  assert.equal(problems[0].text, 'The Guardian');
+  assert.equal(problems[0].expected, 'Al Jazeera');
+  const mdPath = writeText(join(tempDir(t), 'order.md'), wrong);
+  for (const gate of ['check-diversity.mjs', 'check-provenance.mjs']) {
+    const res = runScript(gate, [mdPath]);
+    assert.equal(res.status, 2, gate + ' must refuse a misordered Sources list:\n' + res.stdout + res.stderr);
+    assert.match(res.stderr, /first-appearance order/i);
+  }
+});
+
+function shanghaiMinute(ms) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(new Date(ms)).reduce((a, p) => (a[p.type] = p.value, a), {});
+  return parts.year + '-' + parts.month + '-' + parts.day + ' ' + parts.hour + ':' + parts.minute;
+}
+
+test('F14: render-html recuts the deliverable generated stamp to the final write minute', (t) => {
+  const contract = doc('reference/output-contract.md');
+  assert.match(contract, /render-html[^\n]{0,160}(stamp|generated)|stamp[^\n]{0,160}render-html/i,
+    'the contract must state render-html recuts the deliverable stamp');
+  const dir = tempDir(t);
+  const date = '2026-12-28';
+  const mdPath = join(dir, 'briefing-' + date + '.md');
+  const htmlPath = join(dir, 'briefing-' + date + '.html');
+  writeText(mdPath, briefing({ date }));
+  const before = shanghaiMinute(Date.now());
+  const res = runScript('render-html.mjs', [mdPath, '--out', htmlPath]);
+  const after = shanghaiMinute(Date.now());
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  const mdNow = readFileSync(mdPath, 'utf8');
+  const html = readFileSync(htmlPath, 'utf8');
+  const mdStamp = /^_Asia\/Shanghai - generated (\d{4}-\d{2}-\d{2} \d{2}:\d{2})/m.exec(mdNow);
+  const htmlStamp = /<p class="meta">Asia\/Shanghai - generated (\d{4}-\d{2}-\d{2} \d{2}:\d{2})/.exec(html);
+  assert.ok(mdStamp, 'the Markdown metadata line must carry a generated stamp');
+  assert.ok(htmlStamp, 'the HTML metadata line must carry a generated stamp');
+  assert.equal(mdStamp[1], htmlStamp[1], 'Markdown and HTML must carry the same recut stamp');
+  assert.ok([before, after].includes(mdStamp[1]),
+    'the deliverable stamp must be the final write minute, got ' + mdStamp[1] + ' (allowed ' + before + ' / ' + after + ')');
+  assert.notEqual(mdStamp[1], date + ' 08:30', 'the stale source stamp must be replaced');
+  // A preview render keeps the source stamp and does not rewrite the input.
+  const previewMd = join(dir, 'preview.md');
+  const previewHtml = join(dir, 'preview.html');
+  writeText(previewMd, briefing({ date: '2026-09-10' }));
+  const preview = runScript('render-html.mjs', [previewMd, '--out', previewHtml]);
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.match(readFileSync(previewMd, 'utf8'), /generated 2026-09-10 08:30/);
+  assert.match(readFileSync(previewHtml, 'utf8'), /generated 2026-09-10 08:30/);
+});
+
+test('F16: the Coverage note Additional-notes heading renders plain, with no count or nav entry', (t) => {
+  const contract = doc('reference/output-contract.md');
+  assert.match(contract, /Additional notes[\s\S]{0,300}(plain\s+sub-heading|not a collapsible|no\s+count)/i,
+    'the contract must state the Additional-notes heading renders plain');
+  const dir = tempDir(t);
+  const mdPath = writeText(join(dir, 'notes.md'), briefing({ coverageSubheading: true }));
+  const out = join(dir, 'notes.html');
+  const res = runScript('render-html.mjs', [mdPath, '--out', out]);
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  const html = readFileSync(out, 'utf8');
+  assert.match(html, /<h3 class="note-heading">Additional notes \/ 补充说明<\/h3>/,
+    'Additional notes must render as a plain heading');
+  assert.doesNotMatch(html, /<summary><span class="ah">Additional notes/,
+    'Additional notes must not render as a collapsible aspect block');
+  assert.doesNotMatch(html, /class="lvl3"[^>]*>Additional notes/,
+    'Additional notes must not be a navigation entry');
+  assert.equal((html.match(/<details class="aspect"/g) || []).length, 14,
+    'only the fourteen contract aspects are collapsible blocks');
+  assert.equal(JSON.parse(res.stdout).aspects, 14);
+});
+
+test('F22: check-diversity prints each section largest-outlet share and the contract states it', (t) => {
+  const contract = doc('reference/output-contract.md');
+  assert.match(contract, /largest[- ]outlet[^\n]{0,120}share|share[^\n]{0,120}largest[- ]outlet/i,
+    'the contract must state the gate prints the largest-outlet share');
+  const dir = tempDir(t);
+  const { mdPath } = scenarioBriefing(dir);
+  const res = runScript('check-diversity.mjs', [mdPath]);
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stdout, /^Global: 6 items, 3 distinct outlet\(s\): BBC, Al Jazeera, The Guardian \(largest Al Jazeera 3\/6, 50%\)$/m);
+  assert.match(res.stdout, /^China: 3 items, 2 distinct outlet\(s\): 新华网, 央广网 \(largest 央广网 2\/3, 67%\)$/m);
+});
+
+function scenarioBriefing(dir) {
+  const date = '2026-09-30';
+  const mdPath = writeText(join(dir, 'briefing-' + date + '.md'), briefing({ date }));
+  return { dir, date, mdPath };
+}

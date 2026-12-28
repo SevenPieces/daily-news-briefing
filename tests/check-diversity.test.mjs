@@ -88,9 +88,9 @@ function doc(chinaLines, chinaHeading = '## China / 中国') {
     '## Sources / 来源',
     '- BBC - https://example.com/g1',
     '- Al Jazeera - https://example.com/g2',
-    '- The Guardian - https://example.com/w1',
     '- 新华网 - https://example.com/c1',
     '- 央广网 - https://example.com/c2',
+    '- The Guardian - https://example.com/w1',
     '',
   ].join('\n');
 }
@@ -104,8 +104,8 @@ test('the valid fixture passes with exact per-section item and outlet counts', (
   // Exact numbers and exact outlet order (first-appearance). A dropped story,
   // a merged section or a reordered outlet list shows up here.
   assert.deepEqual(res.stdout.trimEnd().split('\n'), [
-    'Global: 6 items, 3 distinct outlet(s): BBC, Al Jazeera, The Guardian',
-    'China: 3 items, 2 distinct outlet(s): 新华网, 央广网',
+    'Global: 6 items, 3 distinct outlet(s): BBC, Al Jazeera, The Guardian (largest Al Jazeera 3/6, 50%)',
+    'China: 3 items, 2 distinct outlet(s): 新华网, 央广网 (largest 央广网 2/3, 67%)',
     'DIVERSITY: OK',
   ]);
 });
@@ -154,10 +154,10 @@ test('a section whose primaries are all one outlet fails with exit 1', (t) => {
   const res = runScript(SCRIPT, [mdPath]);
   assert.equal(res.status, 1);
   assert.deepEqual(res.stdout.trimEnd().split('\n'), [
-    'Global: 2 items, 1 distinct outlet(s): BBC',
+    'Global: 2 items, 1 distinct outlet(s): BBC (largest BBC 2/2, 100%)',
     '  FAIL: Global rests on a single outlet',
     '  note: Global/Economy has 2 items all from BBC',
-    'China: 2 items, 2 distinct outlet(s): 新华网, 央广网',
+    'China: 2 items, 2 distinct outlet(s): 新华网, 央广网 (largest 央广网 1/2, 50%)',
     'DIVERSITY: FAIL',
   ]);
 });
@@ -176,8 +176,8 @@ test('a Chinese-only "## 中国" heading is counted, so a single-outlet China se
   // call itself DIVERSITY: OK and exit 0, because the heading was unmapped.
   assert.equal(res.status, 1);
   assert.deepEqual(res.stdout.trimEnd().split('\n'), [
-    'Global: 3 items, 2 distinct outlet(s): BBC, Al Jazeera',
-    'China: 2 items, 1 distinct outlet(s): 新华网',
+    'Global: 3 items, 2 distinct outlet(s): BBC, Al Jazeera (largest BBC 2/3, 67%)',
+    'China: 2 items, 1 distinct outlet(s): 新华网 (largest 新华网 2/2, 100%)',
     '  FAIL: China rests on a single outlet',
     '  note: China/经济 has 2 items all from 新华网',
     'DIVERSITY: FAIL',
@@ -196,8 +196,8 @@ test('Top stories count once through their aspect copy, never a second time from
   // Top section lines themselves are not counted a second time (which would
   // report 12).
   assert.deepEqual(res.stdout.trimEnd().split('\n'), [
-    'Global: 8 items, 3 distinct outlet(s): BBC, Al Jazeera, The Guardian',
-    'China: 3 items, 2 distinct outlet(s): 新华网, 央广网',
+    'Global: 8 items, 3 distinct outlet(s): BBC, Al Jazeera, The Guardian (largest Al Jazeera 3/8, 38%)',
+    'China: 3 items, 2 distinct outlet(s): 新华网, 央广网 (largest 央广网 2/3, 67%)',
     'DIVERSITY: OK',
   ]);
 });
@@ -273,7 +273,7 @@ test('stories whose [src:] has a date but no clock time fail instead of reading 
 
   // Positive control: the section that DID carry a clock time is still counted,
   // so the zero above is about the Global stamps alone.
-  assert.match(res.stdout, /^China: 2 items, 2 distinct outlet\(s\): 新华网, 央广网$/m);
+  assert.match(res.stdout, /^China: 2 items, 2 distinct outlet\(s\): 新华网, 央广网 \(largest 央广网 1\/2, 50%\)$/m);
 });
 
 test('the same two stories with a full timestamp pass (control for the unparsed bucket)', (t) => {
@@ -286,8 +286,8 @@ test('the same two stories with a full timestamp pass (control for the unparsed 
   const res = runScript(SCRIPT, [writeText(join(dir, 'briefing.md'), md)]);
   assert.equal(res.status, 0, res.stdout + res.stderr);
   assert.deepEqual(res.stdout.trimEnd().split('\n'), [
-    'Global: 3 items, 2 distinct outlet(s): BBC, Al Jazeera',
-    'China: 2 items, 2 distinct outlet(s): 新华网, 央广网',
+    'Global: 3 items, 2 distinct outlet(s): BBC, Al Jazeera (largest BBC 2/3, 67%)',
+    'China: 2 items, 2 distinct outlet(s): 新华网, 央广网 (largest 央广网 1/2, 50%)',
     'DIVERSITY: OK',
   ]);
 });
@@ -311,5 +311,5 @@ test('a non-bold bullet carrying a real [src:] reference in Global is counted an
   assert.match(res.stdout, /DIVERSITY: FAIL/);
   // Positive control: the two real stories are still attributed, so the failure
   // is caused by the note alone.
-  assert.match(res.stdout, /^Global: 3 items, 2 distinct outlet\(s\): BBC, Al Jazeera$/m);
+  assert.match(res.stdout, /^Global: 3 items, 2 distinct outlet\(s\): BBC, Al Jazeera \(largest BBC 2\/3, 67%\)$/m);
 });

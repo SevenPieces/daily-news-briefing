@@ -1460,9 +1460,184 @@ export function coverageNoteProblems(md) {
   return problems;
 }
 
+/**
+ * F34 (2026-12-27 finding 1): the Coverage note's own "Quiet:" and
+ * "Single-outlet:" claims are compared with what the document actually carries
+ * and what the diversity reading computed. A briefing passed both gates while
+ * its note said "Quiet: no aspect is quiet" two lines after a quiet heading.
+ *
+ * Only the canonical labels are parsed ("Quiet:" / "Single-outlet:"); legacy
+ * shapes such as "Quiet aspects:" are not claims this rule reads, so older
+ * fixtures keep passing. The claims are matched on the contract's own aspect
+ * names: English names for Global and Chinese names for China.
+ */
+function aspectKeyOf(aspect) {
+  if (GLOBAL_ASPECTS.includes(aspect)) return 'global|' + aspect;
+  if (CHINA_ASPECTS.includes(aspect)) return 'china|' + aspect;
+  return null;
+}
+
+/**
+ * Parse the structured "<Section> <aspect>" claim tokens from a Quiet: or
+ * Single-outlet: bullet. Parentheticals (the outlet/count annotation, the
+ * Chinese quiet marker) and an explanation after " - " are not claim tokens,
+ * so an outlet name such as 中国经济网 or a reason mentioning another aspect is
+ * not misread as a claimed aspect. Section/aspect pairing is required: an
+ * English aspect (Global) must follow a Global token, and a Chinese aspect
+ * (China) a China token.
+ *
+ * @returns {{keys: Set<string>, unpaired: boolean}}
+ */
+function claimedAspectKeys(text) {
+  const keys = new Set();
+  const cleaned = String(text).replace(/[（(][^()（）]*[)）]/g, ' ');
+  const token = /(Global|China|Economy|Politics|Business|Tech|Foreign affairs|Military|Social|经济|时政|商业|科技|外交|军事|社会)/gi;
+  let section = null;
+  let unpaired = false;
+  // Each " - reason" belongs to the entries before it; a semicolon separates
+  // entries (each may carry its own reason), so the reason is stripped per
+  // clause while the section context carries across clauses.
+  for (const clause of cleaned.split(/[;；]/)) {
+    const head = clause.split(/\s+(?:-|–)\s+|—|–/)[0];
+    for (const m of head.matchAll(token)) {
+      const raw = m[1];
+      if (/^global$/i.test(raw)) { section = 'global'; continue; }
+      if (/^china$/i.test(raw)) { section = 'china'; continue; }
+      const english = GLOBAL_ASPECTS.find((a) => a.toLowerCase() === raw.toLowerCase());
+      const aspectSection = english ? 'global' : (CHINA_ASPECTS.includes(raw) ? 'china' : null);
+      if (!aspectSection) continue;
+      const aspect = english || raw;
+      if (section === aspectSection) keys.add(aspectSection + '|' + aspect);
+      else unpaired = true;
+    }
+  }
+  return { keys, unpaired };
+}
+
+/** The aspects the document leaves quiet: declared with no story line under them. */
+function quietAspectKeys(md) {
+  const hasStory = new Map();
+  let sectionKey = null;
+  let aspectKey = null;
+  const scan = fenceScan(md);
+  scan.lines.forEach((line, i) => {
+    if (scan.inert[i]) return;
+    const heading = readHeading(line);
+    if (heading && heading.level === 2) {
+      sectionKey = sectionOf(heading.text);
+      aspectKey = null;
+      return;
+    }
+    if (heading && heading.level === 3) {
+      if (sectionKey === 'global' || sectionKey === 'china') {
+        const key = aspectKeyOf(heading.text);
+        aspectKey = key;
+        if (key && !hasStory.has(key)) hasStory.set(key, false);
+      } else {
+        aspectKey = null;
+      }
+      return;
+    }
+    if (!aspectKey) return;
+    if (isStoryLine(line)) hasStory.set(aspectKey, true);
+  });
+  return new Set([...hasStory].filter(([, seen]) => !seen).map(([key]) => key));
+}
+
+/** The single-outlet advisory aspect keys check-diversity computes. */
+function advisoryAspectKeys(md) {
+  const { stats } = diversityReport(md);
+  const out = new Set();
+  for (const [section, label] of [['global', 'Global'], ['china', 'China']]) {
+    for (const [aspect, outlets] of stats[section].aspects) {
+      const key = aspectKeyOf(aspect);
+      if (!key) continue;
+      const total = [...outlets.values()].reduce((a, b) => a + b, 0);
+      if (total >= 2 && outlets.size === 1) out.add(key);
+    }
+  }
+  return out;
+}
+
+const NONE_CLAIM = /\bno aspect is quiet\b|\bno quiet aspect\b|\bnone\b/i;
+
+function sameKeySet(a, b) {
+  if (a.size !== b.size) return false;
+  for (const key of a) if (!b.has(key)) return false;
+  return true;
+}
+
+/**
+ * Cross-check the Coverage note's "Quiet:" and "Single-outlet:" claims against
+ * the document's quiet aspects and diversity advisories.
+ *
+ * @returns {{line: number, kind: string, text: string, found: string, expected: string}[]}
+ */
+export function noteClaimProblems(md) {
+  const problems = [];
+  const scan = fenceScan(md);
+  const bullets = [];
+  let inNote = false;
+  scan.lines.forEach((line, i) => {
+    if (scan.inert[i]) return;
+    const heading = readHeading(line);
+    if (heading && heading.level === 2) {
+      inNote = sectionOf(heading.text) === 'coverage';
+      return;
+    }
+    if (heading && heading.level === 3) return;
+    if (!inNote || !line.startsWith('- ')) return;
+    const m = /^-\s+([^:：]+?)\s*[:：]\s*(.*)$/.exec(line.trim());
+    if (m) bullets.push({ line: i + 1, label: m[1].trim(), value: m[2].trim() });
+  });
+
+  const quiet = quietAspectKeys(md);
+  const advisories = advisoryAspectKeys(md);
+  const fmt = (set) => [...set].sort().map((k) => k.replace('|', ' ')).join(', ') || 'none';
+
+  for (const b of bullets) {
+    if (/^quiet$/i.test(b.label)) {
+      const { keys: claimed, unpaired } = claimedAspectKeys(b.value);
+      const none = claimed.size === 0 && NONE_CLAIM.test(b.value);
+      const unreadable = !none && (claimed.size === 0 || unpaired);
+      const ok = unreadable ? false : (none ? quiet.size === 0 : sameKeySet(claimed, quiet));
+      if (!ok) {
+        problems.push({
+          line: b.line, kind: 'coverage-note-quiet-claim', text: b.value.slice(0, 72),
+          found: unreadable ? '(no readable "<Section> <aspect>" claim)' : (none ? 'none' : fmt(claimed)),
+          expected: fmt(quiet),
+        });
+      }
+    } else if (/^single[- ]outlet$/i.test(b.label)) {
+      const { keys: claimed, unpaired } = claimedAspectKeys(b.value);
+      const none = claimed.size === 0 && NONE_CLAIM.test(b.value);
+      const unreadable = !none && (claimed.size === 0 || unpaired);
+      const ok = unreadable ? false : (none ? advisories.size === 0 : sameKeySet(claimed, advisories));
+      if (!ok) {
+        problems.push({
+          line: b.line, kind: 'coverage-note-single-outlet-claim', text: b.value.slice(0, 72),
+          found: unreadable ? '(no readable "<Section> <aspect>" claim)' : (none ? 'none' : fmt(claimed)),
+          expected: fmt(advisories),
+        });
+      }
+    }
+  }
+  return problems;
+}
+
 /** One line per coverage-note shape problem, naming the line and its cause. */
 export function describeCoverageNoteProblems(problems) {
   return problems.map((p) => {
+    if (p.kind === 'coverage-note-quiet-claim') {
+      return 'line ' + p.line + '  the Coverage note\'s "Quiet:" claim disagrees with the aspects the document'
+        + ' actually marks quiet: the bullet claims ' + p.found + '; the document leaves ' + p.expected + ' quiet'
+        + ' ("' + p.text + '")';
+    }
+    if (p.kind === 'coverage-note-single-outlet-claim') {
+      return 'line ' + p.line + '  the Coverage note\'s "Single-outlet:" claim disagrees with the advisories the'
+        + ' diversity gate computed: the bullet claims ' + p.found + '; the gate flagged ' + p.expected
+        + ' ("' + p.text + '")';
+    }
     if (p.kind === 'coverage-note-empty') {
       return 'line ' + p.line + '  the Coverage note carries no note line at all; the fixed part is mandatory:'
         + ' every note line is a "- Label: value" bullet';
@@ -1572,6 +1747,7 @@ export function refusalProblems(md) {
     .concat(structureProblems(md))
     .concat(sectionOrderProblems(md))
     .concat(coverageNoteProblems(md))
+    .concat(noteClaimProblems(md))
     .concat(coverageNoteHeadingProblems(md))
     .concat(aspectProblems(md))
     .concat(missingAspectProblems(md))

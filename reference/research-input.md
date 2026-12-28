@@ -171,6 +171,12 @@ coverage note can say so honestly:
 
 ## Where it lives
 
+Research depth: each section (Global and China) targets 12-16 records inside
+the window, so a normal run's 20-25 distinct stories have candidates on both
+sides. When a section lands below its band, say so in the coverage note's
+`Section depth:` bullet (`Section depth: China filed 8 records against its 12-16
+band (reason).`); the total story-lines figure alone can hide a shallow half.
+
 Records and notes are working material. When written to disk they belong under the
 run's staging directory (`$OUT/.staging/<YYYY-MM-DD>/`), which the run deletes
 before it finishes. The records go there as `records.json`, a JSON array in

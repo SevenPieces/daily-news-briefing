@@ -278,9 +278,12 @@ those words did not come from the cited page's own body as read.
 The renderer makes every **headline a link** to its primary source and adds a
 "原文 / Original ↗" link to any item tagged #paywalled or #unverified. Never
 paraphrase locked body text: for #paywalled items use only the publisher's own
-feed title/description. When the feed carries no description for that item - a
-Bloomberg row on 2026-10-02 had none - the title alone is the summary: keep the
-tag, and disclose headline-only in the coverage note.
+feed title/description. When the feed carries no description for any cited item -
+a Bloomberg row on 2026-10-02 had none, and a free outlet's RSS row can carry
+none just the same - the title alone is the summary: keep any applicable tag,
+and disclose it with the coverage note's `Headline-only:` bullet. The rule is
+not only the paywalled case: it covers any cited feed row with no description
+and any `[prov:link]` row whose page returned no body, free and paywalled outlets alike.
 
 ## Market snapshot formatting
 
@@ -297,9 +300,9 @@ Close the table with this note, quoted verbatim:
     (Values from the collector APIs, each row with its own as-of time in Asia/Shanghai. Yields are quoted in basis points: changeBp is the move in percentage points x 100.)
 
 Stale as-of times are normal: a weekend or exchange-holiday close, or a pre-open
-value, carries the last published time rather than the current one. Explain each
-one in the coverage note. The table shape stays exactly as specified above - no
-row is dropped, re-timed or hand-picked.
+value, carries the last published time rather than the current one. A `Stale rows:`
+bullet in the coverage note explains them: when every row carries the same session (a weekend, or a whole-exchange holiday), one group bullet naming the session is the right shape; a per-row sentence only for a row that lags its peers. The table shape stays exactly as specified above - no row is
+dropped, re-timed or hand-picked.
 
 ## Section rules
 
@@ -368,9 +371,7 @@ the number of story lines when no line is repeated.
   gate disagree, correct the note and re-run `md-to-items` and both gates - safe only
   while `update` has not run;
 - the fetch count - how many distinct URLs the run fetched (one per URL,
-  however many HTTP requests the retries cost), against the 20-30
-  guidance band. The band never caps coverage: coverage decides, and the band is
-  what the note reports against. The count is by URL, never by request: a URL
+  however many HTTP requests the retries cost), reported as guidance: the guidance never caps coverage, with no fixed numeric band; coverage decides, and the count is what the note reports. The count is by URL, never by request: a URL
   that exhausted all eight attempts counts once. It is the ledger's
   `distinctUrlsFetched` figure copied verbatim (see `reference/research-input.md`),
   so the note and the ledger always agree: that figure is the union of every URL
@@ -390,33 +391,70 @@ the number of story lines when no line is repeated.
   JSON reports as `effectiveTimeoutMs` - so a `--timeout` under 5 s is raised to
   5 s and that floor, not the flag alone, sets the bound. The number alone is the
   disclosure: no justification is owed at any count, high or low, because the
-  count is what the band is reported against and never what decides coverage;
-- the section-placement disclosure - any call made under the tie-break above;
-- the quiet aspects - every aspect with no significant news, named rather than
-  silently omitted;
-- the stale-data explanation - any market row whose as-of time is older than the
-  run, and why;
-- other disclosures - a paywalled item summarized from its headline alone because
-  its feed carried no description, the items dropped for a missing clock time, and
-  any archive attempt.
+  count is what the guidance is reported against and never what decides
+  coverage. Alongside the fetch count state the **corpus split** - the full /
+  feed / link story-line counts from the gate's first line (the same figures as
+  the story-lines line), so the share of lines resting on fetched bodies is
+  visible in the same line, e.g. `Fetches: 23 URLs / 23 requests; corpus: 15 full / 11 feed / 0 link (no fixed cap).` When feed lines exceed a third of
+  story lines, the split still states the share, and the `Headline-only:` and
+  `Sourcing gap:` bullets explain it;
+- the section-placement disclosure - any call made under the tie-break above, as a
+  `Placement:` bullet;
+- the quiet aspects - every aspect with no significant news, named with a `Quiet:`
+  bullet rather than silently dropped: `Quiet: none.` when no aspect is quiet, or
+  `<Section> <aspect>` entries with an optional ` - reason` (e.g. `Quiet: China
+  军事 - no in-window Chinese military story cleared the bar.`). The gates compute
+  the quiet aspects from the document and refuse a `Quiet:` bullet that disagrees;
+- the single-outlet disclosure - when the diversity gate prints a single-outlet
+  advisory, a `Single-outlet:` bullet naming every advisory aspect as `<Section>
+  <aspect> (both lines <Outlet>)` (e.g. `Single-outlet: China 时政 (both lines
+  新华网).`); omitted when the gate has no advisory, and when written it must
+  match the gate's output exactly - the gates refuse a `Single-outlet:` claim
+  that disagrees with the advisories they computed;
+- the per-section depth disclosure - when a section's story-line count falls
+  below its record band (12-16 records per section, see
+  `reference/research-input.md`), a `Section depth:` bullet naming the section, its count and its band (e.g. `Section depth: China filed 8 records against its 12-16 band (reason).`);
+- the sourcing-gap disclosure - any collector or outlet surface that failed or
+  was missing (a failed feed, a 403-blocked outlet such as The Guardian, a
+  discovery surface that errored), a `Sourcing gap:` bullet naming the gap;
+- the scope-coverage disclosure - a `Coverage:` bullet for a declared scope area with no in-window citable item (for example no Taiwan or Macau item), a section-level coverage gap, or a capped window's uncovered span;
+- the expected-story disclosure - a `Not covered:` bullet for an expected story the reader would miss because it had not been published in-window or was excluded by the page-versus-feed time rule;
+- the other-language citation disclosure - a China story whose only in-window
+  page is in another language, an `Other-language:` bullet in the variable part;
+- the stale-data explanation - a `Stale rows:` bullet (the group form above when
+  every row shares one session, a per-row sentence only for a row that lags its
+  peers);
+- the checks disclosure - failed article fetches, records dropped for space,
+  date-rejected candidates, and any market-row validation or staleness check, a
+  `Checks:` bullet;
+- other disclosures - any cited feed or link row summarized from its headline
+  alone because no description or body was obtained (the `Headline-only:`
+  bullet, free and paywalled outlets alike), the items dropped for a missing clock time, and any archive attempt.
 
 Every note line is a plain `- Label: value` bullet: the marker and the indent
 come from the list, never from the writer - never bold, never a flush paragraph,
 never prose. The marker and indent come from the list, so a note line is never
 re-dressed by hand. Countable items use the label-with-number shape, where the label
 and its number carry the meaning alone. No note line exceeds 200 characters - the bound counts Unicode code points - and
-the variable part is at most two sentences. A story-shaped bullet in the note stays refused, always - a bullet carrying a summary sentence and a [src:] reference is a story line wherever it sits, the note included, so the note never carries one. An indented sub-note under a bold label that carries only its own reference, with nothing between the label and the reference, is not a story line by this grammar: it stays inert, outside every count, and no gate refuses it. The note is bullets or it is not the note. The fixed part in that shape is:
+the variable part is one or two plain `- Label: value` bullets (the same shape as
+the fixed part), not prose sentences. When a holiday or weekend explanation needs more room than one line allows, keep the group form above (one `Stale rows:`
+bullet for a shared session) and split the explanation across the named
+labels or the `### Additional notes / 补充说明` block's separate bullets - never
+push a single bullet past the bound. A story-shaped bullet in the note stays refused, always - a bullet carrying a summary sentence and a [src:] reference is a story line wherever it sits, the note included, so the note never carries one. An indented sub-note under a bold label that carries only its own reference, with nothing between the label and the reference, is not a story line by this grammar: it stays inert, outside every count, and no gate refuses it. The note is bullets or it is not the note. The fixed part in that shape is:
 
     - story lines: 31 | full: 23 | feed: 8 | link: 0.
-    - Fetches: 42 URLs / 56 requests (guidance band 20-30, no cap).
+    - Fetches: 42 URLs / 56 requests; corpus: 23 full / 8 feed / 0 link (no fixed cap).
     - Quiet: China 科技 (无重大新闻).
     - Stale rows: CSI 300, Shanghai Composite, Shenzhen Component (2026-09-30 close, holiday).
-    - Blocked: Bloomberg pages 403, cited from its own RSS, two headline-only.
+    - Sourcing gap: Bloomberg pages 403, cited from its own RSS, two headline-only.
 
-The variable part is at most one or two short sentences - a capped window, a
-blocked wire whose canonical URL could not be resolved, a licence gate, two
-reports in conflict. An additional-notes block is allowed under the same rule,
-which is wording too: one short line, not a paragraph.
+The variable part is one or two plain `- Label: value` bullets - a capped window
+(`Coverage:`), a blocked wire whose canonical URL could not be resolved, a
+licence gate, two reports in conflict, an `Other-language:` citation, a
+`Sourcing gap:`, or any other short disclosure. Every disclosure uses one of the named labels
+above. Any other disclosure goes under the optional
+`### Additional notes / 补充说明` block as one `- Label: value` bullet (any note
+worth noting, one short line, not a paragraph).
 
 Run mechanics do not belong in the note: per-URL or per-agent fetch bookkeeping,
 duplicate-count arithmetic, date-source label inventories, archive no-ops and
@@ -463,7 +501,8 @@ block, or a story-shaped bullet in a section that holds no stories. Every one of
 used to take whole sections out of the gates' scope in silence.
 
 The note is short labelled lines, not prose - the fixed part above states each
-item as one line, and the variable part is at most one or two sentences. Its one
+item as one line, and the variable part is one or two plain `- Label: value`
+bullets, not sentences. Its one
 optional sub-heading is `### Additional notes / 补充说明`, at most one, after the
 fixed part, for any note worth noting whatever language it reads best in, under
 the same rule: one short line, not a paragraph. Both gates refuse any other sub-heading there and refuse a

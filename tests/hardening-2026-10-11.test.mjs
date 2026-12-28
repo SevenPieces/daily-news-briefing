@@ -315,8 +315,8 @@ test('the coverage-note shape is required and bounded (F14)', () => {
     'the note rationale must not be tied to language');
   assert.match(contract, /no note line[^.\n]{0,80}200 characters|exceed[^.\n]{0,80}200 characters|longer than 200 characters/i,
     'no coverage-note line may exceed 200 characters');
-  assert.match(contract, /variable part is at most (one or )?two sentences|at most two short sentences/i,
-    'the variable part is at most two sentences');
+  assert.match(contract, /variable part is one or two plain `- Label: value` bullets/i,
+    'the variable part is one or two plain Label: value bullets');
   assert.match(contract, /- \*{0,2}Label: value\*{0,2}(\s|`)/,
     'the fixed part is plain "- Label: value" bullets');
   assert.match(contract, /label with a number carries the meaning alone|label-with-number|countable items use the label-with-number shape/i,
@@ -761,4 +761,3 @@ test('the Volume rule states the consequence on both sides of the band (F13 exte
       'the ' + label + ' consequence must state one short reason: ' + near);
   }
 });
-

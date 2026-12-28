@@ -237,7 +237,7 @@ if [ "${#SURVIVING_FUNCS[@]}" -ne 0 ]; then
 fi
 # R38-FUNCTION-SCRUB-END
 
-EXPECTED_TESTS=699
+EXPECTED_TESTS=709
 # The suite-level mirror of f24's `trees` witness list (see the docblock above).
 EXPECTED_EVIDENCE=4
 

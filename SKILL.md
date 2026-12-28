@@ -244,6 +244,31 @@ failed, or no known instrument was requested - while a partial result stays exit
 coverage note, never a quiet news day, and the per-feed records in
 `.feeds.json` say which sources were lost.
 
+Check that both artifacts belong to this run and that the market rows are sane
+before building the digest:
+
+~~~sh
+node "$SKILL/scripts/check-collectors.mjs" --run-start "$STAGE/.run-start" --markets "$OUT/.markets.json" --feeds "$OUT/.feeds.json"
+~~~
+
+The check exits non-zero when an artifact is missing, its `generatedAt`
+predates the run-start mark, or a market row carries a bad tick; a stale or
+missing artifact is a collector failure to re-run, never data to build the
+digest from. Its `feeds: X/Y ok; missing: <outlets>` line is the source for the
+coverage note's `Sourcing gap:` bullet (the feed collector sends a curl-style
+User-Agent, `curl/8.5.0` - the old product token and browser UAs were
+403-blocked by theguardian.com),
+and its `stale market row:` lines are the source for the `Stale rows:` bullet.
+A market row carrying `changeRejected: true` (the collector nulled a bad tick)
+is reported in the `Checks:` bullet.
+
+When a collector fails, snapshot pass 1 before retrying
+(`cp "$OUT/.feeds.json" "$STAGE/feeds-pass1.json"`): after pass 2 keep the pass
+with more non-discovery items. A missing non-discovery outlet makes a pass worse
+even when its raw itemCount is higher; discovery-only Google News feeds are a
+tie, and pass 1 wins a tie. Never let a worse retry silently replace a better
+pass, and record the comparison in the run report.
+
 Markets come from Yahoo Finance (keyless), with Eastmoney as the
 cross-check for the China 10-year bond row. The feed collector returns publisher
 feeds (dated, with a description - usable as primaries) and Google News items

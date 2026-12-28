@@ -3,11 +3,12 @@
 // the finding asked for, so a later edit cannot silently undo it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { SKILL_ROOT, readJson, runScript, tempDir, writeJson, writeText } from './helpers.mjs';
 import { briefing, state } from './fixtures.mjs';
 import { distinctStoryTitles, gateVerdict } from '../scripts/lib/sections.mjs';
+import { sanitizeMarketChange } from '../scripts/lib/markets.mjs';
 
 const doc = (rel) => readFileSync(join(SKILL_ROOT, rel), 'utf8');
 const HOUR = 3600000;
@@ -433,4 +434,132 @@ test('F20: check-research warns when two records share a primaryUrl or a headlin
   assert.equal(dupHead.status, 0, dupHead.stdout);
   assert.match(dupHead.stdout, /WARN[^\n]*headline/i,
     'an identical headline across records must warn naming both indices');
+});
+
+// ---------------------------------------------------------------------------
+// Batch 4 - collector robustness
+// ---------------------------------------------------------------------------
+
+const RUNSTART = new Date('2026-12-27T09:00:00Z');
+const AFTER = '2026-12-27T09:05:00Z';
+
+function marketRow(over = {}) {
+  return {
+    id: 'ust10y', label: '10Y US Treasury', group: 'Bonds', region: 'global',
+    source: 'yahoo', kind: 'yield', value: 4.2, changePct: 0.5, changeBp: 5,
+    asOf: '2026-12-27T08:00:00Z', status: 'ok', ...over,
+  };
+}
+
+function collectorFixture(t, { markets, feeds } = {}) {
+  const dir = tempDir(t);
+  const runStart = writeText(join(dir, '.run-start'), '');
+  utimesSync(runStart, RUNSTART, RUNSTART);
+  const marketsPath = writeJson(join(dir, '.markets.json'), markets ?? {
+    generatedAt: AFTER, timezone: 'Asia/Shanghai', ok: 1, unavailable: 0, instruments: [marketRow()],
+  });
+  const feedsPath = writeJson(join(dir, '.feeds.json'), feeds ?? {
+    generatedAt: AFTER, feeds: [{ url: 'https://feeds.bbci.co.uk/news/world/rss.xml', outlet: 'BBC', status: 'ok', count: 5, error: '' }],
+    itemCount: 5,
+  });
+  return { dir, runStart, marketsPath, feedsPath };
+}
+
+test('F27: fetch-feeds sends the accepted curl-style User-Agent, not the 403-blocked product token', () => {
+  const src = readFileSync(join(SKILL_ROOT, 'scripts', 'fetch-feeds.mjs'), 'utf8');
+  assert.ok(!/X11; Linux x86_64\) daily-news-briefing/.test(src),
+    'the product-token UA the Guardian 403s must be gone');
+  assert.match(src, /const FEED_USER_AGENT = 'curl\/8\.5\.0'|const FEED_USER_AGENT = 'curl\/'|const FEED_USER_AGENT = 'curl/,
+    'fetch-feeds must use the curl-style UA the Guardian accepts');
+  assert.ok(!/const FEED_USER_AGENT = 'Mozilla/.test(src),
+    'browser UAs are 403-blocked by the Guardian and must not be used');
+  assert.match(src, /'User-Agent: ' \+ FEED_USER_AGENT/, 'curl must use the constant');
+  assert.match(src, /'User-Agent': FEED_USER_AGENT/, 'fetch must use the constant');
+});
+
+test('F27/F23: SKILL names the collector freshness check and the missing-feed disclosure', () => {
+  const skill = doc('SKILL.md');
+  assert.match(skill, /scripts\/check-collectors\.mjs/, 'SKILL.md must name check-collectors.mjs');
+  assert.match(skill, /feeds: .*ok; missing:/i, 'SKILL.md must show the feeds/missing line shape');
+  assert.match(skill, /Sourcing gap:/, 'missing feeds must go to the Sourcing gap bullet');
+  assert.match(skill, /generatedAt|predates/i, 'SKILL.md must say stale collector artifacts are refused');
+});
+
+test('F28/F29: SKILL defines the collector retry comparison rule', () => {
+  const skill = doc('SKILL.md');
+  assert.match(skill, /more non-discovery items|non-discovery items/i,
+    'SKILL.md must define the comparison in terms of non-discovery items');
+  assert.match(skill, /discovery-only[\s\S]{0,160}(tie|equal)/i,
+    'discovery-only surfaces must be a tie');
+  assert.match(skill, /snapshot|pass 1|pass1/i, 'SKILL.md must say pass 1 is snapshotted before retrying');
+  assert.match(skill, /never let a worse retry[\s\S]{0,100}replace a better pass|never let[\s\S]{0,60}replace/i,
+    'a worse retry must not silently replace a better pass');
+});
+
+test('F23: check-collectors refuses an artifact generated before the run start', (t) => {
+  const f = collectorFixture(t);
+  const ok = runScript('check-collectors.mjs', ['--run-start', f.runStart, '--markets', f.marketsPath, '--feeds', f.feedsPath]);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.match(ok.stdout, /COLLECTORS: OK/);
+  const staleMarkets = writeJson(join(f.dir, 'stale-markets.json'), {
+    generatedAt: '2026-12-26T09:00:00Z', timezone: 'Asia/Shanghai', ok: 1, unavailable: 0,
+    instruments: [marketRow()],
+  });
+  const stale = runScript('check-collectors.mjs', ['--run-start', f.runStart, '--markets', staleMarkets, '--feeds', f.feedsPath]);
+  assert.equal(stale.status, 1, 'a stale artifact must be refused');
+  assert.match(stale.stderr + stale.stdout, /stale artifact[^\n]*markets/i);
+});
+
+test('F32: market change sanitizer rejects absurd yield ticks and keeps sane rows', () => {
+  const bad = sanitizeMarketChange({ kind: 'yield', value: 4.895, changePct: -49.71, changeBp: -483.9 });
+  assert.equal(bad.changeRejected, true, 'the -483.9 bp bad tick must be rejected');
+  assert.equal(bad.changeBp, null);
+  assert.equal(bad.changePct, null);
+  assert.match(bad.changeRejectedReason, /previous close|exceeds|reject/i);
+  const sane = sanitizeMarketChange({ kind: 'yield', value: 4.2, changePct: 0.5, changeBp: 5 });
+  assert.equal(sane.changeRejected, false, 'a sane yield tick must pass');
+  assert.equal(sane.changePct, 0.5);
+  assert.equal(sane.changeBp, 5);
+  const badBpOnly = sanitizeMarketChange({ kind: 'yield', value: 4.2, changePct: null, changeBp: -483.9 });
+  assert.equal(badBpOnly.changeRejected, true, 'a bad basis-point move alone must be rejected');
+  const hugePct = sanitizeMarketChange({ kind: 'index', value: 100, changePct: 25 });
+  assert.equal(hugePct.changeRejected, true, 'a |changePct| over 20% must be rejected');
+});
+
+test('F32: check-collectors fails a bad market row and reports stale rows as advisories', (t) => {
+  const f = collectorFixture(t);
+  const badMarkets = writeJson(join(f.dir, 'bad-markets.json'), {
+    generatedAt: AFTER, timezone: 'Asia/Shanghai', ok: 1, unavailable: 0,
+    instruments: [marketRow({ changePct: -49.71, changeBp: -483.9 })],
+  });
+  const bad = runScript('check-collectors.mjs', ['--run-start', f.runStart, '--markets', badMarkets, '--feeds', f.feedsPath]);
+  assert.equal(bad.status, 1, 'an unsanitized bad market row must fail the check');
+  assert.match(bad.stderr + bad.stdout, /bad market row[^\n]*10Y US Treasury/i);
+  const staleRow = marketRow({ asOf: '2026-12-24T01:00:00Z' });
+  const staleMarkets = writeJson(join(f.dir, 'stale-row-markets.json'), {
+    generatedAt: AFTER, timezone: 'Asia/Shanghai', ok: 1, unavailable: 0,
+    instruments: [staleRow, marketRow({ id: 'sp500', label: 'S&P 500', kind: 'index', value: 7000, changePct: 0.2, changeBp: null })]
+      .map((r, i) => i === 1 ? { ...r, asOf: '2026-12-27T08:30:00Z' } : r),
+  });
+  const advisories = runScript('check-collectors.mjs', ['--run-start', f.runStart, '--markets', staleMarkets, '--feeds', f.feedsPath]);
+  assert.equal(advisories.status, 0, 'a stale row is admissible and must not fail: ' + advisories.stdout + advisories.stderr);
+  assert.match(advisories.stdout, /stale market row:[^\n]*10Y US Treasury/,
+    'a stale row must be reported for the Stale rows: bullet');
+});
+
+test('F27: check-collectors reports feeds ok/missing so the gap is visible', (t) => {
+  const f = collectorFixture(t, {
+    feeds: {
+      generatedAt: AFTER,
+      feeds: [
+        { url: 'https://feeds.bbci.co.uk/news/world/rss.xml', outlet: 'BBC', status: 'ok', count: 3, error: '' },
+        { url: 'https://www.theguardian.com/world/rss', outlet: 'The Guardian', status: 'error', count: 0, error: 'HTTP 403' },
+      ],
+      itemCount: 3,
+    },
+  });
+  const res = runScript('check-collectors.mjs', ['--run-start', f.runStart, '--markets', f.marketsPath, '--feeds', f.feedsPath]);
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stdout, /feeds: 1\/2 ok; missing: The Guardian/,
+    'the collector check must name the missing outlet');
 });

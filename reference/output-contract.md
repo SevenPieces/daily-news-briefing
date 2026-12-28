@@ -333,6 +333,15 @@ value, carries the last published time rather than the current one. A `Stale row
 bullet in the coverage note explains them: when every row carries the same session (a weekend, or a whole-exchange holiday), one group bullet naming the session is the right shape; a per-row sentence only for a row that lags its peers. The table shape stays exactly as specified above - no row is
 dropped, re-timed or hand-picked.
 
+Before the digest is written, `scripts/check-collectors.mjs` checks that
+`.markets.json` and `.feeds.json` were generated after the run-start mark and
+that every market row's change is sane - a yield change implying a previous
+close more than 25% from the level, or any |changePct| over 20%, is a bad tick:
+the collector nulls the change (`changeRejected: true`), and the check fails any
+row that still carries one. A bad tick is reported in `Checks:`; a row the
+check prints as `stale market row:` is explained in `Stale rows:`; missing
+outlets from its `feeds: X/Y ok; missing:` line go in `Sourcing gap:`.
+
 ## Section rules
 
 | Section | Language | Aspect headings |

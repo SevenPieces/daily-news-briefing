@@ -473,18 +473,18 @@ function writeBashEnvNodeFunction(root, { exported = false, shadowUnset = false 
  *      directions: a broken sum is RED even when N is right).
  *  ROUND 38 (F2 / SW49-F7) ADDS THE TWO SHAPES THE ROUND-37 POLICE DID NOT READ, so MEASURED
  *  they stayed GREEN on stale prose:
- *    - "N/M/K/J" (README:226, "a green 719/719/0/0 run") -> N is the total and it is the GREEN
- *      run, so M = N, K = 0 and J = 0. "718/718/0/0" left the row green before this.
+ *    - "N/M/K/J" (README:226, "a green 726/726/0/0 run") -> N is the total and it is the GREEN
+ *      run, so M = N, K = 0 and J = 0. "725/725/0/0" left the row green before this.
  *    - "**<Word> cases fail without it** (… `# fail N` …)" (README:237/238) -> the English
  *      word AND the digit form must both equal EXPECTED_TESTS - expectPass. "Twenty-one" and
  *      "`# fail 21`" both left the row green before this.
  *  A number that is none of those is an error, so a NEW number cannot be added to those
  *  sentences without the row noticing. */
-// 699 = 719 - 20: the 20 cases that bind `briefings/` by absolute path fail without it. The 20
+// 706 = 726 - 20: the 20 cases that bind `briefings/` by absolute path fail without it. The 20
 // is MEASURED (round 37: the HEAD bytes with `briefings/` removed give 690 / 670 / 20, and the
-// round-37 bytes give 719 / 699 / 20) rather than DERIVED, because the two new runner rows do
+// round-37 bytes give 726 / 706 / 20) rather than DERIVED, because the two new runner rows do
 // not need the fixture and a future subtraction would assert a wrong prose total.
-const README_PASS_WITHOUT_FIXTURE = 699;
+const README_PASS_WITHOUT_FIXTURE = 706;
 /** The English spellings this police understands for a count (README:237 writes "Twenty"). */
 const ENGLISH_UNITS = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7,
   eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15,
@@ -532,7 +532,7 @@ function readmeProseErrors(readme, expectPass = README_PASS_WITHOUT_FIXTURE) {
       if (Number(m[1]) !== expectPass) {
         hit('the README sentence "..' + m[1] + ' of the ' + m[2] + ' passing" states ' + m[1]
           + ' passing without the briefings/ fixture; the runner measures ' + expectPass
-          + ' of ' + EXPECTED_TESTS + ' (699-pair, README:205)');
+          + ' of ' + EXPECTED_TESTS + ' (706-pair, README:205)');
       }
     }
     const triples = new RegExp('([0-9]+) tests / ([0-9]+) pass / ([0-9]+) fail', 'g');
@@ -558,9 +558,9 @@ function readmeProseErrors(readme, expectPass = README_PASS_WITHOUT_FIXTURE) {
         + ' can be checked - the FULL triple is required (README:210/213)');
     }
     // (4) THE SLASH SHAPE (round 38, F2/SW49-F7): README:226 records a whole run as
-    // "a green 719/719/0/0 run". Round 37's police did not read it - the sentence is not
+    // "a green 726/726/0/0 run". Round 37's police did not read it - the sentence is not
     // caught by "tests /" (the path `tests/run-suite.sh` has no space) - so MEASURED
-    // "718/718/0/0" left the row GREEN while contradicting the runner's own literal.
+    // "725/725/0/0" left the row GREEN while contradicting the runner's own literal.
     const slashes = new RegExp('([0-9]+)/([0-9]+)/([0-9]+)/([0-9]+)', 'g');
     for (const m of sentence.matchAll(slashes)) {
       slashShapes++;
@@ -576,8 +576,8 @@ function readmeProseErrors(readme, expectPass = README_PASS_WITHOUT_FIXTURE) {
       }
     }
     // (5) THE NO-FIXTURE FAIL COUNT IN BOTH SPELLINGS (round 38, F2): README:237/238 says
-    // "**Twenty cases fail without it** (re-measured in round 37 on the 719-row suite:
-    // `# fail 20`, with 699 of the 719 passing)". Round 37's police read the "-row suite" and
+    // "**Twenty cases fail without it** (re-measured in round 37 on the 726-row suite:
+    // `# fail 20`, with 706 of the 726 passing)". Round 37's police read the "-row suite" and
     // "of the ... passing" shapes only, so MEASURED "Twenty" -> "Twenty-one" and "`# fail 20`"
     // -> "`# fail 21`" BOTH left the row green. The bold phrase is the anchor, so the later
     // "those cases fail with ENOENT" in the same sentence cannot be mistaken for it.
@@ -1280,35 +1280,35 @@ test('RUNNER-README-NUMBERS [LOW, coverage]: the suite totals the README tells a
   // SAME README string the row just read, so a mutant that reddens \`readmeProseErrors\` reddens this
   // row on the shipped bytes. A shape that cannot be reddened is a hole in the police.
   const noFailLine = (line) => readme.replace(line, line.replace(' / 20 fail', ''));
-  const staleLine = (line) => readme.replace(line, line.replace('/ 699 pass /', '/ 661 pass /'));
-  const withoutFail = readmeProseErrors(noFailLine('719 tests / 699 pass / 20 fail'));
+  const staleLine = (line) => readme.replace(line, line.replace('/ 706 pass /', '/ 661 pass /'));
+  const withoutFail = readmeProseErrors(noFailLine('726 tests / 706 pass / 20 fail'));
   assert.ok(withoutFail.length > 0, 'a triple WITHOUT its fail component must be RED (the round-36'
     + ' optional group accepted it): ' + JSON.stringify(withoutFail));
-  const staleTriple = readmeProseErrors(staleLine('719 tests / 699 pass / 20 fail'));
+  const staleTriple = readmeProseErrors(staleLine('726 tests / 706 pass / 20 fail'));
   assert.ok(staleTriple.some((e) => e.includes('does not add up')), 'a triple whose arithmetic is'
     + ' broken must be RED even though its total is right: ' + JSON.stringify(staleTriple));
   // NOTE: the README wraps this sentence across two lines ("... with 670 of" / "the 690
   // passing"), so the mutants below edit the BYTES the file really carries.
-  assert.ok(readme.includes('699 of'), 'the mutation premise must hold on the shipped README');
-  const staleProsePass = readmeProseErrors(readme.replace('699 of', '661 of'));
+  assert.ok(readme.includes('706 of'), 'the mutation premise must hold on the shipped README');
+  const staleProsePass = readmeProseErrors(readme.replace('706 of', '661 of'));
   assert.ok(staleProsePass.some((e) => e.includes('661')), 'the README:204 "N of the M passing" prose'
     + ' must be policed (SW48-F2 measured it green): ' + JSON.stringify(staleProsePass));
-  const staleProseTotal = readmeProseErrors(readme.replace('719-row suite', '999-row suite'));
+  const staleProseTotal = readmeProseErrors(readme.replace('726-row suite', '999-row suite'));
   assert.ok(staleProseTotal.some((e) => e.includes('999')), 'the README:204 "-row suite" phrase must'
     + ' be policed too: ' + JSON.stringify(staleProseTotal));
-  const staleQuoted = readmeProseErrors(readme.replace('719 tests / 719 pass / 0 fail',
-    '718 tests / 718 pass / 0 fail'));
-  assert.ok(staleQuoted.some((e) => e.includes('718')), 'a future 690 -> 718 bump in the README must'
+  const staleQuoted = readmeProseErrors(readme.replace('726 tests / 726 pass / 0 fail',
+    '725 tests / 725 pass / 0 fail'));
+  assert.ok(staleQuoted.some((e) => e.includes('725')), 'a future 690 -> 725 bump in the README must'
     + ' redden this row: ' + JSON.stringify(staleQuoted));
 
   // (4) ROUND 38 (F2 / SW49-F7): THE SHAPES ROUND 37'S POLICE DID NOT READ, EACH WITH ITS RED
   // CASE. All three mutants below were MEASURED GREEN on the round-37 row, so each assertion
   // here is the difference between that row and this one.
-  assert.ok(readme.includes('719/719/0/0'), 'the mutation premise must hold: README:226 carries the'
+  assert.ok(readme.includes('726/726/0/0'), 'the mutation premise must hold: README:226 carries the'
     + ' slash shape');
-  const staleSlash = readmeProseErrors(readme.replace('719/719/0/0', '718/718/0/0'));
-  assert.ok(staleSlash.some((e) => e.includes('718/718/0/0')), 'the README:226 slash shape must be'
-    + ' policed (SW49-F7 measured "718/718/0/0" green): ' + JSON.stringify(staleSlash));
+  const staleSlash = readmeProseErrors(readme.replace('726/726/0/0', '725/725/0/0'));
+  assert.ok(staleSlash.some((e) => e.includes('725/725/0/0')), 'the README:226 slash shape must be'
+    + ' policed (SW49-F7 measured "725/725/0/0" green): ' + JSON.stringify(staleSlash));
   assert.ok(readme.includes('`# fail 20`'), 'the mutation premise must hold: README:238 carries'
     + ' the digit form of the no-fixture fail count');
   const staleFailDigits = readmeProseErrors(readme.replace('`# fail 20`', '`# fail 21`'));
@@ -1325,7 +1325,7 @@ test('RUNNER-README-NUMBERS [LOW, coverage]: the suite totals the README tells a
   const droppedDigits = readmeProseErrors(readme.replace('`# fail 20`', 'the failures'));
   assert.ok(droppedDigits.some((e) => e.includes('no longer states')), 'dropping the digit form must'
     + ' be reported as a hole: ' + JSON.stringify(droppedDigits));
-  const droppedSlash = readmeProseErrors(readme.replace('719/719/0/0', 'a green run'));
+  const droppedSlash = readmeProseErrors(readme.replace('726/726/0/0', 'a green run'));
   assert.ok(droppedSlash.some((e) => e.includes('slash shape')), 'dropping the slash shape must be'
     + ' reported as a hole: ' + JSON.stringify(droppedSlash));
 });

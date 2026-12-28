@@ -12,7 +12,7 @@
 | .items.json | run artifact: the parsed item index, written by md-to-items.mjs, kept in the output directory |
 | .run-report.md | run artifact: the run's own process reporting, hidden and written `0600` by the agent, kept in the output directory. It is never a deliverable and may be absent. It is the one permitted home for run mechanics - the per-URL and per-agent fetch bookkeeping, duplicate-count arithmetic, date-source label inventories, archive no-ops and tie-break reasoning the Coverage note may not carry |
 | .state-seed.json | run artifact: the hidden `0600` copy of the state as it stood before `plan` or `update` touched it, written by the agent at Step 1 and deleted at the end of Step 7, after the delivery is presented and the sweep has run. It keeps the post-`update` repair possible for the whole run |
-| .fetch-ledger.json | run artifact: every article-page URL the run fetched, with the per-agent split and the union, written by the agent (reference/research-input.md), kept in the output directory. It also records the blocked-wire resolutions and the archive attempts as `blockedWireResolutions` and `archiveAttempts`; an empty array is the shape when the run probed nothing - never omitted, never null |
+| .fetch-ledger.json | run artifact: every URL the run fetched, with the per-agent split and the union, written by the agent (reference/research-input.md), kept in the output directory. It also records the blocked-wire canonical URL resolutions and the archive attempts as `blockedWireResolutions` and `archiveAttempts`; an empty array is the shape when the run probed nothing - never omitted, never null. A publisher page blocked by 401/402/403 is not a blocked-wire resolution: it goes in the run-level `blockedPublisherPages` note and the coverage note's `Sourcing gap:` bullet |
 
 Deliver only the HTML. Keep the Markdown, the state and the run artifacts
 (`.markets.json`, `.feeds.json`, `.items.json`, `.fetch-ledger.json`) on disk.
@@ -367,11 +367,19 @@ the number of story lines when no line is repeated.
   requirement, so never duplicate a story to move the counts. If the note and the
   gate disagree, correct the note and re-run `md-to-items` and both gates - safe only
   while `update` has not run;
-- the fetch count - how many distinct **article-page** fetches the run made (one
-  per URL, however many HTTP requests the retries cost), against the 20-30
+- the fetch count - how many distinct URLs the run fetched (one per URL,
+  however many HTTP requests the retries cost), against the 20-30
   guidance band. The band never caps coverage: coverage decides, and the band is
   what the note reports against. The count is by URL, never by request: a URL
-  that exhausted all eight attempts counts once. State it in the fixed part in
+  that exhausted all eight attempts counts once. It is the ledger's
+  `distinctUrlsFetched` figure copied verbatim (see `reference/research-input.md`),
+  so the note and the ledger always agree: that figure is the union of every URL
+  the run fetched, including any non-article page listed under
+  `nonArticlePageFetches`. Discovery index and section pages are not article-page
+  fetches in provenance terms, but they are still fetched URLs and stay in the
+  ledger total; the deterministic collectors' polls are outside the ledger - the
+  feed URLs in `.feeds.json` and the market instruments in `.markets.json`.
+  State it in the fixed part in
   the uniform "N URLs / M requests" form, always both figures, so the URL count
   and the request cost recorded as `requests` in `.fetch-ledger.json` (see
   `reference/research-input.md`) are read together - one unresponsive URL can
@@ -382,10 +390,7 @@ the number of story lines when no line is repeated.
   JSON reports as `effectiveTimeoutMs` - so a `--timeout` under 5 s is raised to
   5 s and that floor, not the flag alone, sets the bound. The number alone is the
   disclosure: no justification is owed at any count, high or low, because the
-  count is what the band is reported against and never what decides coverage.
-  Discovery index and section pages are not article-page fetches, and neither
-  are the deterministic collectors' polls - the feed URLs in `.feeds.json` and
-  the market instruments in `.markets.json`;
+  count is what the band is reported against and never what decides coverage;
 - the section-placement disclosure - any call made under the tie-break above;
 - the quiet aspects - every aspect with no significant news, named rather than
   silently omitted;

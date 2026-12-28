@@ -23,7 +23,7 @@ trace to a real source. Nothing is invented, estimated, or padded.
 | Global scope | Major powers: US, EU/UK, Russia and Eastern Europe, China-world relations, Japan and the Koreas, Middle East, international institutions |
 | China scope | Mainland national, plus Hong Kong, Taiwan and Macau, and city-level stories when they are genuinely worth noting |
 | Volume | 20-25 distinct stories total; distinct stories are the unique story titles across Top stories, Global and China, so a Top story repeated in its section is one story but two story lines, and a Watchlist entry does not count; allocated by importance; a quiet aspect is never omitted: its heading is rendered even when the aspect is quiet, and the heading is followed by the quiet marker; a run outside the 20-25 band - above 25 or below 20 - states its distinct-story count and a one-line reason for it in the coverage note |
-| Budget | No fixed fetch count binds: coverage decides it, and a search-derived China section routinely runs past a band a feed-only run fits in; every article-page fetch is counted by URL in `.fetch-ledger.json` and stated in the coverage note |
+| Budget | No fixed fetch count binds: coverage decides it, and a search-derived China section routinely runs past a band a feed-only run fits in; every URL fetched is counted in `.fetch-ledger.json` (non-article pages included, listed in `nonArticlePageFetches`) and stated in the coverage note |
 
 ## 2. Coverage window (never ask)
 
@@ -281,7 +281,7 @@ mandatory; the subagent fan-out is not. Validate the report with
 `node "$SKILL/scripts/check-research.mjs" <report-path>` before any Markdown is
 written: it exits 0 when the report satisfies the schema, 1 on violations and 2
 on usage or an unreadable report. Fetches are counted, never capped. Count
-article-page fetches by URL - the ledger is the union of every agent's fetches
+URLs fetched by URL - the ledger is the union of every agent's fetches
 plus the orchestrator's own, not a per-agent allowance - and state the resulting
 URL count in the coverage note. No fixed count binds, because coverage across two
 sections and seven aspects sets it: a search-derived China section routinely runs
@@ -506,6 +506,10 @@ rm -f "${OUT:?}/.state-seed.json"
 
 **When the seed is already gone**, the sanctioned repair is the seed copy in `$OUT/.state-seed.json` (Step 1 writes it for exactly this). A fresh `plan` from the closed baseline is **not the sanctioned** path, because it measures from the moment the last `update` closed and excludes everything the run researched. If neither copy survives, say so in the coverage note rather than inventing a window.
 
+Step 7's delete ends the repair window: once the sweep has run and staging and
+both seed copies are gone, a defect found in an already-delivered file has no
+sanctioned replay - report it rather than re-planning from the closed baseline.
+
 ## 5. Output contract
 
 The full grammar is in `reference/output-contract.md`. In short: a title, a
@@ -576,8 +580,9 @@ so never leave a stray fence in the Markdown.
 - The coverage note repeats the header window **verbatim** (same dates and times
   in Asia/Shanghai as the label in parentheses), so the header and the note can
   never disagree about the window.
-- The coverage note states the run's article-page fetch count by URL; the ledger
-  is the record it comes from.
+- The coverage note states the run's fetched-URL count by URL (the ledger's
+  `distinctUrlsFetched`, non-article pages included); the ledger is the record
+  it comes from.
 - Quiet aspects are noted with the canonical marker in the section's own
   language (see section 5); nothing is padded to hit the item count.
 - The HTML is self-contained: header and content flow as one page with no

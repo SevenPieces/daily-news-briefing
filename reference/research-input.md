@@ -42,7 +42,7 @@ before writing; this file sits between them.
 | publishedAt | yes | publication time in Asia/Shanghai, YYYY-MM-DD HH:MM; for a reused URL, the in-window update time. When the page's structured offset disagrees with the page's own rendered local time, the rendered local time wins, and the disagreement is recorded in the record's `gateNote` and in the run-level page-versus-RSS notes. The tool prints the page's own string, so normalise it: an explicit offset is converted to Asia/Shanghai and the seconds dropped (`2026-09-29T17:30:10+08:00` -> `2026-09-29 17:30`); a bare `YYYY-MM-DD HH:MM:SS` with no zone is read as Asia/Shanghai and truncated the same way (`2026-09-29 11:14:25` -> `2026-09-29 11:14`), never shifted by a guessed offset; when the page states another zone, convert from it; a publisher-feed record takes the item's own `pubDate` - the collector prints it verbatim as an RFC-822 string in GMT (`Tue, 29 Sep 2026 16:23:58 GMT`), so convert it to Asia/Shanghai and drop the seconds before writing this field, and record `pubDate` in `dateSource`; a page whose every available field is date-only carries no clock time and cannot supply `publishedAt` on its own - take the time from another dated source, the publisher feed's `pubDate` when it is in-window or a dated page element that does carry a time, and name the field you read; if no dated source carries a clock time, reject the item as `dateRejected`, record the date-only value in the gate note, and there state the date without a time; never invent `00:00` or any other clock time |
 | dateSource | yes | the exact `dateSource` string the fetch printed, copied character for character; `fetch-page.mjs`'s labels are a closed set - `datePublished`, `dateModified`, `article:published_time`, `itemprop:datePublished`, `meta:date-published`, `meta:publishdate`, `meta:firstpublishedtime`, `meta:lastmodifiedtime`, `meta:date`, `time[datetime]`, `body:text`, and `null` for no recognised date field - and a publisher-feed item records the feed's own field name (`pubDate`); a page read with `web_fetch` or another tool that prints no `dateSource` records that tool's name (`web_fetch`); `fetch-page.mjs` printing `dateSource: null` means the page carried no date field it recognised - record `null`, never a field name the tool did not print, and source `publishedAt` elsewhere (the publisher feed's `pubDate`, or a dated page element read and named as such); no other dated source means `dateRejected`. A date-only field carries no clock time: it cannot supply a mandatory `publishedAt`, so the publishedAt row's rule decides such an item. Chinese state and central publishers (news.cn, cnr.cn, gmw.cn, mod.gov.cn) print a date-only `meta:publishdate`, and the same rule decides their records - the date is evidence, the clock must come from a dated element that carries one, which the tool reads from the rendered page and reports as `body:text`. That label is therefore the **normal** reading for these publishers, not an exception: it is what the clock in the page's own header looks like. When the value is neither `datePublished` nor `dateModified`, the reused-URL check below cannot lean on the label alone: look at the page itself before admitting or rejecting the item. `fetch-page.mjs` prints `dateOnly` - true when the field it chose carries no clock time - and `dateRejected`, the fields it saw and refused, so the distinction does not have to be re-derived |
 | provenance | yes | full, feed or link - where the summary's words came from: the article body, the publisher feed's own description, or the headline and link alone; a fetched page with no article body is link unless the summary is taken from the publisher's own feed description, which is feed; it is never full |
-| textLength | yes | the evidence for the provenance call it is attached to, exactly as counted, never rounded - the length of the text the call rests on, not of the fetch: `scripts/fetch-page.mjs` returned `ok:true` and the summary came from the page body - the `textLength` it printed, the full stripped length whether or not `--text` truncated the excerpt; returned `ok:false` (too small, non-HTML, blocked) - 0, with its `error` in `gateNote`; returned `ok:true` with `textTruncated` true - the excerpt was cut at 1500 characters while `textLength` is the full stripped length, so the truncation is visible rather than assumed; returned `ok:true` but the excerpt is chrome only with no publisher feed describing the story, so the item is recorded a link - 0, because the call rests on the headline and link rather than on the chrome, with the printed `textLength` reported in `gateNote` as the body-less fetch evidence; the page was read with `web_fetch` or another tool - the character length of the text obtained; a publisher RSS record, with the summary from the feed's own description - the character length of that description, never the printed `textLength` of a fetch that returned no body the summary used; a publisher RSS record whose item carries **no** description, so the summary is the headline alone (the paywalled case above) - 0, with the feed's own title in `sourceTitle` and the headline-only fallback named in the coverage note; a headline-and-link wire item, neither fetched nor described by a feed - 0. A printed `textLength` that measures no body the summary came from does not become this field's value: report it in `gateNote` as the body-less fetch evidence |
+| textLength | yes | the evidence for the provenance call it is attached to, exactly as counted, never rounded - the length of the text the call rests on, not of the fetch: `scripts/fetch-page.mjs` returned `ok:true` and the summary came from the page body - the `textLength` it printed, the full stripped length whether or not `--text` truncated the excerpt; returned `ok:false` (too small, non-HTML, blocked) - 0, with its `error` in `gateNote`; returned `ok:true` with `textTruncated` true - the excerpt was cut at 1500 characters while `textLength` is the full stripped length, so the truncation is visible rather than assumed; returned `ok:true` but the excerpt is chrome only with no publisher feed describing the story, so the item is recorded a link - 0, because the call rests on the headline and link rather than on the chrome, with the printed `textLength` reported in `gateNote` as the body-less fetch evidence; the page was read with `web_fetch` or another tool - the character length of the text obtained; a publisher RSS record, with the summary from the feed's own description - the character length of that description, never the printed `textLength` of a fetch that returned no body the summary used; any cited feed or link row whose item carries **no** description (or no body), so the summary is the headline alone (the headline-only case above - paywalled or free outlet alike) - 0, with the feed's own title in `sourceTitle` and the headline-only fallback named in the coverage note; a headline-and-link wire item, neither fetched nor described by a feed - 0. A printed `textLength` that measures no body the summary came from does not become this field's value: report it in `gateNote` as the body-less fetch evidence |
 | flags | yes | new, followup, developing, paywalled, unverified; classification against the state index is the agent's call (see `reference/output-contract.md`) |
 | corroboratingOutlet | when one exists | a second credible outlet reporting the same event, never the outlet already cited as `[src:]`, and its page's own title must confirm that event (record that title in `altTitle`); it becomes the `[alt:]` link |
 | altTitle | when one exists | the alternate page's own title. Every record carrying an alternate states in `gateNote` how that title was obtained - from the fetched alternate page, or the outlet's own feed title when that page could not be fetched. An unfetchable alternate may still be carried from that outlet's own RSS feed title, provided the feed item's pubDate is in-window: record the feed title in `altTitle`. The line is not marked unverified merely because the page was unfetchable; it is marked unverified only when no fetchable primary corroborates the event |
@@ -92,7 +92,8 @@ coverage note can say so honestly:
   headline, the time or the gist; report both and cite the page. For a reused URL
   whose `datePublished` is outside the window while `dateModified` and the RSS
   `pubDate` are inside, name all three fields and the one cited.
-- **Fetch ledger** - every article-page URL the run fetched, with the per-agent
+- **Fetch ledger** - every URL the run fetched, including any non-article page
+  listed in `nonArticlePageFetches`, with the per-agent
   split and the union. Write it to `$OUT/.fetch-ledger.json` beside the other run
   artifacts so it outlives Step 7 and the coverage note's count can be
   reconciled against it rather than an agent's memory. The deterministic
@@ -128,16 +129,29 @@ coverage note can say so honestly:
   agent made for it when the probe failed; a deterministic collector's poll is
   never an entry. `distinctUrlsFetched` is the union across the lists - a URL two
   agents both fetched is one distinct URL - while `requests` sums every entry, so
-  an overlap counts its requests twice, as the run really spent them. The live
+  an overlap counts its requests twice, as the run really spent them.
+  `distinctUrlsFetched` includes any non-article page listed in
+  `nonArticlePageFetches`, so the coverage note's fetch figure and the ledger
+  always agree (see `reference/output-contract.md`). The live
   2026-09-30 ledger recorded 24 distinct URLs, one of which cost 12 requests; the
   ledger keys around these fields (`window`, `target`, `allowanceBreakdown`,
   `failures`, `unionNote`, `gates`, `blockedWireResolutions`, `archiveAttempts`)
-  are unchanged; `blockedWireResolutions` and `archiveAttempts` are written as
+  are unchanged. `blockedWireResolutions` is for blocked-wire canonical URL
+  resolutions only (Step 4b's recovered `apnews.com/article/...` /
+  `reuters.com/...` links); a publisher page blocked by 401, 402 or 403 is
+  recorded in the run-level `blockedPublisherPages` notes and disclosed in the
+  coverage note's `Sourcing gap:` bullet, never as a blocked-wire resolution.
+  `blockedWireResolutions` and `archiveAttempts` are written as
   empty arrays when the run probed nothing - never omitted, never null.
   `failures[]` carries only the fetches that did not answer 200 or errored. The
   run writes this ledger itself - no script produces or validates it - so the
   shape below is the run's own requirement, kept because it is what the run
-  writes: every entry carries `kind`, either `article` or `probe`.
+  writes: a per-agent list entry is `{ "url": "...", "attempts": N }`; a
+  `failures[]` entry is `{ "url": "...", "kind": "article" | "probe", "status":
+  <HTTP status or "error">, "error": "..." }`, where `kind` is `article` or
+  `probe`, `status` is the HTTP status code or the string `"error"`, and `error`
+  is the transport message when one exists. A failed fetch's status lives on its
+  `failures[]` entry, not on the per-agent list entry.
   A 200 non-article page (a section, index or blocking page) belongs in `nonArticlePageFetches`, never in `failures[]`.
 - **Archive attempts** - every blocked wire URL probed for a snapshot and what
   each probe answered, so Step 4b's archive rule leaves a trace. Either probe
@@ -146,6 +160,14 @@ coverage note can say so honestly:
   answered, the date, and which fall-through was taken (`[alt:AP](url)`, then
   `[find:AP](search)`). A refusal is a result, not a finding that no snapshot
   exists, and a failed read never drops the story.
+- **Other notes** - extra keys in the run-level gate notes are permitted and
+  ignored by every script; they are run artifacts, not a schema. The sanctioned
+  keys include `blockedPublisherPages` - publisher pages that answered 401, 402
+  or 403, each with its URL and status, disclosed in the coverage note's
+  `Sourcing gap:` bullet rather than in `blockedWireResolutions` - and
+  `nonArticlePageFetches` - 200 non-article pages (sections, indexes, blocking
+  pages), which stay in `distinctUrlsFetched` and are never listed in
+  `failures[]`.
 
 ## Where it lives
 

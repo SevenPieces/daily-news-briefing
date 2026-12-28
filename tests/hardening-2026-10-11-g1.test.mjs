@@ -54,6 +54,13 @@ const RUN_DATE = '2026-10-12';
 const SCRATCH_ROOT = join(SKILL_ROOT, '.hardening', 'fix7-impl', 'scratch');
 const SCRIPTS = join(SKILL_ROOT, 'scripts');
 const PROD_STATE = join(SKILL_ROOT, 'briefings', 'briefing-state.json');
+// The production state's floor advances with every scheduled run; the fixture
+// copies it, so the expected unchanged date is read from it rather than frozen.
+// Read inside the tests, not at module load: without briefings/ the tests must
+// still register and fail individually, not the whole file at import.
+function prodDate() {
+  return JSON.parse(readFileSync(PROD_STATE, 'utf8')).lastBriefingDate;
+}
 
 /**
  * ROUND 30 (V29-3b): register with the suite's scratch registry so a directory INSIDE
@@ -211,7 +218,7 @@ test('G-1: a relative --items that does not exist does not add the CWD, and $OUT
       + ' $OUT is the --state directory and is always in scope. got ' + r.status + ', stderr '
       + JSON.stringify(r.stderr.slice(0, 300)));
     assert.ok(r.stderr.includes(refused), 'the refusal must NAME the refused document in $OUT');
-    assert.equal(dateInState(rn.state), '2026-10-11', 'nothing may be recorded');
+    assert.equal(dateInState(rn.state), prodDate(), 'nothing may be recorded');
   }
 });
 
@@ -228,7 +235,7 @@ test('G-1 coverage: a real mark keeps $STAGE in scope, reached by an absolute or
     assert.equal(r.status, 2, 'a refused document in the mark\'s own directory must still refuse: the mark EXISTS,'
       + ' so its directory is still added. got ' + r.status + ', stderr ' + JSON.stringify(r.stderr.slice(0, 300)));
     assert.ok(r.stderr.includes(refused), 'the refusal must NAME the document in $STAGE');
-    assert.equal(dateInState(rn.state), '2026-10-11', 'nothing may be recorded');
+    assert.equal(dateInState(rn.state), prodDate(), 'nothing may be recorded');
   }
   // (b) RELATIVE mark that EXISTS: dirname('.run-start') is the CWD, and the CWD
   //     is $STAGE - so the conditional inclusion must still add it.
